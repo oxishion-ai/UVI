@@ -5,11 +5,13 @@ The optional language model only returns text; it has no tools.
 """
 from __future__ import annotations
 
+import ast
 from dataclasses import dataclass, fields, is_dataclass
 from functools import lru_cache
 import http.client
 import json
 import os
+import operator
 from pathlib import Path
 import re
 import threading
@@ -64,6 +66,7 @@ class Review:
     details: tuple[str, ...]
     issues: tuple[str, ...]
     tips: tuple[str, ...]
+    optimizations: tuple[str, ...] = ()
 
     def explain(self) -> str:
         if self.issues:
@@ -85,6 +88,76 @@ def _walk(nodes):
             value = getattr(node, f.name)
             if isinstance(value, list):
                 stack.extend(reversed(value))
+
+
+_INTEGER_OPS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul}
+
+
+def _bounded_int(expr, bindings):
+    """Recognize a small side-effect-free arithmetic subset, without eval()."""
+    if len(expr) > 160:
+        return None
+    try:
+        tree = ast.parse(expr.strip(), mode="eval").body
+    except (SyntaxError, ValueError, RecursionError):
+        return None
+
+    def visit(node, depth=0):
+        if depth > 12:
+            return None
+        if isinstance(node, ast.Constant) and type(node.value) is int:
+            return node.value if abs(node.value) <= 1_000_000 else None
+        if isinstance(node, ast.Name):
+            return bindings.get(node.id)
+        if isinstance(node, ast.BinOp) and type(node.op) in _INTEGER_OPS:
+            left, right = visit(node.left, depth + 1), visit(node.right, depth + 1)
+            if left is not None and right is not None:
+                result = _INTEGER_OPS[type(node.op)](left, right)
+                return result if abs(result) <= 1_000_000 else None
+        return None
+
+    return visit(tree)
+
+
+def _literal_loop_candidate(nodes):
+    # Only a top-level prefix of pure integer assignments followed by a
+    # fixed-count loop containing an assignment and prints of that target.
+    from uvi_engine import AssignNode, ForNode, PrintNode, SignatureNode
+    bindings = {}
+    for node in nodes:
+        if isinstance(node, SignatureNode):
+            continue
+        if isinstance(node, AssignNode) and not node.is_call:
+            value = _bounded_int(node.expr, bindings)
+            if value is None:
+                return ()
+            bindings[node.var] = value
+            continue
+        if not isinstance(node, ForNode) or len(node.body) < 2:
+            return ()
+        if not re.fullmatch(r"[1-9][0-9]{0,4}", node.count_expr.strip()):
+            return ()
+        count = int(node.count_expr)
+        first, *rest = node.body
+        if (not 2 <= count <= 10_000 or not isinstance(first, AssignNode)
+                or first.is_call or not re.fullmatch(r"[A-Za-z][A-Za-z_0-9]*", first.var)
+                or any(not isinstance(p, PrintNode) or p.expr.strip() != first.var
+                       for p in rest)):
+            return ()
+        try:
+            expr = ast.parse(first.expr.strip(), mode="eval")
+        except (SyntaxError, ValueError, RecursionError):
+            return ()
+        if any(isinstance(p, ast.Name) and p.id == first.var for p in ast.walk(expr)):
+            return ()  # an accumulation is not a loop invariant
+        if _bounded_int(first.expr, bindings) is None:
+            return ()
+        return (f"Déplace \"{first.var} = {first.expr}\" (ligne {first.line}) juste "
+                f"avant la boucle (ligne {node.line}). Ce calcul ne dépend d'aucune "
+                f"valeur modifiée dans la boucle ; pour une exécution complète, "
+                f"l'affectation passe de {count} fois à une seule. "
+                "Laisse les affichages dans la boucle.",)
+    return ()
 
 
 def inspect_uvi(source: str) -> Review:
@@ -115,7 +188,8 @@ def inspect_uvi(source: str) -> Review:
             tips.append(f"Ligne {line} : déplace hors de la boucle un calcul invariant seulement s'il est sans effet et ne dépend d'aucune donnée modifiée.")
     if tips:
         tips.append("Compare les sorties puis mesure les temps avant et après toute modification.")
-    return Review(tuple(items), tuple(issues[:6]), tuple(dict.fromkeys(tips))[:5])
+    optimizations = _literal_loop_candidate(nodes) if not issues else ()
+    return Review(tuple(items), tuple(issues[:6]), tuple(dict.fromkeys(tips))[:5], optimizations)
 
 
 def local_key_path():
@@ -224,6 +298,13 @@ class ShionAssistant:
         review = inspect_uvi(source) if source is not None else None
         if review and review.issues:
             return review.explain()
+        if review and (review_mode == "optimiser" or (
+            review_mode is None and re.search(r"\boptimis\w*\b", prompt, re.IGNORECASE)
+        )):
+            proven = "\n".join(review.optimizations)
+            if not proven:
+                proven = "Aucune transformation sûre reconnue sur ce script par l'analyse actuelle."
+            return review.explain() + "\n\nOptimisation statique :\n" + proven + "\nAucun code exécuté ni réécrit."
         hint = self._hint(prompt, source_present=source is not None)
         current = prompt
         if source is not None or hint or review_mode == "generer":

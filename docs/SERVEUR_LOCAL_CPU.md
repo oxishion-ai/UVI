@@ -4,7 +4,9 @@ La conversation de l’IDE utilise Qwen2.5-1.5B-Instruct, un modèle
 préentraîné distinct du petit réseau UVI entraîné dans le dépôt. Le
 parseur UVI examine le script, sans l’exécuter ni ouvrir ses imports.
 Le petit réseau sélectionne un mémo de domaine lorsqu’il est assez
-confiant. Les suggestions du modèle ne sont jamais exécutées.
+confiant. Les suggestions du modèle ne sont jamais exécutées. Le bouton **Optimiser**
+privilégie une analyse statique : il peut signaler une affectation entière
+invariante dans une boucle simple, et s’abstient hors de ce cas vérifiable.
 
 ## Démarrer sur PC
 

@@ -99,3 +99,52 @@ def test_conversation_real_http_history_reset_and_no_redirect():
         finally:
             server.shutdown()
             t.join()
+
+
+def test_mobile_shion_assistant_is_standalone(tmp_path, monkeypatch):
+    import subprocess
+    import sys
+    from mobile import prepare_build
+
+    monkeypatch.setattr(prepare_build, "ICI", str(tmp_path))
+    prepare_build.copier()
+    code = (
+        "import uvi_engine as U; "
+        "assert U.HAS_SHION; "
+        "h=U.HeadlessHost(); e=U.UVIEngine(h,U.InMemoryVFS()); "
+        "e.run_sequence(['@UVI','~ 1 ->','    ! \"Mobile\"']); "
+        "assert h.sortie == ['Mobile']"
+    )
+    subprocess.run([sys.executable, "-c", code], cwd=tmp_path, check=True)
+
+
+def test_safe_optimization_reduces_repetition_with_same_output(monkeypatch):
+    from conftest import assert_engines_agree
+    before = "@UVI\nprix = 3\n% 3 ->\n    total = prix * 4\n    ! total"
+    after = "@UVI\nprix = 3\ntotal = prix * 4\n% 3 ->\n    ! total"
+    out1, _, vm1 = assert_engines_agree(before)
+    out2, _, vm2 = assert_engines_agree(after)
+    assert out1.sortie == out2.sortie == ["12"] * 3
+
+    def forbidden(*args):
+        pytest.fail("L'optimisation statique ne doit pas solliciter la génération")
+    client = ShionAssistant()
+    monkeypatch.setattr(client, "_request", forbidden)
+    review = client.complete("Optimise le script", source=before, review_mode="optimiser")
+    assert '"total = prix * 4" (ligne 3)' in review
+    assert "de 3 fois à une seule" in review
+    assert "Aucun code exécuté ni réécrit" in review
+    assert vm2.steps < vm1.steps
+
+
+
+@pytest.mark.parametrize("body", [
+    "total = 0\n% 3 ->\n    total = total + 1\n    ! total",
+    "prix = 3\n% 0 ->\n    total = prix * 4\n    ! total",
+    "prix = 3\n% 3 ->\n    total = prix / 0\n    ! total",
+    "prix = 3\n% 3 ->\n    total = prix * 4\n    prix = prix + 1\n    ! total",
+    "% 3 ->\n    total = prix * 4\n    ! total",
+])
+def test_optimizer_abstains_when_semantics_not_proven(body):
+    review = inspect_uvi("@UVI\n" + body)
+    assert not review.optimizations
