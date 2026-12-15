@@ -7,7 +7,7 @@ dépendance de moins sur un poste déjà contraint.
 (repli local, voir serving.py) : PARTAGER un modèle entre plusieurs
 utilisateurs/processus sur un même réseau (palier 2 du plan de déploiement,
 docs/SHION_ARCHITECTURE.md §5) -- c'est la même distinction que
-DeepSeekClient/vLLM dans uvi_core.py, en beaucoup plus léger.
+client de conversation local dans uvi_core.py, en beaucoup plus léger.
 
 Usage :
     python -m shion.server                          # localhost:8000, shion-nano

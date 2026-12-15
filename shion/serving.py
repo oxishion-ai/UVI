@@ -12,7 +12,7 @@ est effectivement emprunté -- voir plus bas.
 DEUX MODES, choisis automatiquement (pas de configuration séparée) :
 
   1. SERVEUR DÉDIÉ (base_url joignable) -- même protocole OpenAI-compatible
-     que DeepSeekClient dans uvi_core.py, pour un usage partagé (plusieurs
+     que le client de conversation de l’IDE, pour un usage partagé (plusieurs
      utilisateurs, un seul serveur Shion sur le réseau local). C'est le
      chemin essayé EN PREMIER.
   2. MOTEUR EMBARQUÉ (base_url injoignable -- connexion refusée, pas de
@@ -45,7 +45,7 @@ _WEIGHTS_ROOT = os.path.join(os.path.dirname(__file__), "weights")
 class ShionServingError(Exception):
     """Erreur de ShionServingClient.complete() -- message toujours déjà en
     français et actionnable, jamais une trace urllib/json brute (même
-    contrat que ErisClientError/DeepSeekClientError côté uvi_core.py ;
+    contrat que les erreurs du client de l’IDE côté uvi_core.py ;
     voir _ShionNativeAdapter dans uvi_core.py pour comment les deux mondes
     se raccordent malgré l'absence de dépendance croisée)."""
 

@@ -37,7 +37,11 @@ MODULES = ("uvi_engine.py", "uvi_syntax.py", "uvi_memory.py", "uvi_host.py", "uv
 #: la même raison que les modules : buildozer résout icon.filename par
 #: rapport au fichier .spec, et un chemin qui remonte hors de source.dir
 #: fonctionne en local mais casse sur le runner de CI.
-FICHIERS = ((os.path.join("assets", "uvi_icon_512.png"), "uvi_icon_512.png"),)
+FICHIERS = (
+    (os.path.join("assets", "uvi_icon_512.png"), "uvi_icon_512.png"),
+    (os.path.join("shion", "__init__.py"), os.path.join("shion", "__init__.py")),
+    (os.path.join("shion", "assistant.py"), os.path.join("shion", "assistant.py")),
+)
 
 
 def copier():
@@ -51,7 +55,9 @@ def copier():
         source = os.path.join(RACINE, relatif)
         if not os.path.exists(source):
             sys.exit("Introuvable : %s" % source)
-        shutil.copy2(source, os.path.join(ICI, cible))
+        destination = os.path.join(ICI, cible)
+        os.makedirs(os.path.dirname(destination), exist_ok=True)
+        shutil.copy2(source, destination)
         print("copié  %s" % cible)
 
 

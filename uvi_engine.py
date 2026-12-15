@@ -79,25 +79,7 @@ def _signaler_crash(exc: BaseException, *, source: str,
 
 
 def _charger_config_shion_locale() -> None:
-    """Charge .shion.local.env (à côté de ce fichier) dans les variables
-    d'environnement du PROCESSUS, AVANT que SHION_BACKEND et le reste de
-    la config SHION/DeepSeek (plus bas dans ce fichier) ne soient lus --
-    permet de configurer SHION.ASK UNE FOIS pour toutes (ex. après avoir
-    monté un serveur DeepSeek sur Colab) sans avoir à redéfinir des
-    variables d'environnement à chaque lancement.
-
-    Ce fichier n'est JAMAIS versionné (voir .gitignore) : il contient
-    typiquement une URL de tunnel et une clé d'API propres à UNE session
-    de calcul de SON auteur. Partager ce dossier (VS Code, zip, dépôt
-    cloné) ne le partage donc PAS -- quiconque n'a pas ce fichier local
-    retombe simplement sur SHION_BACKEND=shion (le moteur natif embarqué,
-    fonctionne sans aucune configuration, voir _build_shion_client). Pour
-    qui l'a, os.environ.setdefault ne fait JAMAIS taire une variable
-    d'environnement RÉELLEMENT exportée par l'utilisateur : ce fichier ne
-    fournit que des valeurs par défaut, jamais une priorité.
-
-    Absent chez tout le monde tant que personne n'en crée un -- aucun
-    changement de comportement pour qui n'utilise pas cette fonctionnalité."""
+    """Charge les réglages locaux non versionnés, sans écraser l'environnement."""
     chemin = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".shion.local.env")
     try:
         with open(chemin, "r", encoding="utf-8") as f:
@@ -4778,25 +4760,12 @@ except ImportError:
     HAS_TTS = False
 
 try:
-    # ShionServingClient (shion/serving.py) est un client HTTP stdlib-only
-    # (urllib + json, comme DeepSeekClient ci-dessus -- AUCUNE dépendance
-    # à installer). C'est un choix architectural délibéré du
-    # paquet `shion`, pas un hasard : shion/__init__.py n'importe RIEN de
-    # lourd au chargement (pas de numpy au niveau paquet), précisément pour
-    # que ce try/except réussisse même sur un client minimal (Raspberry Pi)
-    # qui n'a que besoin de PARLER à un serveur Shion distant, pas d'en
-    # faire tourner un. numpy n'est requis que par les sous-modules
-    # d'inférence (shion.model, shion.memory, shion.engine), importés
-    # PARESSEUSEMENT par serving.py uniquement si le repli local (aucun
-    # serveur HTTP joignable) est effectivement emprunté -- voir
-    # shion/serving.py pour le détail. On isole quand même cet import ici,
-    # comme pour pyttsx3 ci-dessus : si le paquet `shion` est absent du
-    # dépôt (copie partielle, etc.), SHION.ASK devient indisponible
-    # proprement plutôt que de faire planter le démarrage d'UVI entier.
-    from shion.serving import ShionServingClient
-    HAS_SHION_NATIVE = True
+    from shion.assistant import AssistantError, ShionAssistant, MEMO_UVI
+    HAS_SHION = True
 except ImportError:
-    HAS_SHION_NATIVE = False
+    HAS_SHION = False
+    MEMO_UVI = ""
+
 
 SAFE_OPERATORS = {
     ast.Add: operator.add,
@@ -4825,209 +4794,24 @@ MAX_STRING_LENGTH = DEFAULT_MAX_STRING_LENGTH
 MAX_MEMORY_BYTES = 500000
 MAX_ARRAY_SIZE = DEFAULT_MAX_ARRAY_SIZE
 
-# URL du serveur vLLM distant servant Shion, lue depuis la variable
-# d'environnement SHION_SERVER_URL (repli sur localhost:8000 si absente —
-# pratique en dev, mais à définir explicitement en déploiement réel, ex :
-#   SHION_SERVER_URL="http://192.168.1.50:8000" python Uvi_08-1.py
-# Lue une seule fois au chargement du module : changer la variable d'env en
-# cours d'exécution n'aura pas d'effet tant qu'UVI n'est pas relancé (pas de
-# reconfiguration en cours de script pour l'instant, pas d'instruction
-# SHION.CONNECT) — voir serving.py pour ce qui doit tourner côté serveur
-# (vLLM API OpenAI-compatible).
-SHION_SERVER_URL = os.environ.get("SHION_SERVER_URL", "http://localhost:8000")
-SHION_MODEL_NAME = "shion"
-SHION_REQUEST_TIMEOUT_S = 60  # aligné sur le timeout par défaut de ShionServingClient
-# Sentinelle stockée dans la variable de destination pendant qu'une requête
-# SHION.ASK est encore en vol (mode non-bloquant, voir _exec_shion) — permet
-# de distinguer "en cours" d'une absence de variable ou d'un résultat vide.
+# Only fresh SHION_LOCAL_* settings are read; older remote config is ignored.
+SHION_SERVER_URL = os.environ.get("SHION_LOCAL_URL", "http://127.0.0.1:8000")
+SHION_MODEL_NAME = os.environ.get("SHION_LOCAL_MODEL", "shion-local")
+SHION_API_KEY = os.environ.get("SHION_LOCAL_API_KEY", "")
+SHION_REQUEST_TIMEOUT_S = 60
 SHION_PENDING = "<SHION_PENDING>"
-
-# =============================================================================
-# BASCULE DE BACKEND SHION -- Shion natif par défaut, DeepSeek en secours
-# =============================================================================
-# HISTORIQUE (pour comprendre pourquoi cette bascule existe encore) :
-# jusqu'à cette session, "Shion" (le modèle maison, censé être servi par
-# shion/serving.py) n'existait pas dans ce dépôt -- son développement était
-# bloqué, et SHION.ASK était donc mort dans les faits partout où
-# shion.serving n'était pas installable. DeepSeek-R1-Distill-Qwen-7B via un
-# serveur vLLM distant servait de remplacement temporaire.
-#
-# ÉTAT ACTUEL : le paquet `shion/` (voir shion/__init__.py et
-# docs/SHION_ARCHITECTURE.md) est désormais une implémentation réelle et
-# fonctionnelle -- moteur bare-metal numpy, poids quantifiés INT4/ternaires,
-# chargement mémoire paresseux, attention par fenêtre glissante, entraînée
-# et testée (shion/model.py, gradient-check inclus). Le défaut redevient
-# donc "shion", pour la raison même du projet Shion : tourner en LOCAL, sans
-# serveur GPU à administrer, sur un poste modeste -- exactement le profil
-# de la majorité des postes qui lancent cet IDE. ShionServingClient
-# (shion/serving.py) essaie d'abord un serveur HTTP dédié (SHION_SERVER_URL,
-# pour un usage partagé), et bascule automatiquement sur le moteur
-# embarqué EN PROCESSUS s'il est injoignable -- zéro serveur à démarrer
-# pour un usage solo (voir shion/serving.py pour le détail).
-#
-# DeepSeek reste disponible et complet (serveur vLLM distant, bien plus
-# capable que Shion-Nano) pour qui a un GPU et veut la meilleure qualité de
-# réponse : SHION_BACKEND=deepseek python uvi_core.py -- zéro ligne de code
-# à toucher, comme conçu dès l'origine de cette bascule.
-#
-# ATTENTION à une conséquence non évidente, VALABLE DANS LES DEUX SENS :
-# HAS_SHION vaut True dès qu'UN backend utilisable existe, que ce soit
-# `shion` (toujours présent : c'est un paquet de ce dépôt, pas une
-# dépendance externe optionnelle) ou DeepSeek (toujours "utilisable" au
-# sens où le client se construit, même s'il ne pourra pas joindre de
-# serveur). HAS_SHION signifie "SHION.ASK est câblé", pas "une requête va
-# forcément aboutir" -- toutes les gardes existantes
-# (`if not HAS_SHION or self.shion_client is None`) restent correctes, parce
-# qu'elles testent AUSSI la présence du client.
-SHION_BACKEND = os.environ.get("SHION_BACKEND", "shion").strip().lower()
-
-# Nom EXACT attendu par vLLM dans le champ "model" de la requête
-# OpenAI-compatible. vLLM dérive ce nom du chemin passé à --model, SAUF si
-# --served-model-name est fourni, auquel cas c'est ce dernier qui fait foi.
-# Piège vérifié en documentation avant d'écrire ce code : une valeur qui ne
-# correspond pas exactement à ce que sert l'instance renvoie un HTTP 404
-# ("The model `X` does not exist."), pas un 400 -- c'est l'erreur n°1 au
-# premier branchement, et elle est traduite explicitement dans
-# DeepSeekClient._traduire_http ci-dessous plutôt que laissée cryptique.
-# Vérifier la valeur réelle servie avec :  curl http://<serveur>:8000/v1/models
-DEEPSEEK_MODEL_NAME = os.environ.get(
-    "DEEPSEEK_MODEL_NAME", "deepseek-ai/DeepSeek-R1-Distill-Qwen-7B"
-)
-
-# vLLM n'exige une clé QUE si le serveur a été lancé avec --api-key (ou
-# VLLM_API_KEY). Sans cette option, l'en-tête Authorization est purement
-# ignoré -- donc en envoyer un systématiquement est sans risque et évite
-# deux chemins de code. Un piège réel existe cependant : envoyer
-# littéralement la chaîne "None" (ce que produit un f-string sur une
-# variable non définie) est REJETÉ par le vérificateur de jeton de vLLM.
-# D'où un défaut non vide et jamais None.
-DEEPSEEK_API_KEY = os.environ.get("DEEPSEEK_API_KEY", "uvi-local") or "uvi-local"
-
-# Recommandations OFFICIELLES DeepSeek pour les distillations R1 (model card
-# "Usage Recommendations"), suivies telles quelles plutôt que devinées :
-#   - température 0.5-0.7, 0.6 recommandé -- EN DESSOUS, le modèle part en
-#     répétitions sans fin ou en sortie incohérente. Ne PAS mettre 0.0 en
-#     croyant "rendre le modèle déterministe" : c'est le mode de défaillance
-#     documenté n°1 de cette famille.
-#   - top_p 0.95 (valeur des benchmarks officiels).
-#   - PAS de message system : DeepSeek demande explicitement de tout mettre
-#     dans le message user. C'est pour ça que _construire_messages ci-dessous
-#     n'émet jamais de role "system", contrairement à ce qu'on écrirait par
-#     réflexe avec l'API OpenAI.
-def _lire_temperature_deepseek() -> float:
-    """BUGFIX : la valeur lue depuis DEEPSEEK_TEMPERATURE n'était bornée
-    NULLE PART au chargement du module -- seul le panneau PARAMÈTRES de
-    l'IDE (appliquer_parametres) refusait <0.4, un chemin totalement
-    différent qui ne protège ni le client construit au démarrage par
-    _build_shion_client(), ni un DeepSeekClient() instancié directement
-    (scripts, tests). Un DEEPSEEK_TEMPERATURE=0 dans l'environnement -- le
-    réflexe naturel pour "rendre le modèle déterministe" -- déclenchait
-    donc sans avertissement le mode de défaillance documenté n°1 de cette
-    famille de modèles (répétitions sans fin), exactement ce que les
-    commentaires ci-dessus et docs/SERVEUR_DEEPSEEK.md §6 mettent en garde de ne pas
-    faire. Clampée ici, au point de lecture, pour que TOUTE construction
-    du client en soit protégée, pas seulement celle qui passe par l'IDE."""
-    valeur = float(os.environ.get("DEEPSEEK_TEMPERATURE", "0.6"))
-    if valeur < 0.5:
-        valeur = 0.5
-    elif valeur > 0.7:
-        valeur = 0.7
-    return valeur
-
-
-DEEPSEEK_TEMPERATURE = _lire_temperature_deepseek()
-DEEPSEEK_TOP_P = float(os.environ.get("DEEPSEEK_TOP_P", "0.95"))
-
-# Budget de génération. Généreux VOLONTAIREMENT : un modèle de raisonnement
-# consomme d'abord son budget en chaîne de pensée (<think>...</think>) AVANT
-# d'écrire la réponse finale. Un max_tokens serré ne produit pas une réponse
-# courte, il produit une réponse TRONQUÉE (finish_reason="length") où la
-# partie utile n'a jamais été atteinte -- détecté et signalé explicitement
-# dans complete() plutôt que rendu comme une réponse vide inexpliquée.
-DEEPSEEK_MAX_TOKENS = int(os.environ.get("DEEPSEEK_MAX_TOKENS", "8192"))
-
-# Timeout nettement plus large que SHION_REQUEST_TIMEOUT_S (60s) : un 7B de
-# raisonnement qui génère plusieurs milliers de tokens de <think> sur un GPU
-# modeste dépasse la minute sans être en panne pour autant. Un timeout trop
-# court transformerait une lenteur normale en fausse erreur réseau.
-DEEPSEEK_REQUEST_TIMEOUT_S = int(os.environ.get("DEEPSEEK_REQUEST_TIMEOUT_S", "180"))
-
-# =============================================================================
-# NIVEAUX D'ABONNEMENT -- Shion-flash (Pro) / Shion complet (Plus)
-# =============================================================================
-# Actif UNIQUEMENT quand uvi_auth.is_configured() (SUPABASE_URL/ANON_KEY
-# renseignées -- voir docs/COMPTES_ABONNEMENTS.md). Tant que ce n'est pas le
-# cas, _exec_shion garde son comportement historique non-gaté, piloté par
-# SHION_BACKEND/DEEPSEEK_MODEL_NAME ci-dessus -- développement local
-# inchangé. Une fois configuré : "pro" -> flash (DeepSeek 1,5B, rapide,
-# local), "plus" -> complet (DeepSeek 7B, meilleure qualité, local) ; "free"
-# ou pas de session -> SHION.ASK refusé (voir ERROR_HINTS SHION_*).
-SHION_FLASH_SERVER_URL = os.environ.get("SHION_FLASH_SERVER_URL", "http://localhost:8000")
-SHION_FLASH_MODEL_NAME = os.environ.get("SHION_FLASH_MODEL_NAME", "deepseek-r1-distill-qwen-1.5b")
-SHION_FULL_SERVER_URL = os.environ.get("SHION_FULL_SERVER_URL", "http://localhost:8001")
-SHION_FULL_MODEL_NAME = os.environ.get("SHION_FULL_MODEL_NAME", "deepseek-r1-distill-qwen-7b")
-
-# HAS_SHION conserve son NOM et son SENS pour tout le reste du fichier
-# ("SHION.ASK est utilisable ici"), seule sa provenance change.
-HAS_SHION = HAS_SHION_NATIVE if SHION_BACKEND == "shion" else True
 
 
 class LLMClientError(Exception):
-    """Racine commune des erreurs de TOUS les clients de modèle de langage
-    (SHION natif, DeepSeek/vLLM, et tout futur backend).
-
-    POURQUOI cette racine : un seul `except LLMClientError`, dans
-    _eval_expr_or_eris comme dans l'onglet de discussion, couvre tous les
-    backends sans avoir à les connaître individuellement -- un futur
-    backend n'a qu'à dériver de cette classe pour être couvert
-    automatiquement, sans toucher aux points d'appel existants."""
-
-
-class DeepSeekClientError(LLMClientError):
-    """Erreur remontée par DeepSeekClient.complete() -- message déjà
-    traduit, actionnable, jamais une trace urllib/json brute."""
-
-
-class DeepSeekUnreachableError(DeepSeekClientError):
-    """Sous-cas de DeepSeekClientError signalant spécifiquement que
-    l'ENDPOINT lui-même semble absent (connexion refusée, DNS, timeout de
-    connexion, ou réponse qui n'est même pas du JSON -- typiquement une
-    page d'erreur ngrok pour un tunnel expiré), PAS que le serveur vLLM a
-    répondu par une erreur applicative (400/401/404 JSON, budget de
-    tokens épuisé...). _DeepSeekAvecReplisLocal ne bascule sur le moteur
-    Shion local QUE sur ce sous-cas précis : une vraie erreur applicative
-    (ex. mauvaise clé d'API) doit rester visible telle quelle -- un repli
-    silencieux la masquerait derrière une réponse Shion sans rapport,
-    rendant le vrai problème plus dur à diagnostiquer, pas plus facile."""
+    """Common error from a model client."""
 
 
 class ShionClientError(LLMClientError):
-    """Erreur remontée par le backend Shion NATIF (paquet externe `shion`,
-    voir _ShionNativeAdapter juste avant _build_shion_client). Même
-    contrat que DeepSeekClientError."""
+    """An actionable Shion configuration or response error."""
 
 
 class LLMClient:
-    """Contrat minimal commun aux clients de modèle de langage du projet.
-
-    POURQUOI : les différents backends (Shion natif, DeepSeek/vLLM, et
-    tout futur backend) font la même chose (envoyer un prompt, tenir un
-    historique, rendre du texte) via des protocoles différents. Sans base
-    commune, ils dérivent silencieusement -- l'un gagne un reset_history,
-    l'autre pas ; l'un renomme complete() en ask(), et _exec_shion casse
-    six mois plus tard sans que rien ne l'ait signalé.
-
-    Volontairement MINIMALE : deux méthodes, aucun état imposé, aucune
-    logique HTTP factorisée ici. Factoriser le transport aurait été
-    prématuré et faux -- les deux protocoles diffèrent sur TOUT (en-tête
-    d'auth, forme du payload, emplacement du texte dans la réponse, forme
-    du corps d'erreur). Ce qui doit être commun, c'est le CONTRAT vu par
-    l'appelant, pas l'implémentation.
-
-    Cohérent avec le choix architectural déjà assumé ailleurs dans ce
-    fichier (VM et tree-walker dupliquent volontairement
-    _resolve_module_path pour rester sans dépendance croisée) : on partage
-    l'interface, pas les tripes."""
+    """Text completion and conversation reset contract for callers."""
 
     #: Nom affichable du backend, utilisé dans les messages d'erreur et les
     #: en-têtes d'onglet de l'IDE pour que l'utilisateur sache TOUJOURS qui
@@ -5049,467 +4833,46 @@ class LLMClient:
         self._history = []
 
 
-class DeepSeekClient(LLMClient):
-    """Client HTTP pour un serveur vLLM servant DeepSeek-R1-Distill-Qwen-7B,
-    via l'API OpenAI-compatible /v1/chat/completions.
+class ShionIDEClient(LLMClient):
+    """Adapt the local assistant to the engine's client contract."""
 
-    REMPLACEMENT TEMPORAIRE DE SHION (bascule d'août 2026) -- voir le bloc
-    de commentaires de SHION_BACKEND plus haut pour le contexte complet et
-    la procédure de retour à Shion. Cette classe n'est PAS un client
-    "DeepSeek" au sens de l'API cloud de DeepSeek : elle parle à VOTRE
-    serveur vLLM, sur vos poids, sans quota ni clé personnelle par
-    utilisateur -- c'est exactement la propriété qui rendait SHION adapté à
-    un usage partagé, et elle est conservée.
-
-    Respecte le même contrat que tout LLMClient (.complete(prompt,
-    remember=True) -> str, même historique interne _history, mêmes erreurs
-    traduites en LLMClientError) -- voir aussi _ShionNativeAdapter, qui
-    fait respecter ce même contrat au client Shion natif malgré l'absence
-    de dépendance croisée entre uvi_core.py et le paquet `shion`.
-
-    Point de format d'erreur à souligner, il a été vérifié en
-    documentation avant d'écrire ce code plutôt que supposé par analogie :
-    le corps d'erreur de vLLM est PLAT ({"object":"error","message":...,
-    "type":"BadRequestError","code":400}), il n'imite PAS l'enveloppe
-    imbriquée {"error":{...}} d'OpenAI. Certaines versions récentes ajoutent
-    en plus une clé "error" imbriquée par compatibilité, sans retirer les
-    champs plats. _traduire_http lit donc les DEUX formes -- écrire
-    corps["error"]["message"] par réflexe OpenAI aurait donné un KeyError
-    non traduit exactement au moment où l'utilisateur a besoin d'un message
-    clair."""
-
-    # Les distillations R1 émettent leur chaîne de pensée entre <think> et
-    # </think> AVANT la réponse finale. Deux cas à couvrir, et un seul des
-    # deux est évident :
-    #   1. le bloc complet <think>...</think> apparaît dans content quand le
-    #      serveur tourne SANS --reasoning-parser ;
-    #   2. le gabarit de conversation du modèle injecte lui-même le <think>
-    #      OUVRANT, si bien que la réponse ne contient que le </think>
-    #      FERMANT. Un motif exigeant les deux balises ne matcherait alors
-    #      rien et laisserait tout le raisonnement dans la réponse affichée.
-    # Les deux cas sont traités dans _nettoyer_reponse ci-dessous.
-    _THINK_COMPLET_RE = re.compile(r"<think>.*?</think>", re.DOTALL)
-
-    def __init__(
-        self,
-        base_url: str = SHION_SERVER_URL,
-        model_name: str = DEEPSEEK_MODEL_NAME,
-        api_key: str = DEEPSEEK_API_KEY,
-        timeout_s: int = DEEPSEEK_REQUEST_TIMEOUT_S,
-        temperature: float = DEEPSEEK_TEMPERATURE,
-        max_tokens: int = DEEPSEEK_MAX_TOKENS,
-    ):
-        # rstrip('/') : SHION_SERVER_URL peut légitimement être écrite avec
-        # ou sans slash final selon qui configure la variable
-        # d'environnement ; sans ce nettoyage on construirait une URL
-        # ".../v1//chat/completions" que certains proxys refusent.
-        self.base_url = base_url.rstrip("/")
-        self.model_name = model_name
-        # Instance, pas classe : nom_affichage était fige a "...-7B" avant
-        # l'ajout du serveur local llama.cpp (docs/SERVEUR_LOCAL_CPU.md),
-        # qui peut aussi servir le 1,5B -- l'onglet SHION affichait donc
-        # "7B" meme quand DEEPSEEK_MODEL_NAME pointait vers le 1,5B.
-        self.nom_affichage = "SHION (%s)" % model_name
-        self.api_key = api_key or "uvi-local"
-        self.timeout_s = timeout_s
-        # BUGFIX : température/budget étaient auparavant lus UNIQUEMENT
-        # depuis les constantes de module DEEPSEEK_TEMPERATURE/MAX_TOKENS à
-        # l'intérieur de complete(), jamais depuis l'instance -- le panneau
-        # PARAMÈTRES de l'IDE (appliquer_parametres) calculait bien de
-        # nouvelles valeurs depuis ses champs de saisie, les VALIDAIT, puis
-        # les jetait : le DeepSeekClient reconstruit n'en recevait aucune
-        # trace. Cliquer "Appliquer" changeait donc l'URL/le modèle/la clé
-        # mais PAS la température ni le budget de tokens, sans le moindre
-        # message d'erreur pour le signaler. Attributs d'instance
-        # désormais, avec les constantes de module comme défaut pour ne
-        # rien changer aux appels existants qui ne les précisent pas.
-        self.temperature = min(0.7, max(0.5, temperature))
-        self.max_tokens = max_tokens
-        self._history: List[Dict[str, str]] = []
-
-    # -- helpers ---------------------------------------------------------
-
-    @classmethod
-    def _nettoyer_reponse(cls, texte: str) -> str:
-        """Retire la chaîne de pensée d'une réponse de modèle R1.
-
-        Pourquoi c'est indispensable et pas cosmétique : SHION.ASK stocke le
-        résultat dans une VARIABLE UVI, que le script affiche ou concatène.
-        Sans ce nettoyage, `SHION.ASK "capitale de la France" -> r` mettrait
-        dans r plusieurs milliers de caractères de monologue interne avant
-        le mot "Paris" -- et _safe_store tronquerait à MAX_STRING_LENGTH,
-        donc le script recevrait du raisonnement tronqué et JAMAIS la
-        réponse. C'est un bug de bout en bout, pas un défaut d'affichage.
-
-        La vraie parade est côté serveur (--reasoning-parser deepseek_r1,
-        qui déplace le raisonnement dans un champ reasoning_content séparé
-        et laisse content propre). Ce nettoyage client reste néanmoins en
-        place comme filet : le client ne contrôle pas comment le serveur a
-        été lancé, et un serveur mal configuré doit dégrader proprement."""
-        if not texte:
-            return ""
-        nettoye = cls._THINK_COMPLET_RE.sub("", texte)
-        # Cas 2 : balise fermante orpheline (ouvrante injectée par le
-        # gabarit côté serveur) -- tout ce qui précède est du raisonnement.
-        if "</think>" in nettoye:
-            nettoye = nettoye.split("</think>")[-1]
-        # Cas 3 : balise OUVRANTE orpheline. Le modèle a été coupé en plein
-        # raisonnement (budget max_tokens épuisé, finish_reason="length")
-        # et n'a jamais écrit sa réponse. Trouvé en écrivant le test
-        # test_budget_epuise_en_raisonnement_est_explicite : sans ce cas, on
-        # renvoyait le monologue interne tronqué EN GUISE DE RÉPONSE, ce qui
-        # est pire qu'une erreur -- le script continuait avec une valeur qui
-        # a l'air d'une réponse sans en être une. Rendre "" fait remonter le
-        # cas à complete(), qui le traduit en message explicite.
-        elif "<think>" in nettoye:
-            nettoye = nettoye.split("<think>")[0]
-        return nettoye.strip()
-
-    def _construire_messages(self, prompt: str) -> List[Dict[str, str]]:
-        """Historique + tour courant, au format OpenAI.
-
-        AUCUN message de rôle "system", volontairement : la model card
-        DeepSeek demande explicitement de ne pas en utiliser sur les
-        distillations R1 et de tout mettre dans le message utilisateur. Le
-        réflexe OpenAI (« on met les consignes en system ») dégrade
-        réellement ce modèle-ci, ce n'est pas une préférence de style.
-
-        L'historique ne contient QUE des réponses déjà nettoyées de leur
-        <think> (voir complete()), ce qui suit la consigne officielle
-        DeepSeek : le raisonnement d'un tour précédent ne doit pas être
-        renvoyé dans le contexte des tours suivants."""
-        return self._history + [{"role": "user", "content": prompt}]
-
-    @staticmethod
-    def _traduire_http(code: int, corps_texte: str, model_name: str,
-                        max_tokens: int = DEEPSEEK_MAX_TOKENS) -> str:
-        """Transforme une réponse d'erreur HTTP vLLM en phrase actionnable
-        en français.
-
-        Prend `code` et `corps_texte` (déjà LUS par l'appelant) plutôt que
-        l'objet HTTPError lui-même : ce dernier est un flux à usage
-        unique, et complete() doit déjà avoir lu son corps une première
-        fois pour décider si la réponse est du JSON exploitable ou une
-        page d'erreur d'un proxy (voir DeepSeekUnreachableError) --
-        relire ici lèverait silencieusement une chaîne vide.
-
-        Lit les DEUX formes de corps d'erreur (plate historique, imbriquée
-        récente) -- voir la docstring de la classe. `max_tokens` : celui de
-        l'INSTANCE appelante (voir __init__), pas la constante de module --
-        sinon la piste affichée sur une erreur 400 mentirait dès que le
-        panneau PARAMÈTRES a changé le budget de tokens du client actif."""
-        message_serveur = corps_texte
+    def __init__(self, base_url=SHION_SERVER_URL, model_name=SHION_MODEL_NAME,
+                 api_key=SHION_API_KEY, temperature=0.25, max_tokens=300):
+        if not HAS_SHION:
+            raise ShionClientError("Le paquet shion/ n'est pas installé avec cet hôte.")
         try:
-            corps = json.loads(corps_texte)
-            if isinstance(corps, dict):
-                # Forme PLATE d'abord (celle que vLLM produit depuis
-                # toujours), puis forme imbriquée façon OpenAI (ajoutée par
-                # compatibilité dans des versions récentes, sans retirer les
-                # champs plats). Lire les deux dans cet ordre couvre toutes
-                # les versions sans supposer laquelle tourne en face.
-                imbrique = corps.get("error")
-                if not isinstance(imbrique, dict):
-                    imbrique = {}
-                message_serveur = (
-                    corps.get("message")
-                    or imbrique.get("message")
-                    or message_serveur
-                )
-        except (json.JSONDecodeError, ValueError):
-            pass
+            self._client = ShionAssistant(base_url, model_name, api_key, temperature,
+                                          max_tokens, SHION_REQUEST_TIMEOUT_S)
+        except AssistantError as e:
+            raise ShionClientError(str(e)) from e
+        self.base_url, self.model_name = base_url, model_name
+        self.temperature, self.max_tokens = temperature, max_tokens
+        self.nom_affichage = "Shion local"
 
-        piste = ""
-        if code == 404:
-            # L'erreur n°1 au premier branchement, et la plus déroutante :
-            # le serveur RÉPOND (donc le réseau va bien), mais refuse le nom
-            # de modèle. On donne directement la commande de diagnostic.
-            piste = (
-                " -- le nom de modèle envoyé ('%s') ne correspond pas à ce que "
-                "sert cette instance vLLM. Vérifiez la valeur exacte avec : "
-                "curl %s/v1/models  puis définissez DEEPSEEK_MODEL_NAME en "
-                "conséquence." % (model_name, SHION_SERVER_URL.rstrip("/"))
-            )
-        elif code == 401:
-            piste = (
-                " -- le serveur vLLM a été lancé avec --api-key et attend un "
-                "jeton. Définissez DEEPSEEK_API_KEY avec la même valeur."
-            )
-        elif code == 400:
-            piste = (
-                " -- requête refusée (souvent : contexte dépassé). Réduisez la "
-                "longueur du prompt, ou baissez le budget de tokens (actuel : "
-                "%d)." % max_tokens
-            )
-        elif code >= 500:
-            piste = " -- erreur interne du serveur vLLM, consultez ses logs."
-        return "SHION/DeepSeek a échoué (HTTP %d) : %s%s" % (code, message_serveur, piste)
-
-    # -- contrat LLMClient ------------------------------------------------
-
-    def complete(self, prompt: str, remember: bool = True) -> str:
-        """Même signature et même contrat que ShionServingClient.complete --
-        c'est ce qui permet à _exec_shion, _shion_worker et run_script_vm de
-        ne subir AUCUNE modification lors de la bascule de backend (vérifié
-        explicitement, voir les tests de contrat)."""
-        if not prompt.strip():
-            raise DeepSeekClientError("Question vide envoyée à SHION.")
-
-        payload = json.dumps({
-            "model": self.model_name,
-            "messages": self._construire_messages(prompt),
-            "temperature": self.temperature,
-            "top_p": DEEPSEEK_TOP_P,
-            # max_tokens plutôt que max_completion_tokens : le second est le
-            # nom moderne côté OpenAI, mais vLLM accepte encore les deux et
-            # max_tokens reste le plus largement compris par les versions
-            # déployées. À rebasculer si un jour vLLM retire l'alias.
-            "max_tokens": self.max_tokens,
-            # Pas de streaming : le contrat complete() -> str est synchrone
-            # et rend une chaîne complète. Le non-blocage de l'UI est déjà
-            # assuré en amont par le thread daemon de _shion_worker, pas par
-            # un affichage progressif -- ne pas ajouter une seconde
-            # mécanique concurrente pour le même problème.
-            "stream": False,
-        }).encode("utf-8")
-
-        url = "%s/v1/chat/completions" % self.base_url
-        req = urllib.request.Request(url, data=payload, method="POST")
-        req.add_header("Content-Type", "application/json")
-        # Envoyé systématiquement : ignoré si le serveur tourne sans
-        # --api-key, obligatoire sinon. Voir DEEPSEEK_API_KEY pour le piège
-        # de la chaîne littérale "None".
-        req.add_header("Authorization", "Bearer %s" % self.api_key)
-
+    def complete(self, prompt, remember=True, **kwargs):
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout_s) as resp:
-                corps = json.loads(resp.read().decode("utf-8"))
-        except urllib.error.HTTPError as e:
-            corps_texte = e.read().decode("utf-8", "replace")
-            try:
-                json.loads(corps_texte)
-                reponse_est_json = True
-            except (json.JSONDecodeError, ValueError):
-                reponse_est_json = False
-            if not reponse_est_json:
-                # vLLM répond TOUJOURS en JSON, même en erreur (voir
-                # _traduire_http) -- une réponse qui n'en est pas du tout
-                # signale qu'on ne parle probablement pas à notre serveur
-                # mais à un intermédiaire (page d'erreur ngrok pour un
-                # tunnel expiré, proxy, etc.). DeepSeekUnreachableError,
-                # pas une DeepSeekClientError ordinaire : voir sa
-                # docstring pour pourquoi cette distinction compte
-                # (bascule automatique sur Shion local dans
-                # _DeepSeekAvecReplisLocal).
-                raise DeepSeekUnreachableError(
-                    "SHION/DeepSeek à %s a répondu par autre chose que du "
-                    "JSON (HTTP %d) -- probablement pas notre serveur vLLM "
-                    "(tunnel expiré, mauvaise URL ?)." % (self.base_url, e.code)
-                )
-            raise DeepSeekClientError(
-                self._traduire_http(e.code, corps_texte, self.model_name, self.max_tokens)
-            )
-        except urllib.error.URLError as e:
-            # BUGFIX : urlopen(..., timeout=...) enveloppe TOUJOURS un
-            # dépassement de délai dans une URLError, jamais en TimeoutError
-            # nue -- le `except TimeoutError` qui suivait n'était donc
-            # jamais atteint, et l'utilisateur ne voyait jamais la piste
-            # "augmentez DEEPSEEK_REQUEST_TIMEOUT_S", pourtant la plus utile
-            # ici vu la lenteur normale d'un modèle de raisonnement.
-            #
-            # PAS DeepSeekUnreachableError pour le cas timeout : un serveur
-            # qui a établi la connexion mais répond lentement est bien LÀ
-            # (un modèle de raisonnement est juste lent) -- y voir une
-            # absence de serveur et basculer sur Shion local produirait une
-            # réponse dégradée alors qu'attendre plus longtemps aurait
-            # suffi. Seule une connexion qui n'aboutit MÊME PAS (refusée,
-            # DNS, etc.) signale une vraie absence d'endpoint.
-            if isinstance(e.reason, TimeoutError):
-                raise DeepSeekClientError(
-                    "SHION/DeepSeek n'a pas répondu en %ds. Un modèle de "
-                    "raisonnement est lent : augmentez DEEPSEEK_REQUEST_TIMEOUT_S "
-                    "avant de conclure à une panne." % self.timeout_s
-                )
-            raise DeepSeekUnreachableError(
-                "SHION/DeepSeek injoignable à %s (%s)."
-                % (self.base_url, e.reason)
-            )
-        except json.JSONDecodeError:
-            raise DeepSeekUnreachableError(
-                "SHION/DeepSeek a renvoyé une réponse illisible (JSON invalide) "
-                "-- %s sert-elle bien une API OpenAI-compatible ?" % self.base_url
-            )
-
-        choix = corps.get("choices") or []
-        if not choix:
-            raise DeepSeekClientError("SHION/DeepSeek n'a renvoyé aucune réponse.")
-        message = choix[0].get("message") or {}
-
-        # reasoning_content n'existe QUE si le serveur tourne avec
-        # --reasoning-parser deepseek_r1. Quand il est là, content est déjà
-        # propre et _nettoyer_reponse est un no-op ; quand il n'est pas là,
-        # c'est _nettoyer_reponse qui fait le travail. Les deux
-        # configurations serveur donnent donc le même résultat côté script,
-        # ce qui évite qu'UVI ne marche que sur un serveur réglé « comme il
-        # faut » sans le dire.
-        texte = self._nettoyer_reponse(message.get("content") or "")
-
-        if not texte:
-            raison = choix[0].get("finish_reason", "")
-            if raison == "length":
-                raise DeepSeekClientError(
-                    "SHION/DeepSeek a épuisé son budget de %d tokens en "
-                    "raisonnement sans produire de réponse finale. Augmentez "
-                    "le budget de tokens, ou posez une question plus simple."
-                    % self.max_tokens
-                )
-            raise DeepSeekClientError(
-                "SHION/DeepSeek n'a renvoyé aucun texte exploitable "
-                "(finish_reason=%s)." % (raison or "inconnu")
-            )
-
-        if remember:
-            self._history.append({"role": "user", "content": prompt})
-            # On mémorise la réponse NETTOYÉE : consigne officielle DeepSeek,
-            # le raisonnement d'un tour ne doit pas repartir dans le contexte
-            # du tour suivant (il serait de toute façon ignoré, tout en
-            # consommant du budget de contexte pour rien).
-            self._history.append({"role": "assistant", "content": texte})
-        return texte
-
-
-class _ShionNativeAdapter(LLMClient):
-    """Enveloppe ShionServingClient (paquet externe `shion`, voir
-    shion/serving.py) pour le faire respecter le contrat LLMClientError.
-
-    POURQUOI CET ADAPTATEUR EST NÉCESSAIRE (bug latent corrigé en même
-    temps que le branchement réel de Shion) : `shion` est un paquet
-    autonome qui ne peut PAS importer uvi_core.py (dépendance circulaire :
-    uvi_core importe shion.serving, pas l'inverse) -- il ne connaît donc
-    pas LLMClientError et lève ses propres exceptions. Or deux points
-    d'appel du fichier interceptent SPÉCIFIQUEMENT `except LLMClientError`
-    (voir sa docstring, écrite exactement pour ce cas) : _eval_expr_or_eris
-    (!ERIS(...) en expression) et le worker de l'onglet de discussion.
-    Sans cet adaptateur, une erreur réseau du backend Shion natif aurait
-    traversé ces `except LLMClientError` sans être rattrapée -- traceback
-    Python brut pour !ERIS(...), exactement ce que ce fichier s'interdit
-    partout ailleurs. Tant que SHION_BACKEND valait "deepseek" par défaut
-    et que `shion` n'existait pas dans ce dépôt, ce chemin n'était jamais
-    exercé ; il l'est désormais (voir SHION_BACKEND ci-dessus)."""
-
-    def __init__(self, client):
-        self._client = client
-        self.nom_affichage = getattr(client, "nom_affichage", "SHION (natif)")
-
-    def complete(self, prompt: str, remember: bool = True) -> str:
-        try:
-            return self._client.complete(prompt, remember=remember)
-        except LLMClientError:
-            raise
-        except Exception as e:
+            return self._client.complete(prompt, remember, **kwargs)
+        except AssistantError as e:
             raise ShionClientError(str(e)) from e
 
-    def reset_history(self) -> None:
-        reset = getattr(self._client, "reset_history", None)
-        if callable(reset):
-            reset()
-        else:
-            self._client._history = []
-
-
-class _DeepSeekAvecReplisLocal(LLMClient):
-    """Enveloppe DeepSeekClient : bascule automatiquement sur le moteur
-    Shion NATIF (embarqué, voir _ShionNativeAdapter) si l'endpoint
-    DeepSeek configuré est injoignable -- PAS s'il répond par une erreur
-    applicative (mauvaise clé, contexte dépassé...), voir
-    DeepSeekUnreachableError pour la distinction exacte.
-
-    POURQUOI : SHION_SERVER_URL pointe typiquement vers un tunnel
-    temporaire (ex. ngrok sur une session Colab, voir
-    docs/SERVEUR_DEEPSEEK.md) qui n'existe que tant que son propriétaire
-    la garde ouverte. Deux situations où ce tunnel n'est plus joignable
-    sont NORMALES, pas des pannes à corriger : la session a fini par se
-    déconnecter (inactivité, limite de durée), ou ce dossier a été
-    partagé avec quelqu'un qui n'a jamais eu accès à cette session en
-    premier lieu. Dans les deux cas, SHION.ASK doit rester UTILISABLE --
-    dégradé, mais fonctionnel -- plutôt que de se contenter d'une erreur
-    de connexion. Shion natif (paquet shion/, poids fournis dans le
-    dépôt) ne dépend d'aucune infrastructure externe : c'est le repli qui
-    marche pour absolument quiconque ouvre ce projet.
-
-    Le repli est signalé EXPLICITEMENT dans le texte retourné (préfixe
-    ⚠️) plutôt que masqué : substituer silencieusement une réponse d'un
-    modèle 100x plus petit sans le dire serait trompeur, pas pratique."""
-
-    def __init__(self, deepseek_client: "DeepSeekClient"):
-        self._deepseek = deepseek_client
-        self._repli: Optional[_ShionNativeAdapter] = None  # construit paresseusement
-        self.nom_affichage = deepseek_client.nom_affichage
-
-    def _obtenir_repli_local(self) -> Optional[_ShionNativeAdapter]:
-        if self._repli is None:
-            if not HAS_SHION_NATIVE:
-                return None
-            natif = ShionServingClient(model_name=SHION_MODEL_NAME)
-            # Force le chemin LOCAL directement, sans que ShionServingClient
-            # ne perde plusieurs secondes à tenter SA PROPRE URL de serveur
-            # distant (SHION_SERVER_URL vaut ici l'endpoint DeepSeek qu'on
-            # vient déjà de confirmer injoignable, pas un serveur Shion) --
-            # même mécanisme de cooldown que celui utilisé en usage normal
-            # dans ShionServingClient.complete(), détourné ici pour un
-            # effet immédiat et permanent sur cette instance.
-            natif._serveur_indisponible_jusqua = float("inf")
-            self._repli = _ShionNativeAdapter(natif)
-        return self._repli
-
-    def complete(self, prompt: str, remember: bool = True) -> str:
+    def models(self):
         try:
-            return self._deepseek.complete(prompt, remember=remember)
-        except DeepSeekUnreachableError:
-            pass  # repli ci-dessous, hors du bloc except (ne pas chaîner si LUI échoue aussi)
+            return self._client.models()
+        except AssistantError as e:
+            raise ShionClientError(str(e)) from e
 
-        repli = self._obtenir_repli_local()
-        if repli is None:
-            raise DeepSeekClientError(
-                "SHION/DeepSeek injoignable à %s, ET le paquet shion/ (repli "
-                "local) est absent de ce dossier." % self._deepseek.base_url
-            )
-        try:
-            reponse = repli.complete(prompt, remember=remember)
-        except LLMClientError as e:
-            raise DeepSeekClientError(
-                "SHION/DeepSeek injoignable à %s, ET le repli local Shion a "
-                "aussi échoué : %s" % (self._deepseek.base_url, e)
-            )
-        return (
-            "⚠️ DeepSeek injoignable (tunnel expiré ou URL obsolète) -- "
-            "réponse de Shion local, un modèle très réduit, à titre de "
-            "repli :\n\n" + reponse
-        )
-
-    def reset_history(self) -> None:
-        self._deepseek.reset_history()
-        if self._repli is not None:
-            self._repli.reset_history()
+    def reset_history(self):
+        self._client.reset_history()
 
 
 def _build_shion_client():
-    """Fabrique le client branché derrière SHION.ASK, selon SHION_BACKEND.
-
-    Point de bascule UNIQUE du projet : c'est la seule fonction à regarder
-    pour savoir qui répond réellement à SHION.ASK. UVIEvaluator.__init__ ne
-    fait plus que l'appeler, donc rebrancher Shion ne demande de toucher ni
-    à l'évaluateur, ni à _exec_shion, ni à l'IDE.
-
-    Retourne None si aucun backend n'est utilisable -- toutes les gardes
-    existantes testent déjà `self.shion_client is None`, donc ce cas dégrade
-    proprement vers l'erreur SHION_UNAVAILABLE habituelle."""
-    if SHION_BACKEND == "shion":
-        if not HAS_SHION_NATIVE:
-            return None
-        natif = ShionServingClient(base_url=SHION_SERVER_URL, model_name=SHION_MODEL_NAME)
-        return _ShionNativeAdapter(natif)
-    deepseek = DeepSeekClient(base_url=SHION_SERVER_URL, model_name=DEEPSEEK_MODEL_NAME)
-    return _DeepSeekAvecReplisLocal(deepseek)
+    if not HAS_SHION:
+        return None
+    try:
+        return ShionIDEClient()
+    except ShionClientError:
+        # A local configuration error must not prevent UVI from opening.
+        return None
 
 
 # =============================================================================
@@ -5530,26 +4893,10 @@ def _build_shion_client():
 # chaque ligne d'erreur sans rien apprendre à personne. Une suggestion doit
 # faire gagner du temps, sinon elle n'a rien à faire ici.
 ERROR_HINTS: Dict[str, str] = {
-    "IA_INLINE_UNAVAILABLE": (
-        "→ Aucun backend SHION disponible ici (paquet shion/ absent ?). Avec "
-        "SHION_BACKEND=deepseek : montez un serveur vLLM et exportez "
-        "SHION_SERVER_URL dessus (voir docs/SERVEUR_DEEPSEEK.md)."
-    ),
-    "IA_INLINE_REQUEST_FAILED": (
-        "→ Le service a répondu par une erreur. Si c'est SHION/DeepSeek : "
-        "vérifiez que le serveur vLLM tourne (curl $SHION_SERVER_URL/v1/models)."
-    ),
-    "SHION_UNAVAILABLE": (
-        "→ Backend local (défaut) : vérifiez que le paquet shion/ est présent "
-        "à côté de uvi_core.py. Backend distant (SHION_BACKEND=deepseek) : "
-        "lancez un serveur vLLM et exportez SHION_SERVER_URL "
-        "(ex. http://192.168.1.50:8000) -- voir docs/SERVEUR_DEEPSEEK.md."
-    ),
-    "SHION_REQUEST_FAILED": (
-        "→ Serveur injoignable ou en erreur. Testez : "
-        "curl $SHION_SERVER_URL/v1/models — un HTTP 404 signifie que "
-        "DEEPSEEK_MODEL_NAME ne correspond pas au modèle réellement servi."
-    ),
+    "IA_INLINE_UNAVAILABLE": "→ Configure Shion dans les paramètres de l'IDE.",
+    "IA_INLINE_REQUEST_FAILED": "→ Vérifie le serveur de conversation Shion sur cette machine.",
+    "SHION_UNAVAILABLE": "→ Vérifie le paquet shion/ et les paramètres du serveur local.",
+    "SHION_REQUEST_FAILED": "→ Démarre le serveur local dans les paramètres de l'IDE.",
     "SHION_BUSY": (
         "→ Une seule requête SHION.ASK à la fois. Attendez la réponse "
         "précédente avant d'en relancer une."
@@ -5820,63 +5167,7 @@ class UnknownNode(ASTNode):
     raw: str = ""
 
 
-# Référence rapide du langage UVI, à préfixer aux prompts SHION qui
-# portent sur du code UVI (voir UVIIDE._construire_contexte_langage_uvi).
-#
-# POURQUOI CE TEXTE EXISTE : DeepSeek/llama.cpp n'a jamais vu UVI à
-# l'entraînement -- c'est un langage maison. Sans référence, le modèle
-# devine la syntaxe par analogie avec des langages connus (Python, JS...),
-# ce qui produit des explications plausibles mais fausses sur les points
-# où UVI diverge (ex. `~ ... -> ... || ...` pour IF/ELSE n'existe dans
-# aucun langage grand public). Ce texte est dérivé DIRECTEMENT de
-# Lexer.TOKEN_SPEC et de _parse_command/_parse_def/etc. ci-dessus -- à
-# tenir synchronisé si la grammaire change, plutôt que réécrit de mémoire.
-UVI_REFERENCE_LANGAGE = """RÉFÉRENCE RAPIDE DU LANGAGE UVI (langage maison -- pas dans tes données
-d'entraînement. Base-toi UNIQUEMENT sur cette référence et sur l'AST fourni
-plus bas, jamais sur une analogie avec Python/JS/autre.)
-
-Chaque ligne = une instruction. Un "corps" (après une flèche `->`) peut
-contenir plusieurs instructions séparées par `|`.
-
-  # texte                       commentaire (ignoré)
-  var = expr                    affectation
-  ! expr                        affiche expr
-  ?nom                          lit une entrée utilisateur dans `nom`
-  ?E.nom / ?R.nom                idem, convertie en entier / réel
-  _N   (ex: _0.5)                 pause de N secondes -- instruction à part
-                                   entière, pas un appel de fonction
-  @STOP                            sortie anticipée : arrête TOUT le
-                                    programme immédiatement, depuis
-                                    n'importe où (même au fond d'un IF, d'une
-                                    boucle ou d'une fonction) -- pas un
-                                    `break` de boucle, un arrêt total
-  ~ cond -> alors || sinon        IF/ELSE : si `cond` vraie -> bloc `alors`,
-                                   sinon -> bloc après `||`
-  % N -> corps                    FOR : répète `corps` N fois
-  %% cond -> corps                 WHILE : répète `corps` tant que `cond`
-  DEF nom(a, b) -> corps           définit une fonction ; le résultat se
-                                    lit dans la variable `_retour`
-  CALL nom(args)                    appelle une fonction
-  CALL nom(args) -> dest             idem, stocke le résultat dans `dest`
-  *nom                                appelle une routine (sans arguments)
-  TAB nom                             crée un tableau
-  TAB.PUSH/POP/GET/SET/DEL/LEN/PRINT/CREATE nom -> ...   opérations tableau
-  STR.LEN/UPPER/LOWER/TRIM/SPLIT/JOIN/REPLACE/CONTAINS/
-      STARTS/ENDS/SLICE/INDEX/NUM "texte" -> dest        opérations chaîne
-  &save/&load/&list/&delete "fichier" -> ...             disque (VFS)
-  SHION.ASK "prompt" -> var                              interroge SHION
-  DRAW.CLEAR/RECT/CIRCLE/LINE/TEXT/SPRITE/COLOR/POLY ...  dessin (canevas)
-  KEY.DOWN/KEY.PRESSED "touche" -> dest                   clavier (jeux)
-  IMPORT "fichier"                 inclusion textuelle (même portée)
-  MODULE "fichier" -> alias        chargement isolé, accès via alias::nom
-  EXPORT nom                       rend `nom` public dans un fichier MODULE
-  !LEARN "erreur" "correction"     enregistre une correction apprise
-  !SNIPPET motif                   insère un modèle de code prédéfini
-
-  Comparaisons à deux caractères : == != >= <=
-  Chaînes entre guillemets doubles. Parenthèses/virgules réservées aux
-  arguments de CALL/DEF.
-"""
+UVI_REFERENCE_LANGAGE = MEMO_UVI
 
 
 class Opcode:
@@ -7635,34 +6926,11 @@ class UVIEvaluator:
         self.failed_line = None
         self.error_flag = False
         self.last_errors: List[UVIError] = []
-        # Bascule d'août 2026 : le client derrière SHION.ASK est choisi par
-        # _build_shion_client() (DeepSeek par défaut, Shion natif si
-        # SHION_BACKEND=shion). Le contrat .complete(prompt, remember=True)
-        # -> str est identique dans les deux cas, donc _exec_shion,
-        # _shion_worker et run_script_vm n'ont eu AUCUNE modification à
-        # subir -- c'était la condition de la bascule, pas un espoir.
-        self.shion_client = _build_shion_client() if HAS_SHION else None
-        self.shion_is_busy = False  # garde anti-spam, voir _exec_shion
-        self._shion_clients_par_niveau: Dict[str, Any] = {}  # cache "pro"/"plus" -> client, voir _shion_client_pour_niveau
+        self.shion_client = _build_shion_client()
+        self.shion_is_busy = False
 
     def set_agent(self, agent):
         self.agent = agent
-
-    def _shion_client_pour_niveau(self, tier: str):
-        """Client SHION.ASK pour un niveau d'abonnement donné ("pro" ->
-        Shion-flash/DeepSeek 1,5B, "plus" -> Shion complet/DeepSeek 7B),
-        construit une seule fois par niveau puis mis en cache -- même
-        raison que le cache _moteurs_partages de ShionServingClient : ne
-        pas reconstruire un client (donc perdre son historique de
-        conversation) à chaque appel. Appelé uniquement quand
-        uvi_auth.is_configured() est vrai -- voir _exec_shion."""
-        if tier not in self._shion_clients_par_niveau:
-            if tier == "plus":
-                client = DeepSeekClient(base_url=SHION_FULL_SERVER_URL, model_name=SHION_FULL_MODEL_NAME)
-            else:  # "pro"
-                client = DeepSeekClient(base_url=SHION_FLASH_SERVER_URL, model_name=SHION_FLASH_MODEL_NAME)
-            self._shion_clients_par_niveau[tier] = _DeepSeekAvecReplisLocal(client)
-        return self._shion_clients_par_niveau[tier]
 
     def _resoudre_client_shion(self):
         """Point d'entrée UNIQUE pour savoir QUEL client répond à SHION,
@@ -7679,15 +6947,14 @@ class UVIEvaluator:
 
         Tant que uvi_auth.is_configured() est faux (SUPABASE_URL/ANON_KEY
         absentes -- développement local, voir docs/COMPTES_ABONNEMENTS.md),
-        comportement HISTORIQUE inchangé : self.shion_client, choisi une
-        fois pour toutes par _build_shion_client() selon SHION_BACKEND."""
+        le client local est utilisé sans garde abonnement."""
         if uvi_auth.is_configured():
             tier = uvi_auth.current_tier()
             if tier is None:
                 return None, "connexion"
             if tier == "free":
                 return None, "abonnement"
-            return self._shion_client_pour_niveau(tier), None
+            return self.shion_client, None
         return self.shion_client, None
 
     def llm_client_prioritaire(self):
@@ -9045,7 +8312,7 @@ class UVIEvaluator:
                 )
                 self._notify_host("_set_status", "Prêt.")
                 # Notification flottante EN PLUS du log console : la réponse
-                # arrive en différé (jusqu'à DEEPSEEK_REQUEST_TIMEOUT_S), le
+                # arrive en différé (jusqu'à SHION_REQUEST_TIMEOUT_S), le
                 # temps que l'utilisateur ait pu changer d'onglet -- un log
                 # ajouté à une console qu'on ne regarde plus passe inaperçu.
                 self._notify_host("_empiler_toast", "SHION.ASK a échoué — voir la console.", "err")

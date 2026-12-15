@@ -1,0 +1,298 @@
+{
+  "seed": 7,
+  "train_samples": 60,
+  "threshold": 0.45,
+  "dataset_sha256": "f7a61e818c6fd425b4cf6761dd55c91a52c7b71c54a2200d5282ea079f3ebd16",
+  "calibration": {
+    "samples": 18,
+    "correct": 17,
+    "ood_accepted": 0,
+    "known_abstentions": 1,
+    "cases": [
+      {
+        "text": "c'est quoi l'auto-hébergement du compilateur",
+        "expected": "bootstrap",
+        "predicted": "bootstrap",
+        "score": 0.9119
+      },
+      {
+        "text": "exécuter la vérification du bootstrap",
+        "expected": "bootstrap",
+        "predicted": "bootstrap",
+        "score": 0.798
+      },
+      {
+        "text": "mélanger des tabulations et des espaces dans un bloc",
+        "expected": "indent",
+        "predicted": "indent",
+        "score": 0.74
+      },
+      {
+        "text": "migrer des scripts vers @SYNTAX INDENT",
+        "expected": "indent",
+        "predicted": "indent",
+        "score": 0.9793
+      },
+      {
+        "text": "qui autorise l'utilisation de @admin",
+        "expected": "memory",
+        "predicted": "unknown",
+        "score": 0.4683
+      },
+      {
+        "text": "comment gérer des tampons en mémoire",
+        "expected": "memory",
+        "predicted": "memory",
+        "score": 0.7118
+      },
+      {
+        "text": "IO.WRITE requiert un hôte compatible",
+        "expected": "ports",
+        "predicted": "ports",
+        "score": 0.745
+      },
+      {
+        "text": "peut-on lire sur un port texte",
+        "expected": "ports",
+        "predicted": "ports",
+        "score": 0.9772
+      },
+      {
+        "text": "une fonction UVI prend-elle des paramètres",
+        "expected": "syntax",
+        "predicted": "syntax",
+        "score": 0.6585
+      },
+      {
+        "text": "écrire DEF avec un argument",
+        "expected": "syntax",
+        "predicted": "syntax",
+        "score": 0.6175
+      },
+      {
+        "text": "faire un voyage",
+        "expected": "unknown",
+        "predicted": "unknown",
+        "score": 0.3875
+      },
+      {
+        "text": "donne-moi un programme de sport",
+        "expected": "unknown",
+        "predicted": "unknown",
+        "score": 0.5707
+      },
+      {
+        "text": "envoyer une lettre en recommandé",
+        "expected": "unknown",
+        "predicted": "unknown",
+        "score": 0.3996
+      },
+      {
+        "text": "je cherche une location",
+        "expected": "unknown",
+        "predicted": "unknown",
+        "score": 0.4384
+      },
+      {
+        "text": "quelle est la météo",
+        "expected": "unknown",
+        "predicted": "unknown",
+        "score": 0.6492
+      },
+      {
+        "text": "que veut dire bonjour",
+        "expected": "unknown",
+        "predicted": "unknown",
+        "score": 0.3443
+      },
+      {
+        "text": "quel moteur utilise le bytecode",
+        "expected": "vm",
+        "predicted": "vm",
+        "score": 0.4969
+      },
+      {
+        "text": "chronométrer la machine virtuelle",
+        "expected": "vm",
+        "predicted": "vm",
+        "score": 0.9718
+      }
+    ]
+  },
+  "held_out": {
+    "samples": 28,
+    "correct": 23,
+    "ood_accepted": 1,
+    "known_abstentions": 3,
+    "cases": [
+      {
+        "text": "une partie du compilateur est-elle auto-hébergée",
+        "expected": "bootstrap",
+        "predicted": "bootstrap",
+        "score": 0.9173
+      },
+      {
+        "text": "comment lancer bootstrap verify",
+        "expected": "bootstrap",
+        "predicted": "bootstrap",
+        "score": 0.8384
+      },
+      {
+        "text": "le compilateur peut-il compiler son propre code",
+        "expected": "bootstrap",
+        "predicted": "bootstrap",
+        "score": 0.867
+      },
+      {
+        "text": "quel en-tête active les blocs indentés",
+        "expected": "indent",
+        "predicted": "indent",
+        "score": 0.5297
+      },
+      {
+        "text": "le nombre d'espaces devant un bloc importe-t-il",
+        "expected": "indent",
+        "predicted": "indent",
+        "score": 0.5129
+      },
+      {
+        "text": "je souhaite passer mon programme historique à la syntaxe indentée",
+        "expected": "indent",
+        "predicted": "indent",
+        "score": 0.9009
+      },
+      {
+        "text": "quand est libéré un buffer",
+        "expected": "memory",
+        "predicted": "memory",
+        "score": 0.6378
+      },
+      {
+        "text": "une primitive MEM peut-elle dépasser les bornes du tampon",
+        "expected": "memory",
+        "predicted": "unknown",
+        "score": 0.3507
+      },
+      {
+        "text": "est-ce que @admin donne des droits en mémoire",
+        "expected": "memory",
+        "predicted": "memory",
+        "score": 0.9564
+      },
+      {
+        "text": "accord de l'hôte pour la lecture d'un port",
+        "expected": "ports",
+        "predicted": "ports",
+        "score": 0.9494
+      },
+      {
+        "text": "comment écrire du texte en sortie avec IO.WRITE",
+        "expected": "ports",
+        "predicted": "ports",
+        "score": 0.949
+      },
+      {
+        "text": "quel adaptateur gère les entrées sorties",
+        "expected": "ports",
+        "predicted": "ports",
+        "score": 0.5325
+      },
+      {
+        "text": "où récupérer le résultat d'une fonction",
+        "expected": "syntax",
+        "predicted": "syntax",
+        "score": 0.4697
+      },
+      {
+        "text": "rappelle-moi la syntaxe de CALL",
+        "expected": "syntax",
+        "predicted": "indent",
+        "score": 0.4803
+      },
+      {
+        "text": "est-ce que _retour est la valeur renvoyée",
+        "expected": "syntax",
+        "predicted": "unknown",
+        "score": 0.4188
+      },
+      {
+        "text": "liste des monuments à Marseille",
+        "expected": "unknown",
+        "predicted": "unknown",
+        "score": 0.4381
+      },
+      {
+        "text": "faire réparer un frein",
+        "expected": "unknown",
+        "predicted": "unknown",
+        "score": 0.3522
+      },
+      {
+        "text": "ai-je laissé la porte ouverte",
+        "expected": "unknown",
+        "predicted": "ports",
+        "score": 0.5346
+      },
+      {
+        "text": "écrire un mot pour mon voisin",
+        "expected": "unknown",
+        "predicted": "unknown",
+        "score": 0.4303
+      },
+      {
+        "text": "j'ai perdu mes écouteurs",
+        "expected": "unknown",
+        "predicted": "unknown",
+        "score": 0.2909
+      },
+      {
+        "text": "quelle heure est-il",
+        "expected": "unknown",
+        "predicted": "unknown",
+        "score": 0.8671
+      },
+      {
+        "text": "un menu sans gluten",
+        "expected": "unknown",
+        "predicted": "unknown",
+        "score": 0.4254
+      },
+      {
+        "text": "puis-je prendre un train demain",
+        "expected": "unknown",
+        "predicted": "unknown",
+        "score": 0.3763
+      },
+      {
+        "text": "traduire je t'aime",
+        "expected": "unknown",
+        "predicted": "unknown",
+        "score": 0.4483
+      },
+      {
+        "text": "",
+        "expected": "unknown",
+        "predicted": "unknown",
+        "score": 0.0
+      },
+      {
+        "text": "interpréteur ou exécution en bytecode",
+        "expected": "vm",
+        "predicted": "vm",
+        "score": 0.9832
+      },
+      {
+        "text": "en quoi la machine virtuelle est différente",
+        "expected": "vm",
+        "predicted": "vm",
+        "score": 0.7543
+      },
+      {
+        "text": "comment benchmarker les moteurs d'exécution",
+        "expected": "vm",
+        "predicted": "unknown",
+        "score": 0.4378
+      }
+    ]
+  }
+}

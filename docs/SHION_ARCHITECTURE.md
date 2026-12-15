@@ -50,6 +50,11 @@ python -m shion.server          # §8 (serveur local)
 
 ---
 
+Cette note conserve la conception du moteur expérimental NumPy.
+La conversation de l’IDE ne le sélectionne plus automatiquement :
+voir [Shion local](SERVEUR_LOCAL_CPU.md) et
+[le réseau d’intentions UVI](../shion/UVI_INTENT.md).
+
 ## §1. Topologie du modèle
 
 **Type d'architecture retenu : Transformer causal pur (decoder-only),
@@ -225,9 +230,7 @@ implémente exactement l'interface de `ShionEngine.generate`/`.chat`
 d'appeler `ShionEngine` sans modification — seul le contenu de
 `shion/engine.py` basculerait vers des appels FFI. `uvi_core.py`, lui, ne
 verrait **jamais** la différence : il parle à `ShionServingClient` (§8),
-qui ne change pas de contrat. C'est la même propriété que la bascule
-DeepSeek → Shion documentée dans `uvi_core.py` (« coûte zéro ligne »),
-appliquée un niveau plus bas.
+qui ne change pas de contrat dans cette expérience.
 
 ### 2.4 « Scripts noyaux » / routage sans latence
 
@@ -417,40 +420,11 @@ comme premier candidat pour le noyau Rust (§2.3, `dequantize_rows`).
 
 ### 7.1 Distillation de connaissances
 
-`shion/distill.py` : Shion (l'élève) apprend à partir des réponses d'un
-**modèle professeur open source déjà présent dans ce projet** —
-`DeepSeekClient` (`uvi_core.py`, DeepSeek-R1-Distill-Qwen-7B, licence MIT,
-backend `SHION_BACKEND=deepseek`). Aucune dépendance réseau
-supplémentaire : le professeur est n'importe quel callable `str -> str`
-respectant le contrat déjà en place (`LLMClient.complete`), donc **zéro
-clé API ni quota distincts** à créer pour distiller Shion. (L'assistant
-ERIS/Gemini, qui pouvait auparavant jouer ce rôle de repli, a depuis été
-retiré du projet — voir uvi_core.py, `llm_client_prioritaire`.)
-
-```python
-from shion.distill import build_dataset
-from uvi_core import DeepSeekClient
-teacher = DeepSeekClient()
-build_dataset(teacher.complete, prompts, "shion/corpus/distillation.jsonl")
-```
-
-Le dataset produit (`.jsonl` de paires question/réponse) est ensuite
-transformé en texte d'entraînement par `pairs_to_training_text` (gabarit
-`"Q: ...\nR: ...\n\n"`) et consommé par `shion/train.py` exactement comme
-un corpus brut — **une seule boucle d'entraînement** pour les deux modes
-(auto-supervisé et distillation), pas deux chemins de code à maintenir en
-parallèle. `ShionEngine.chat` (`shion/engine.py`) reproduit le même
-gabarit à l'inférence — condition nécessaire pour qu'un modèle causal
-générique sans gabarit de conversation appris séparément (Shion n'a pas la
-distinction system/user/assistant d'un DeepSeek-R1) réponde de façon
-structurée.
-
-**Non exécuté dans cette session** : générer un vrai dataset de
-distillation demande un professeur réellement joignable (serveur vLLM ou
-clé Gemini), indisponible dans cet environnement d'exécution. Le
-mécanisme est implémenté et prêt ; le checkpoint livré (§7.3) est
-entraîné en auto-supervisé sur `shion/corpus/seed_corpus.txt` faute de
-professeur disponible ici.
+`shion/distill.py` construit un fichier JSONL question/réponse à
+partir d’un professeur choisi par l’expérimentateur. Le professeur
+est un callable `str -> str` ; aucun client réseau n’est requis par
+ce module. `train.py` peut convertir ces paires en texte avec le
+même gabarit `Q:\nR:\n\n` que le modèle expérimental.
 
 ### 7.2 Micro-batching et délestage disque
 
@@ -508,99 +482,12 @@ entraînable **en moins de dix minutes sans aucune infrastructure**.
 
 ---
 
-## §8. Plan de déploiement
+## §8–9. Déploiement actuel
 
-Trois paliers, du plus frugal au plus partagé — **implémentés**, pas
-seulement décrits (`shion/serving.py`, `shion/server.py`) :
-
-### Palier 1 — Embarqué en process (défaut, zéro administration)
-
-`ShionServingClient.complete()` (`shion/serving.py`) essaie d'abord un
-serveur HTTP dédié (`SHION_SERVER_URL`) ; s'il est **injoignable**
-(connexion refusée — pas une erreur d'un serveur qui répond mal, voir la
-distinction dans le code), il **bascule automatiquement** sur
-`ShionEngine` **dans le même process Python**, sans configuration
-supplémentaire. C'est le mode par défaut d'UVI (`SHION_BACKEND=shion`,
-§9) : ouvrir l'IDE et taper `SHION.ASK` fonctionne sans qu'aucun serveur
-n'ait été démarré. Empreinte : un seul interpréteur Python, la RAM bornée
-par `max_resident_layers` (§6), le disque par la taille quantifiée du
-checkpoint (0,23 Mo pour Nano, §1).
-
-### Palier 2 — Serveur dédié local ou LAN (usage partagé)
-
-`shion/server.py` : serveur HTTP **API OpenAI-compatible**
-(`/v1/models`, `/v1/chat/completions`), écrit avec `http.server` de la
-stdlib **exclusivement** — aucune dépendance supplémentaire
-(pas de Flask/FastAPI/uvicorn), cohérent avec §2.1. Un `ShionEngine`
-unique est partagé entre toutes les requêtes (verrou global, §
-`shion/server.py`) — suffisant pour « une poignée d'utilisateurs sur un
-LAN », le même profil d'usage que le serveur vLLM DeepSeek déjà documenté
-dans `uvi_core.py`/`docs/SERVEUR_DEEPSEEK.md`, en très largement plus léger
-(zéro GPU, zéro dépendance lourde à installer).
-
-```bash
-python -m shion.server --port 8000 --preset shion-nano
-# côté UVI :
-export SHION_BACKEND=shion
-export SHION_SERVER_URL=http://<cette-machine>:8000
-```
-
-### Palier 3 — Matériel obsolète / smartphone
-
-Ce qui rend ce palier réaliste, listé dans l'ordre où il compte :
-
-1. **Aucune dépendance native lourde.** NumPy est disponible via `pip`
-   sur toute plateforme avec un interpréteur Python — y compris Termux
-   (Android) et un Raspberry Pi, déjà les cibles explicites documentées
-   ailleurs dans ce dépôt (`ShionServingClient`/`serving.py` historique).
-   Aucune compilation CUDA, aucun runtime GPU.
-2. **Poids quantifiés minuscules.** Shion-Nano : 0,23 Mo. Shion-Micro
-   (cible réaliste pour un usage quotidien, §1) : 9,49 Mo — tient sur
-   n'importe quel stockage, y compris embarqué.
-3. **RAM bornée par construction, pas par accident.** `max_resident_
-   layers` (§6) est un paramètre explicite : sur un appareil à 512 Mo de
-   RAM disponible, le fixer à 1 ou 2 borne la RAM résidente du modèle à
-   quelques mégaoctets, indépendamment du nombre total de couches du
-   modèle choisi.
-4. **Empaquetage.** `shion/` est un paquet Python autonome (une seule
-   dépendance : NumPy) : `pip install numpy && python -m shion.server`
-   suffit. Pour un smartphone via Termux : identique, `pip` fonctionne
-   nativement dans Termux. Pas de conteneur, pas de runtime spécifique à
-   installer — la seule "installation" est celle de Python lui-même,
-   déjà présente sur la plupart des distributions Linux embarquées.
-
----
-
-## §9. Branchement dans `uvi_core.py`
-
-Changements apportés à `uvi_core.py` pour rendre ce qui précède
-**réellement fonctionnel**, pas seulement présent sur disque à côté :
-
-1. **`SHION_BACKEND` passe à `"shion"` par défaut** (précédemment
-   `"deepseek"`, le temps que Shion soit bloqué en développement — voir le
-   commentaire historique conservé dans le code). `SHION_BACKEND=deepseek`
-   reste disponible et complet pour qui a un serveur vLLM et veut la
-   meilleure qualité de réponse disponible aujourd'hui — Shion-Nano ne
-   rivalise PAS avec un modèle de 7 milliards de paramètres (§10).
-2. **`_ShionNativeAdapter`** (nouvelle classe) : traduit les exceptions du
-   paquet `shion` (qui ne peut pas dépendre de `uvi_core.py`, dépendance
-   circulaire) vers `LLMClientError`, pour que les points de code qui
-   interceptent spécifiquement `except LLMClientError`
-   (`_eval_expr_or_eris`, l'onglet de discussion) continuent de fonctionner
-   sans traceback brut — un bug latent qui n'était simplement jamais
-   exercé tant que `SHION_BACKEND=shion` n'avait aucun paquet `shion` à
-   charger.
-3. **`_build_shion_client()`** construit désormais un `ShionServingClient`
-   réel (enveloppé par l'adaptateur ci-dessus) quand `HAS_SHION_NATIVE` est
-   vrai — ce qui est désormais le cas, puisque `shion/` existe dans ce
-   dépôt.
-
-Vérifié bout en bout (voir le test d'intégration exécuté pour ce
-document) : `uvi_core._build_shion_client()` construit un
-`_ShionNativeAdapter`, et `.complete("...")` retourne une vraie réponse du
-moteur Shion embarqué — sans serveur externe, sans configuration.
-
----
+`python -m shion.server` reste un banc expérimental pour le moteur
+NumPy et ses checkpoints. Ce serveur ne fait pas partie du chemin de
+conversation par défaut. L’IDE utilise
+[`shion/assistant.py`](../shion/assistant.py) via `ShionIDEClient`.
 
 ## §10. Limites assumées et prochaines étapes
 

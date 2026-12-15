@@ -8,7 +8,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Shion">
-<meta name="description" content="Shion Mobile — chat avec un modèle de raisonnement DeepSeek qui tourne 100% dans ton navigateur, hors ligne, sans serveur.">
+<meta name="description" content="Shion Mobile — chat avec Qwen2.5-1.5B-Instruct qui tourne 100% dans ton navigateur, hors ligne, sans serveur.">
 <title>Shion Mobile — IA locale dans le navigateur</title>
 <style>
 :root {
@@ -179,9 +179,9 @@ textarea.composer-input::placeholder { color: var(--text-muted); }
   </header>
 
   <div class="about" id="about-panel">
-    <p><strong>100% local, après le premier téléchargement.</strong> Shion Mobile fait tourner <strong>DeepSeek-R1-Distill-Qwen-1.5B</strong> (un vrai modèle de raisonnement pré-entraîné, quantifié en 4 bits) directement dans ce navigateur via WebGPU — aucun message n'est jamais envoyé à un serveur.</p>
-    <p><strong>Pourquoi pas Shion-Nano ?</strong> Le petit réseau maison du projet UVI (468 000 paramètres) prouve que le pipeline fonctionne, mais il est bien trop jeune pour tenir une conversation compréhensible. DeepSeek-R1-Distill-Qwen-1.5B est un modèle entraîné à grande échelle : les réponses sont, elles, réellement utilisables.</p>
-    <p><strong>Premier lancement :</strong> ~1,4 Go à télécharger (une seule fois, mis en cache par le navigateur ensuite). Wi-Fi recommandé.</p>
+    <p><strong>100% local, après le premier téléchargement.</strong> Shion Mobile fait tourner <strong>Qwen2.5-1.5B-Instruct</strong> (un modèle de conversation préentraîné, quantifié en 4 bits) directement dans ce navigateur via WebGPU — aucun message n'est jamais envoyé à un serveur.</p>
+    <p>Cette version Web ne vérifie pas le code avec le parseur UVI disponible dans l’IDE.</p>
+    <p><strong>Premier lancement :</strong> plus de 1 Go à télécharger (une seule fois, mis en cache par le navigateur ensuite). Wi-Fi recommandé.</p>
     <p>Fait partie du projet <strong>UVI</strong>, un atelier de programmation avec IA intégrée.</p>
   </div>
 
@@ -199,16 +199,16 @@ textarea.composer-input::placeholder { color: var(--text-muted); }
   <div class="gate" id="gate-intro">
     <canvas class="glyph" id="intro-canvas" width="84" height="84"></canvas>
     <h1>Shion Mobile</h1>
-    <h2>Un modèle de raisonnement qui tourne entièrement sur ton téléphone, avec WebGPU.</h2>
+    <h2>Un modèle de conversation qui tourne entièrement sur ton téléphone, avec WebGPU.</h2>
     <p class="desc">
-      Tu es sur le point de charger <strong>DeepSeek-R1-Distill-Qwen-1.5B</strong>
-      (<a href="https://huggingface.co/onnx-community/DeepSeek-R1-Distill-Qwen-1.5B-ONNX" target="_blank" rel="noreferrer">fiche du modèle</a>),
+      Tu es sur le point de charger <strong>Qwen2.5-1.5B-Instruct</strong>
+      (<a href="https://huggingface.co/onnx-community/Qwen2.5-1.5B-Instruct" target="_blank" rel="noreferrer">fiche du modèle</a>),
       1,5 milliard de paramètres, quantifié pour l'inférence dans le navigateur. Tout tourne ici,
       via <a href="https://huggingface.co/docs/transformers.js" target="_blank" rel="noreferrer">🤗 Transformers.js</a>
       et ONNX Runtime Web — aucune donnée envoyée nulle part. Une fois chargé, ça fonctionne même hors ligne.
     </p>
     <p class="gate-error" id="gate-error" hidden></p>
-    <button class="load-btn" id="load-btn">Charger le modèle (~1,4 Go)</button>
+    <button class="load-btn" id="load-btn">Charger le modèle (plus de 1 Go)</button>
   </div>
 
   <!-- Écran de chargement -->

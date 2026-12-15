@@ -1396,12 +1396,12 @@ class UVIIDE:
 
     def _sur_clic_deconnexion(self) -> None:
         uvi_auth.logout()
-        self.engine._shion_clients_par_niveau.clear()
+        self._shion_reset_conversation()
         self._rafraichir_badge_compte()
         self._set_status(self._t("Déconnecté."))
 
     def _apres_connexion(self) -> None:
-        self.engine._shion_clients_par_niveau.clear()
+        self._shion_reset_conversation()
         self._rafraichir_badge_compte()
         self._set_status("Prêt.")
 
@@ -2957,18 +2957,16 @@ class UVIIDE:
         self.show_terminal()
         self.log("=== PARAMÈTRES UVI ===", "sys")
         for libelle, valeur in (
-            ("Backend SHION", SHION_BACKEND),
+            ("Backend SHION", "local"),
             ("Serveur SHION", SHION_SERVER_URL),
-            ("Modèle", DEEPSEEK_MODEL_NAME if SHION_BACKEND != "shion" else SHION_MODEL_NAME),
+            ("Modèle", SHION_MODEL_NAME),
             ("SHION disponible", "oui" if HAS_SHION and self.engine.shion_client else "non"),
             ("VM disponible", "oui" if HAS_VM else "non"),
             ("Stockage", self.vfs.storage_dir if hasattr(self.vfs, "storage_dir") else "mémoire"),
             ("Mémoire max", "%d octets" % MAX_MEMORY_BYTES),
         ):
             self.log("  %-18s %s" % (libelle + " :", valeur), "info")
-        self.log("Ces valeurs se règlent par variables d'environnement — "
-                 "voir docs/SHION_ARCHITECTURE.md (backend shion) ou "
-                 "docs/SERVEUR_DEEPSEEK.md (backend deepseek).", "sys")
+        self.log("Voir docs/SERVEUR_LOCAL_CPU.md pour régler Shion.", "sys")
 
     # ------------------------------------------------------------------
     # Colonne gauche
@@ -3898,11 +3896,11 @@ class UVIIDE:
         contenu.master.pack(fill=tk.X)
         self.champs_parametres = {}
         for cle, libelle, valeur, aide in (
-            ("url", "Adresse du serveur", SHION_SERVER_URL, "ex. http://192.168.1.50:8000"),
-            ("modele", "Nom du modèle", DEEPSEEK_MODEL_NAME, "doit correspondre à /v1/models"),
-            ("cle", "Clé d'API", DEEPSEEK_API_KEY, "ignorée si le serveur n'en exige pas"),
-            ("temperature", "Température", str(DEEPSEEK_TEMPERATURE), "0.5 à 0.7 — jamais 0"),
-            ("max_tokens", "Budget de tokens", str(DEEPSEEK_MAX_TOKENS), "≥ 4096 conseillé"),
+            ("url", "Adresse du serveur", SHION_SERVER_URL, "boucle locale : http://127.0.0.1:8000"),
+            ("modele", "Nom du modèle", SHION_MODEL_NAME, "doit correspondre à /v1/models"),
+            ("cle", "Clé d'API", SHION_API_KEY, "ignorée si le serveur n'en exige pas"),
+            ("temperature", "Température", "0.25", "0 à 1"),
+            ("max_tokens", "Budget de tokens", "300", "16 à 1024"),
         ):
             self._tr(tk.Label(contenu, bg=T.PANNEAU, fg=T.TEXTE,
                               font=("Segoe UI", 8, "bold")), libelle).pack(
@@ -3961,24 +3959,14 @@ class UVIIDE:
         contenu_local.master.pack(fill=tk.X, pady=(8, 0))
         tk.Label(contenu_local, text=
                  "Lance server/serve_llamacpp.py depuis l'IDE et reconnecte "
-                 "SHION dessus automatiquement. Un seul modèle chargé à la "
-                 "fois : changer de taille arrête l'autre proprement.",
+                 "SHION dessus automatiquement. Voir docs/SERVEUR_LOCAL_CPU.md.",
                  bg=T.PANNEAU, fg=T.TEXTE_FAIBLE, font=("Segoe UI", 7),
                  wraplength=280, justify=tk.LEFT).pack(
                      anchor=tk.W, padx=12, pady=(8, 6))
         barre_local = tk.Frame(contenu_local, bg=T.PANNEAU)
         barre_local.pack(fill=tk.X, padx=12)
-        # Étiquettes des boutons seulement -- "Shion-Flash"/"Shion" plutôt
-        # que "1,5B"/"7B" (les tailles DeepSeek d'origine), à la demande.
-        # Le préréglage interne (clé "1.5b"/"7b" passée à
-        # _definir_modele_local, alias exposé sur /v1/models, champ "Nom du
-        # modèle" et table ÉTAT DU SYSTÈME plus bas) reste identique --
-        # seul ce que l'utilisateur LIT sur ces deux boutons change, pas la
-        # mécanique ni les identifiants techniques réels.
-        self._bouton_plat(barre_local, "Shion-Flash", lambda: self._definir_modele_local("1.5b"),
-                          couleur=T.CYAN, icone="⚡", gras=False).pack(side=tk.LEFT)
-        self._bouton_plat(barre_local, "Shion", lambda: self._definir_modele_local("7b"),
-                          couleur=T.VIOLET, icone="🐢", gras=False).pack(side=tk.LEFT, padx=6)
+        self._bouton_plat(barre_local, "Démarrer Shion", self._definir_modele_local,
+                          couleur=T.CYAN, icone="▶", gras=False).pack(side=tk.LEFT)
         self._bouton_plat(barre_local, "Arrêter", self._arreter_modele_local,
                           couleur=T.ROUGE, icone="■", gras=False).pack(side=tk.LEFT)
         self.label_statut_modele_local = tk.Label(
@@ -4052,7 +4040,7 @@ class UVIIDE:
             self.table_parametres.delete("1.0", tk.END)
             client = self.engine.shion_client
             lignes = (
-                ("Backend SHION", SHION_BACKEND, "val"),
+                ("Backend SHION", "local", "val"),
                 ("Client actif", type(client).__name__ if client else "aucun",
                  "oui" if client else "non"),
                 ("SHION", "disponible" if (HAS_SHION and client) else "indisponible",
@@ -4072,79 +4060,39 @@ class UVIIDE:
         except tk.TclError:
             pass
 
-    def appliquer_parametres(self):
-        """Reconstruit le client SHION avec les valeurs saisies.
-
-        On remplace l'INSTANCE, pas les constantes du module : les
-        constantes sont lues au chargement par d'autres chemins, et les
-        réécrire donnerait un état incohérent entre ce que le client fait et
-        ce que les messages d'erreur annoncent."""
+    def _client_shion_configure(self):
         champs = self.champs_parametres
+        return ShionIDEClient(
+            base_url=champs["url"].get().strip(),
+            model_name=champs["modele"].get().strip(),
+            api_key=champs["cle"].get().strip(),
+            temperature=float(champs["temperature"].get().strip()),
+            max_tokens=int(champs["max_tokens"].get().strip()),
+        )
+
+    def appliquer_parametres(self):
         try:
-            temperature = float(champs["temperature"].get().strip())
-            max_tokens = int(champs["max_tokens"].get().strip())
-        except ValueError:
-            self.log("Température et budget doivent être numériques.", "err")
-            return
-        if temperature < 0.4:
-            # Refus assumé : c'est le mode de défaillance documenté n°1 des
-            # distillations R1. Laisser passer 0.0 produirait des réponses
-            # en boucle que l'utilisateur attribuerait au serveur.
-            self.log("Température < 0.4 refusée : DeepSeek-R1 part en "
-                     "répétitions sans fin. Utilisez 0.5 à 0.7.", "err")
-            return
-        try:
-            client = DeepSeekClient(
-                base_url=champs["url"].get().strip(),
-                model_name=champs["modele"].get().strip(),
-                api_key=champs["cle"].get().strip() or "uvi-local",
-                # BUGFIX : température et budget de tokens étaient calculés
-                # et VALIDÉS ci-dessus, puis jamais transmis au client
-                # reconstruit (DeepSeekClient() ignorait ces deux champs à
-                # la construction) -- cliquer "Appliquer" changeait donc
-                # silencieusement l'URL/le modèle/la clé mais laissait
-                # tourner l'ancienne température et l'ancien budget, sans
-                # le moindre message pour le signaler. Voir aussi
-                # DeepSeekClient.__init__, qui accepte désormais ces deux
-                # valeurs par instance au lieu de lire uniquement les
-                # constantes de module.
-                temperature=temperature,
-                max_tokens=max_tokens,
-            )
-        except Exception as e:
-            self.log("Client non construit : %s" % e, "err")
+            client = self._client_shion_configure()
+        except (ValueError, LLMClientError) as e:
+            self.log("Paramètres Shion invalides : %s" % e, "err")
             return
         self.engine.shion_client = client
         self.rafraichir_parametres()
-        self._set_status("Paramètres appliqués.")
-        self.log("Client SHION reconstruit → %s (modèle %s, température %.2f, budget %d)"
-                 % (client.base_url, client.model_name, client.temperature, client.max_tokens), "ok")
+        self._set_status("Paramètres Shion appliqués.")
 
     def tester_connexion_shion(self):
-        """Interroge /v1/models du serveur configuré, dans un thread daemon.
-
-        Rend le NOM EXACT servi : c'est précisément l'information dont on a
-        besoin pour corriger un HTTP 404, et la faire remonter ici évite
-        d'aller la chercher au curl sur une autre machine."""
-        url = self.champs_parametres["url"].get().strip().rstrip("/")
-        cle = self.champs_parametres["cle"].get().strip() or "uvi-local"
-        self.show_terminal()
-        self.log("Test de connexion vers %s ..." % url, "sys")
+        try:
+            client = self._client_shion_configure()
+        except (ValueError, LLMClientError) as e:
+            self.log("Paramètres Shion invalides : %s" % e, "err")
+            return
 
         def _worker():
             try:
-                requete = urllib.request.Request("%s/v1/models" % url)
-                requete.add_header("Authorization", "Bearer %s" % cle)
-                with urllib.request.urlopen(requete, timeout=15) as reponse:
-                    corps = json.loads(reponse.read().decode("utf-8"))
-                noms = [m.get("id") for m in corps.get("data", [])]
-                message, niveau = ("Serveur joignable. Modèle(s) servi(s) : %s"
-                                   % (", ".join(n for n in noms if n) or "aucun"), "ok")
-            except urllib.error.HTTPError as e:
-                message, niveau = ("Serveur joignable mais refuse (HTTP %d). "
-                                   "Vérifiez la clé d'API." % e.code, "err")
-            except Exception as e:
-                message, niveau = ("Serveur injoignable : %s" % e, "err")
+                noms = client.models()
+                message, niveau = ("Modèles locaux : " + (", ".join(noms) or "aucun"), "ok")
+            except LLMClientError as e:
+                message, niveau = str(e), "err"
             self._poster_ui(lambda: self.log(message, niveau))
 
         threading.Thread(target=_worker, daemon=True).start()
@@ -4155,47 +4103,23 @@ class UVIIDE:
 
     #: Noms affichés pour les préréglages du modèle local -- voir la note
     #: sur les étiquettes de bouton dans _build_panneau_parametres. Ne
-    #: change QUE ce qui est écrit dans les messages utilisateur ci-dessous
-    #: (log/statut) ; la clé "1.5b"/"7b" elle-même, l'alias technique
-    #: (deepseek-r1-distill-qwen-*) et le champ "Nom du modèle" restent
-    #: inchangés.
-    _NOMS_AFFICHES_PRESET = {"1.5b": "Shion-Flash", "7b": "Shion"}
-
-    def _definir_modele_local(self, preset: str) -> None:
-        """Démarre server/serve_llamacpp.py (préréglage \"1.5b\" ou \"7b\")
-        comme sous-processus de l'IDE, attend qu'il soit prêt, puis
-        reconnecte SHION dessus -- voir docs/SERVEUR_LOCAL_CPU.md pour les
-        mesures de vitesse par préréglage sur cette machine (les deux sont
-        lents ici faute d'AVX2, mais le principe vaut pour toute machine).
-
-        Aucun redémarrage si le préréglage demandé tourne déjà (évite de
-        perdre ~10-20s de rechargement pour rien en cliquant deux fois sur
-        le même bouton)."""
-        nom_affiche = self._NOMS_AFFICHES_PRESET.get(preset, preset)
-        if (self._preset_llm_local_actif == preset
-                and self._processus_llm_local is not None
-                and self._processus_llm_local.poll() is None):
-            self.log("%s local tourne déjà." % nom_affiche, "sys")
+    def _definir_modele_local(self):
+        """Start the single local model configured in the project."""
+        preset = "local"
+        nom_affiche = "Shion local"
+        if self._processus_llm_local is not None and self._processus_llm_local.poll() is None:
+            self.log("Shion local tourne déjà.", "sys")
             return
-
         racine = os.path.dirname(os.path.abspath(__file__))
-        script = os.path.join(racine, "server", "serve_llamacpp.py")
-        alias_attendu = {
-            "1.5b": "deepseek-r1-distill-qwen-1.5b",
-            "7b": "deepseek-r1-distill-qwen-7b",
-        }.get(preset)
-        if alias_attendu is None:
-            return
-        if not os.path.isfile(script):
-            self.log("server/serve_llamacpp.py introuvable.", "err")
-            return
+        alias_attendu = SHION_MODEL_NAME
 
         self._arreter_modele_local(silencieux=True)
         self._set_statut_modele_local("Démarrage de %s..." % nom_affiche)
         self.log("Lancement du serveur local llama.cpp (%s)..." % nom_affiche, "sys")
         try:
+            from server.serve_llamacpp import command as commande_modele
             self._processus_llm_local = subprocess.Popen(
-                [sys.executable, script, preset], cwd=racine,
+                commande_modele(alias=alias_attendu), cwd=racine,
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
@@ -4209,10 +4133,10 @@ class UVIIDE:
         # sur le thread Tk, pas dans le thread de sondage ci-dessous (accès
         # widget hors thread principal à éviter -- même règle que
         # tester_connexion_shion juste au-dessus).
-        cle = self.champs_parametres["cle"].get().strip() or "uvi-local"
+        cle = self.champs_parametres["cle"].get().strip()
 
         def _attendre_pret():
-            url = "http://127.0.0.1:8000/v1/models"
+            client = ShionIDEClient(base_url="http://127.0.0.1:8000", model_name=alias_attendu, api_key=cle)
             debut = time.time()
             while time.time() - debut < 120:
                 if (self._processus_llm_local is None
@@ -4226,11 +4150,7 @@ class UVIIDE:
                     self._poster_ui(_sur_arret_premature)
                     return
                 try:
-                    requete = urllib.request.Request(url)
-                    requete.add_header("Authorization", "Bearer %s" % cle)
-                    with urllib.request.urlopen(requete, timeout=3) as reponse:
-                        corps = json.loads(reponse.read().decode("utf-8"))
-                    noms = [m.get("id") for m in corps.get("data", [])]
+                    noms = client.models()
                     if alias_attendu in noms:
                         self._poster_ui(
                             lambda: self._finaliser_bascule_modele_local(alias_attendu))
@@ -4739,52 +4659,22 @@ class UVIIDE:
             self.log("  ligne %d" % ligne, "info")
 
     def action_shion(self, action):
-        """Quatre raccourcis qui envoient le code de l'éditeur à SHION.
-
-        La consigne « réponds en français » n'est pas décorative : les
-        distillations R1 de DeepSeek répondent volontiers en anglais ou en
-        chinois quand la question ne fixe pas la langue, y compris quand le
-        code commenté est en français.
-
-        expliquer/optimiser/deboguer envoient désormais bien plus que le
-        code brut : _construire_contexte_langage_uvi y ajoute la référence
-        du langage UVI ET l'AST réel du code (produit par le VRAI parseur,
-        pas deviné par SHION) -- voir sa docstring pour le pourquoi. Avant
-        ce changement, SHION ne recevait que le texte source et devait
-        deviner la syntaxe par analogie avec un langage connu, ce qui
-        produisait des explications plausibles mais parfois fausses sur
-        les points où UVI diverge. L'historique affiché reste COURT (la
-        consigne seule) grâce aux paramètres question/prompt_envoye de
-        _chat_send -- l'utilisateur ne voit pas défiler l'AST complet à
-        chaque clic, seulement la question posée."""
-        code = self.editor.get("1.0", tk.END).strip()
-        if action != "generer" and not code:
+        """Ask for a read-only review of the editor snapshot."""
+        code = self.editor.get("1.0", tk.END).rstrip()
+        if action != "generer" and not code.strip():
             self.show_terminal()
             self.log("Éditeur vide : écrivez d'abord un script.", "err")
             return
         consignes = {
-            "expliquer": "Explique ce code UVI en détail, en français, étape par étape.",
-            "optimiser": "Propose une version optimisée de ce code UVI, en "
-                         "français, en expliquant chaque changement.",
-            "deboguer": "Trouve les bugs de ce code UVI et propose une correction, en français.",
+            "expliquer": "Explique ce code UVI étape par étape en français.",
+            "optimiser": "Propose une amélioration mesurable en conservant le comportement.",
+            "deboguer": "Identifie les problèmes de ce code UVI et suggère des corrections.",
+            "generer": "Donne un petit exemple complet et indenté en UVI.",
         }
-        # show_shion() basculait vers l'onglet SHION du workspace central --
-        # supprimé (voir la note dans _build_barre_onglets) car mort : la
-        # VRAIE conversation se déroule dans la colonne de droite
-        # (_build_colonne_shion), déjà en permanence à l'écran, donc rien à
-        # « montrer » explicitement ici.
-        if action == "generer":
-            texte_affiche = "Génère un script UVI complet et commenté, en français."
-            prompt = (
-                UVI_REFERENCE_LANGAGE + "\n\n" + texte_affiche
-                + " Respecte STRICTEMENT la syntaxe ci-dessus : n'invente "
-                  "aucun mot-clé ou symbole qui n'y figure pas."
-            )
-        else:
-            texte_affiche = consignes[action]
-            prompt = self._construire_contexte_langage_uvi() + "\n\nQuestion : " + texte_affiche
-        self._chat_send("shion", self.engine.shion_client, "SHION",
-                        question=texte_affiche, prompt_envoye=prompt)
+        self._chat_send("shion", self.engine.llm_client_prioritaire(), "SHION",
+                        question=consignes[action],
+                        source_uvi=code if action != "generer" else None,
+                        review_mode=action)
 
     def _build_editor(self):
         self.frame_editor = tk.Frame(self.workspace, bg=T.CHAMP)
@@ -5384,47 +5274,10 @@ class UVIIDE:
         historique.config(state=tk.DISABLED)
         historique.see(tk.END)
 
-    def _construire_contexte_langage_uvi(self) -> str:
-        """Bloc de contexte optionnel pour SHION : référence du langage
-        (UVI_REFERENCE_LANGAGE) + code actuel de l'éditeur + son AST RÉEL,
-        produit par le vrai parseur UVI (self.engine.parser), pas par SHION
-        lui-même -- voir la case « Inclure le code + AST de l'éditeur » de
-        _build_shion_tab, qui déclenche cet enrichissement dans _chat_send.
-
-        POURQUOI L'AST ET PAS SEULEMENT LE CODE SOURCE : lui montrer le
-        texte seul laisse SHION deviner la syntaxe par analogie avec un
-        langage connu -- justement la source d'erreur qu'UVI_REFERENCE_LANGAGE
-        cherche à éviter. L'AST est la sortie du VRAI parseur : aucune
-        réinterprétation possible, juste la structure telle qu'UVI l'a
-        effectivement comprise (via Parser.program_to_json, déjà utilisé
-        par IAAgent.export_ast pour le même besoin côté humain).
-
-        Troncature volontaire : le serveur local tourne avec un contexte de
-        4096 tokens (voir docs/SERVEUR_LOCAL_CPU.md) -- un script long,
-        une fois transformé en JSON d'AST (souvent 3 à 5x plus verbeux que
-        le source), l'épuiserait à lui seul, sans laisser de place à la
-        réponse."""
-        code = self.editor.get("1.0", tk.END).rstrip()
-        if not code.strip():
-            return UVI_REFERENCE_LANGAGE + "\n(Éditeur vide -- aucun code à analyser.)"
-        try:
-            noeuds = self.engine.parser.parse_program(code.splitlines())
-            ast_json = self.engine.parser.program_to_json(noeuds)
-        except Exception as e:
-            ast_json = "(échec de l'analyse syntaxique : %s)" % e
-        code_tronque = code if len(code) <= 3000 else code[:3000] + "\n... (tronqué)"
-        ast_tronque = ast_json if len(ast_json) <= 6000 else ast_json[:6000] + "\n... (tronqué)"
-        return (
-            UVI_REFERENCE_LANGAGE
-            + "\n[Code source UVI actuel de l'éditeur]\n```\n%s\n```\n" % code_tronque
-            + "\n[AST réel de ce code, produit par le parseur UVI -- source "
-              "de vérité structurelle, pas une reformulation]\n```json\n%s\n```"
-            % ast_tronque
-        )
-
     def _chat_send(self, prefixe: str, client, nom_repondeur: str,
                    question: Optional[str] = None,
-                   prompt_envoye: Optional[str] = None):
+                   prompt_envoye: Optional[str] = None,
+                   source_uvi: Optional[str] = None, review_mode: Optional[str] = None):
         """Envoi non bloquant commun aux deux onglets de discussion.
 
         La requête réseau (LLMClient.complete, bloquante -- urllib avec
@@ -5447,7 +5300,7 @@ class UVIIDE:
         dans l'historique (COURT, lisible) ; `prompt_envoye` (par défaut
         identique à `question` si omis) est ce qui part réellement au
         modèle -- peut être bien plus long (référence du langage UVI + AST,
-        voir _construire_contexte_langage_uvi) sans polluer l'historique
+        et le contexte de code) sans polluer l'historique
         affiché. Sans ces paramètres (appel interactif normal), les deux
         sont identiques et lus depuis le champ de saisie."""
         saisie = getattr(self, prefixe + "_input")
@@ -5473,14 +5326,13 @@ class UVIIDE:
 
         def _worker():
             try:
-                reponse = client.complete(prompt_envoye)
+                if review_mode is None:
+                    reponse = client.complete(prompt_envoye)
+                else:
+                    reponse = client.complete(prompt_envoye, remember=False,
+                                               source=source_uvi, review_mode=review_mode)
                 erreur = None
             except LLMClientError as e:
-                # LLMClientError couvre tous les backends (DeepSeekClientError,
-                # ShionClientError...) sans avoir à les connaître un par un --
-                # rattraper une exception plus spécifique aurait laissé filer
-                # les autres, invisibles dans un thread daemon, et l'onglet
-                # serait resté figé sur "saisie désactivée".
                 reponse, erreur = None, str(e)
             except Exception as e:  # filet : un thread daemon qui meurt en silence gèlerait l'onglet
                 reponse, erreur = None, "Erreur inattendue : %s" % e
@@ -5516,7 +5368,7 @@ class UVIIDE:
     # : la colonne de droite (seule survivante, seule jamais réellement
     # utilisée) les appelle toujours -- voir _build_colonne_shion.
     def _shion_send_message(self):
-        self._chat_send("shion", self.engine.shion_client, "SHION")
+        self._chat_send("shion", self.engine.llm_client_prioritaire(), "SHION")
 
     def _shion_reset_conversation(self):
         if self.engine.shion_client is not None:
@@ -6556,7 +6408,7 @@ class UVIIDE:
         # BUGFIX (gel de l'IDE, + deadlock sur ?INPUT) : vm.run() était
         # appelée ICI, directement sur le thread principal Tkinter. C'est
         # une boucle Python bloquante, qui en plus peut attendre un réseau
-        # (SHION.ASK -> shion_ask_fn -> DEEPSEEK_REQUEST_TIMEOUT_S=180s) ou
+        # (SHION.ASK -> shion_ask_fn -> SHION_REQUEST_TIMEOUT_S=180s) ou
         # une saisie utilisateur (?INPUT -> request_input). request_input
         # POSTE l'ouverture de sa barre de saisie via _poster_ui, qui n'est
         # vidée que par _pomper_file_ui -- qui elle-même ne tourne que si
@@ -6660,7 +6512,7 @@ class UVIIDE:
         # BUGFIX (gel de l'IDE) : une commande REPL peut contenir !ERIS(...),
         # évalué en EXPRESSION par _eval_expr_or_eris -- lequel appelle
         # client.complete(...) de façon SYNCHRONE (requête réseau, jusqu'à
-        # DEEPSEEK_REQUEST_TIMEOUT_S=180s si SHION répond à ERIS en
+        # SHION_REQUEST_TIMEOUT_S=180s si SHION répond à ERIS en
         # priorité, cf. llm_client_prioritaire). SHION.ASK en tant
         # qu'INSTRUCTION dédiée est déjà non-bloquant (_exec_shion, thread
         # daemon) ; ce chemin-ci, tapé directement dans la console, ne

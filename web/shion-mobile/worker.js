@@ -1,16 +1,4 @@
-// web/shion-mobile/worker.js — moteur d'inférence de Shion Mobile.
-//
-// Shion-Nano (le petit réseau maison de shion/model.py, ~468 000 paramètres)
-// a été abandonné ici : trop jeune pour produire des réponses compréhensibles
-// (voir web/shion-mobile/index.html pour le contexte affiché à l'utilisateur).
-// À la place, Shion Mobile fait tourner un VRAI modèle DeepSeek pré-entraîné
-// -- DeepSeek-R1-Distill-Qwen-1.5B -- entièrement dans ce Web Worker via
-// Transformers.js + ONNX Runtime Web (backend WebGPU). Aucun serveur,
-// aucune requête réseau après le téléchargement initial des poids.
-//
-// Repris (structure Singleton, contrat de messages, découpage
-// thinking/answering) du modèle de référence officiel Hugging Face :
-// https://github.com/huggingface/transformers.js-examples/tree/main/deepseek-r1-webgpu
+// Qwen conversation locale dans le navigateur via Transformers.js et WebGPU.
 import {
   AutoTokenizer,
   AutoModelForCausalLM,
@@ -36,7 +24,7 @@ async function check() {
 // explicite de l'utilisateur (voir le bouton "Charger le modèle" côté UI),
 // jamais au chargement de la page -- le téléchargement fait ~1,4 Go.
 class TextGenerationPipeline {
-  static model_id = "onnx-community/DeepSeek-R1-Distill-Qwen-1.5B-ONNX";
+  static model_id = "onnx-community/Qwen2.5-1.5B-Instruct";
 
   static async getInstance(progress_callback = null) {
     this.tokenizer ??= AutoTokenizer.from_pretrained(this.model_id, {
@@ -62,15 +50,7 @@ async function generate(messages) {
     return_dict: true,
   });
 
-  // DeepSeek-R1-Distill "réfléchit" entre <think> et </think> avant de
-  // répondre -- on suit ces deux jetons pour distinguer, côté UI, le
-  // brouillon de raisonnement (affiché en repliable) de la réponse finale.
-  const [START_THINKING_TOKEN_ID, END_THINKING_TOKEN_ID] = tokenizer.encode(
-    "<think></think>",
-    { add_special_tokens: false },
-  );
-
-  let state = "thinking";
+  const state = "answering";
   let startTime;
   let numTokens = 0;
   let tps;
@@ -78,9 +58,6 @@ async function generate(messages) {
     startTime ??= performance.now();
     if (numTokens++ > 0) {
       tps = (numTokens / (performance.now() - startTime)) * 1000;
-    }
-    if (tokens[0] == END_THINKING_TOKEN_ID) {
-      state = "answering";
     }
   };
   const callback_function = (output) => {
@@ -99,7 +76,7 @@ async function generate(messages) {
   const { past_key_values, sequences } = await model.generate({
     ...inputs,
     do_sample: false,
-    max_new_tokens: 2048,
+    max_new_tokens: 384,
     streamer,
     stopping_criteria,
     return_dict_in_generate: true,

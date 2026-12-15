@@ -1,0 +1,164 @@
+{
+  "syntax": [
+    [
+      "comment déclarer une fonction en UVI",
+      "à quoi sert DEF",
+      "CALL calcule(8) -> réponse",
+      "je veux une fonction avec paramètres et valeur de retour",
+      "comment utiliser _retour dans mes fonctions",
+      "comment faire un appel de fonction",
+      "utiliser une routine avec des arguments",
+      "renvoyer une valeur à l'appelant"
+    ],
+    [
+      "une fonction UVI prend-elle des paramètres",
+      "écrire DEF avec un argument"
+    ],
+    [
+      "où récupérer le résultat d'une fonction",
+      "rappelle-moi la syntaxe de CALL",
+      "est-ce que _retour est la valeur renvoyée"
+    ]
+  ],
+  "indent": [
+    [
+      "comment activer l'indentation",
+      "ma directive @SYNTAX INDENT ne fonctionne pas",
+      "structurer les blocs indentés",
+      "faut-il des espaces ou des tabulations",
+      "imbriquer des blocs par indentation",
+      "passer du mode historique à la syntaxe indentée",
+      "délimiter un bloc avec des espaces",
+      "comment convertir un ancien script avec le migrateur"
+    ],
+    [
+      "mélanger des tabulations et des espaces dans un bloc",
+      "migrer des scripts vers @SYNTAX INDENT"
+    ],
+    [
+      "quel en-tête active les blocs indentés",
+      "le nombre d'espaces devant un bloc importe-t-il",
+      "je souhaite passer mon programme historique à la syntaxe indentée"
+    ]
+  ],
+  "vm": [
+    [
+      "quelle différence entre la VM et l'interpréteur",
+      "machine virtuelle à bytecode",
+      "comparer bytecode et interprétation",
+      "mesurer les performances de la VM",
+      "vérifier la parité entre les moteurs UVI",
+      "choisir le backend d'exécution",
+      "compiler un programme en bytecode",
+      "bench de la machine virtuelle UVI"
+    ],
+    [
+      "quel moteur utilise le bytecode",
+      "chronométrer la machine virtuelle"
+    ],
+    [
+      "interpréteur ou exécution en bytecode",
+      "en quoi la machine virtuelle est différente",
+      "comment benchmarker les moteurs d'exécution"
+    ]
+  ],
+  "memory": [
+    [
+      "à quoi sert @admin",
+      "tampons bornés en mémoire",
+      "allouer un buffer dans @admin",
+      "permissions admin et limites mémoire",
+      "est-ce que MEM gère la libération automatique",
+      "contrôler un offset dans un tampon",
+      "mémoire bas niveau UVI",
+      "écrire un octet dans un buffer borné"
+    ],
+    [
+      "qui autorise l'utilisation de @admin",
+      "comment gérer des tampons en mémoire"
+    ],
+    [
+      "quand est libéré un buffer",
+      "une primitive MEM peut-elle dépasser les bornes du tampon",
+      "est-ce que @admin donne des droits en mémoire"
+    ]
+  ],
+  "ports": [
+    [
+      "lire le port texte IO.READ",
+      "écrire sur un port texte avec IO.WRITE",
+      "l'hôte refuse la lecture du port",
+      "brancher une sortie IO sur l'hôte",
+      "permissions de l'hôte pour les entrées sorties",
+      "envoyer une ligne à un port texte",
+      "convertir une entrée texte lue sur un port",
+      "configurer les ports IO"
+    ],
+    [
+      "IO.WRITE requiert un hôte compatible",
+      "peut-on lire sur un port texte"
+    ],
+    [
+      "accord de l'hôte pour la lecture d'un port",
+      "comment écrire du texte en sortie avec IO.WRITE",
+      "quel adaptateur gère les entrées sorties"
+    ]
+  ],
+  "bootstrap": [
+    [
+      "vérifier le bootstrap",
+      "le compilateur est écrit en UVI",
+      "le compilateur UVI peut-il se compiler lui-même",
+      "exécuter python -m bootstrap.uvi_bootstrap verify",
+      "quelle est la portée du compilateur auto-hébergé",
+      "tester le self hosting de UVI",
+      "amorçage du compilateur UVI",
+      "comment vérifier le compilateur de référence"
+    ],
+    [
+      "c'est quoi l'auto-hébergement du compilateur",
+      "exécuter la vérification du bootstrap"
+    ],
+    [
+      "une partie du compilateur est-elle auto-hébergée",
+      "comment lancer bootstrap verify",
+      "le compilateur peut-il compiler son propre code"
+    ]
+  ],
+  "unknown": [
+    [
+      "il fait beau aujourd’hui",
+      "donne moi une recette de crêpes",
+      "qui a remporté le tournoi",
+      "comment installer mon imprimante",
+      "où acheter du café",
+      "écris un poème",
+      "je voudrais réserver une table",
+      "quelle est la capitale du Japon",
+      "comment porter ma valise",
+      "quel est mon horoscope",
+      "trouve un café littéraire",
+      "qui est cet acteur"
+    ],
+    [
+      "faire un voyage",
+      "donne-moi un programme de sport",
+      "envoyer une lettre en recommandé",
+      "je cherche une location",
+      "quelle est la météo",
+      "que veut dire bonjour"
+    ],
+    [
+      "liste des monuments à Marseille",
+      "faire réparer un frein",
+      "ai-je laissé la porte ouverte",
+      "écrire un mot pour mon voisin",
+      "j'ai perdu mes écouteurs",
+      "quelle heure est-il",
+      "un menu sans gluten",
+      "puis-je prendre un train demain",
+      "traduire je t'aime",
+      ""
+    ]
+  ]
+}

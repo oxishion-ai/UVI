@@ -38,8 +38,7 @@ lecture seule sans élévation) — voir §2, `DefaultDirName={localappdata}`.
 - Inclus : `assets/` (icônes), `shion/weights/` (Shion-Nano/Micro, quelques
   Mo, le moteur natif de secours), `shion/corpus/`, `UVI_Storage/` (bibliothèque
   standard `.uvi`).
-- **Volontairement exclu** : `models/*.gguf` (poids DeepSeek 1,5B/7B,
-  plusieurs Go) — téléchargés séparément par qui veut le backend DeepSeek
+- **Volontairement exclu** : `models/*.gguf` (poids de conversation Qwen, 1,12 Go) — téléchargés séparément pour utiliser la conversation locale
   local, voir `docs/SERVEUR_LOCAL_CPU.md`. Les embarquer aurait fait gonfler
   l'installateur de plusieurs Go pour une fonctionnalité optionnelle.
 

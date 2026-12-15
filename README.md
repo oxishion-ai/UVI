@@ -52,38 +52,29 @@ Le [bilan UVI.7](docs/CLOTURE_UVI7.md) regroupe les commandes et la checklist An
 
 | Dossier / fichier | Contenu |
 |---|---|
-| `uvi_core.py` | Le langage UVI (lexer/parser/VM/interpréteur), l'IDE Tkinter, les clients IA (Shion, DeepSeek) |
+| `uvi_core.py` | Le langage UVI (lexer/parser/VM/interpréteur), l'IDE Tkinter, les clients IA (Shion) |
 | `shion/` | Moteur d'IA Shion : quantification, chargement mémoire paresseux, attention par fenêtre glissante, entraînement, serveur HTTP — voir `docs/SHION_ARCHITECTURE.md` |
 | `assets/` | Identité visuelle UVI (logo/icônes) et le script qui les génère |
 | `docs/SHION_ARCHITECTURE.md` | Architecture complète de Shion (topologie, algorithme mémoire, plan de déploiement) |
-| `docs/SERVEUR_DEEPSEEK.md` | Comment servir DeepSeek-R1 via vLLM en remplacement/complément de Shion |
-| `server/` | Scripts du serveur DeepSeek/vLLM (`start_server.sh`, `smoke_test.py`, `serve_vllm.py`) |
+| `server/` | Serveur de conversation locale llama.cpp et test de connexion |
 | `UVI_Storage/` | Système de fichiers virtuel persistant de l'IDE (scripts, bibliothèque standard `.uvi`) |
 | `uvi_auth.py` | Connexion Google (Supabase Auth) et niveau d'abonnement de l'app de bureau — voir `docs/COMPTES_ABONNEMENTS.md` |
 | `supabase/` | Schéma de la base de données (comptes, abonnements) et fonction webhook Stripe |
 | `web/site/` | Site vitrine UVI (statique, à déployer sur Netlify — voir `docs/DEPLOIEMENT_NETLIFY.md`) |
 | `packaging/` | Empaquetage Windows (PyInstaller + Inno Setup) — voir `docs/EMPAQUETAGE_WINDOWS.md` |
 
-## Deux backends pour SHION.ASK
+## Shion dans l’IDE
 
-| | `SHION_BACKEND=shion` (défaut) | `SHION_BACKEND=deepseek` |
-|---|---|---|
-| Où ça tourne | En process ou serveur local léger (`shion/server.py`) | Serveur vLLM distant, GPU requis |
-| Dépendances | NumPy uniquement | vLLM + GPU (voir `docs/SERVEUR_DEEPSEEK.md`) |
-| Qualité de réponse | Modèle de démonstration (~10^5 à 10^8 paramètres selon le palier entraîné) | DeepSeek-R1-Distill-Qwen-7B, état de l'art à cette taille |
-| Coût | 0 $, tourne sur machine modeste | Nécessite un GPU |
-
-Basculer d'un backend à l'autre ne coûte qu'une variable d'environnement :
-
-```bash
-export SHION_BACKEND=deepseek   # ou "shion" pour revenir au moteur local
-```
+[Configurer la conversation locale](docs/SERVEUR_LOCAL_CPU.md). Shion
+combine un modèle de conversation Qwen préentraîné, le parseur UVI et
+un petit [réseau de sélection de mémo](shion/UVI_INTENT.md) entraîné
+sur des requêtes UVI en français. L’analyse du code n’exécute pas le
+programme et peut fonctionner sans serveur de conversation.
 
 ## Documentation
 
 - `docs/SHION_ARCHITECTURE.md` — architecture de Shion, de bout en bout.
-- `docs/SERVEUR_DEEPSEEK.md` — déploiement du backend DeepSeek/vLLM (GPU requis).
-- `docs/SERVEUR_LOCAL_CPU.md` — même backend DeepSeek, en local sur CPU via llama.cpp (sans GPU, sans Colab).
+- `docs/SERVEUR_LOCAL_CPU.md` — installation et lancement du modèle local sur CPU.
 - `docs/DEPLOIEMENT_NETLIFY.md` — déployer le site vitrine sur Netlify depuis le dépôt privé.
 - `docs/COMPTES_ABONNEMENTS.md` — comptes utilisateurs, connexion Google, abonnements UVI Pro/Plus (Supabase + Stripe).
 - `docs/EMPAQUETAGE_WINDOWS.md` — empaqueter UVI en logiciel Windows téléchargeable (PyInstaller + Inno Setup).

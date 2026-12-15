@@ -1,31 +1,7 @@
-"""shion/distill.py — Distillation de connaissances : Shion (l'élève)
-apprend à partir des réponses d'un modèle professeur déjà entraîné.
+"""Build a training dataset from an explicitly provided teacher callable.
 
-CE MODULE NE DÉPEND D'AUCUN CLIENT LLM PARTICULIER. `teacher_complete_fn`
-est n'importe quel callable `str -> str` -- en pratique, l'un des clients
-DÉJÀ PRÉSENTS dans uvi_core.py (DeepSeekClient.complete, ErisClient.complete
-ou tout objet respectant le même contrat LLMClient). Shion n'a donc besoin
-d'AUCUNE dépendance réseau propre pour se distiller : il réutilise
-l'infrastructure existante du projet, exactement l'esprit "zero-budget" —
-pas de clé API supplémentaire à créer, pas de quota séparé à gérer.
-
-Format produit : un fichier .jsonl de paires {"prompt", "completion"}, que
-train.py peut ensuite consommer directement (voir
-pairs_to_training_text) -- Shion-Nano n'a pas de gabarit de conversation
-dédié comme DeepSeek-R1 : le format d'ENTRAÎNEMENT "Q: ...\\nR: ...\\n\\n"
-EST le format que ShionServingClient doit reproduire à l'inférence (voir
-serving.py), pour que le modèle reconnaisse la structure qu'il a appris.
-
-USAGE (non exécuté automatiquement par ce dépôt : nécessite un teacher
-réellement joignable, réseau ou serveur local -- voir
-docs/SHION_ARCHITECTURE.md §4.1) :
-
-    from shion.distill import build_dataset
-    from uvi_core import DeepSeekClient   # le professeur "open source" déjà présent
-    teacher = DeepSeekClient()
-    build_dataset(teacher.complete, prompts, "shion/corpus/distillation.jsonl")
+No language-model provider is imported or selected by this module.
 """
-
 from __future__ import annotations
 
 import json

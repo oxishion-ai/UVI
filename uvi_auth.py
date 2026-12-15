@@ -43,7 +43,7 @@ TIERS = ("free", "pro", "plus")
 
 class UviAuthError(Exception):
     """Erreur de connexion/abonnement -- message toujours déjà actionable,
-    même contrat que ShionServingError/DeepSeekClientError."""
+    même contrat que les erreurs de Shion."""
 
 
 def is_configured() -> bool:
@@ -94,7 +94,7 @@ def logout() -> None:
 
 # ---------------------------------------------------------------------------
 # Appels réseau Supabase (stdlib urllib uniquement, même patron que
-# DeepSeekClient dans uvi_core.py)
+# client de conversation dans uvi_core.py)
 # ---------------------------------------------------------------------------
 
 def _requete_supabase(url: str, *, headers: Dict[str, str], data: Optional[bytes] = None,
