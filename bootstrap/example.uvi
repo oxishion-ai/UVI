@@ -1,0 +1,17 @@
+@UVI
+@SYNTAX INDENT
+total = 0
+i = 1
+
+*avancer ->
+    total = total + i
+    i = i + 1
+
+%% i <= 5 ->
+    *avancer
+
+~ total == 15 ->
+    ! "Somme correcte"
+|| ->
+    ! "Erreur"
+! total

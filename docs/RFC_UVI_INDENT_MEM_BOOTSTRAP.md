@@ -2,7 +2,7 @@
 
 Référence historique du dialecte indenté : commit 1557eae. Le format
 historique et ses quotas restent disponibles. La région mémoire VM est
-décrite dans [@admin V1](ADMIN_MEMORY_V1.md) ; l’auto-hébergement reste à faire.
+décrite dans [@admin V1](ADMIN_MEMORY_V1.md). Le [bootstrap UVI-B0](../bootstrap/README.md) se compile lui-même sur un sous-ensemble du langage.
 
 ## Utilisation
 
@@ -83,8 +83,7 @@ mobile copie aussi le nouveau module.
    JSON existant ; mesurer opcodes entiers, constantes mutualisées, slots
    temporaires contigus et positions source hors de la boucle chaude.
    Comparer compilation, débit et mémoire avant d'activer une optimisation.
-3. Amorcer un compilateur écrit en UVI dans un sous-ensemble sûr basé sur
-   chaînes, tableaux et fonctions. Le compilateur Python C0 produit C1 ;
-   C1 compile les mêmes sources en C2, puis C2 produit C3. Vérifier l'égalité
-   canonique de C2/C3 et leur comportement sur un corpus indépendant.
-   Le bootstrap ne dépend pas de @admin.
+3. Étendre UVI-B0 au-delà de son noyau de chaînes, tableaux et routines :
+   expressions générales, fonctions DEF/CALL et modules, en conservant
+   les contrôles C2/C3 et les tests différentiels. Le bootstrap ne dépend
+   pas de @admin.

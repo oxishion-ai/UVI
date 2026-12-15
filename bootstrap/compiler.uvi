@@ -1,0 +1,627 @@
+@UVI
+@SYNTAX INDENT
+# UVI-B0. Le pilote lit les tableaux boot_* après HALT.
+*fail ->
+    boot_error = message
+    @STOP
+
+*emit ->
+    TAB.PUSH boot_ops -> e_op
+    TAB.PUSH boot_a -> e_a
+    TAB.PUSH boot_b -> e_b
+    TAB.PUSH boot_lines -> boot_line
+    e_a = ""
+    e_b = ""
+
+*patch_here ->
+    TAB.LEN boot_ops -> target
+    TAB.SET boot_a -> patch_pc -> target
+
+*take ->
+    next_char = li + 1
+    STR.SLICE ln -> li -> next_char -> ch
+    li = next_char
+
+*lex_string ->
+    word = ""
+    *take
+    %% ch != "\"" ->
+        ~ ch == "" ->
+            message = "chaîne non terminée"
+            *fail
+        ~ ch == "\\" ->
+            *take
+            escape = ch
+            ~ escape == "n" ->
+                ch = "\n"
+            || ->
+                ~ escape == "t" ->
+                    ch = "\t"
+                || ->
+                    ~ escape == "r" ->
+                        ch = "\r"
+                    || ->
+                        ~ escape != "\\" ->
+                            ~ escape != "\"" ->
+                                message = "échappement non pris en charge"
+                                *fail
+        word = word + ch
+        *take
+    STR.CONTAINS word -> "{" -> left_brace
+    STR.CONTAINS word -> "}" -> right_brace
+    ~ left_brace == True ->
+        ~ right_brace == True ->
+            message = "interpolation non prise en charge"
+            *fail
+    TAB.PUSH tokens -> word
+    TAB.PUSH kinds -> "S"
+    *take
+    ~ ch != "" ->
+        ~ ch != " " ->
+            ~ ch != "#" ->
+                message = "espace attendu après la chaîne"
+                *fail
+
+*lex_word ->
+    start_word = li - 1
+    keep = 1
+    %% keep == 1 ->
+        ~ ch == "" ->
+            keep = 0
+        || ->
+            ~ ch == " " ->
+                keep = 0
+            || ->
+                ~ ch == "#" ->
+                    keep = 0
+                || ->
+                    *take
+    end_word = li - 1
+    STR.SLICE ln -> start_word -> end_word -> word
+    TAB.PUSH tokens -> word
+    TAB.PUSH kinds -> "W"
+
+*lex_line ->
+    TAB tokens
+    TAB kinds
+    spaces = 0
+    li = 0
+    *take
+    %% ch == " " ->
+        spaces = spaces + 1
+        *take
+    %% ch != "" ->
+        ~ ch == "#" ->
+            ch = ""
+        || ->
+            ~ ch == " " ->
+                *take
+            || ->
+                ~ ch == "\"" ->
+                    *lex_string
+                || ->
+                    *lex_word
+    TAB.LEN tokens -> count
+
+*identifier ->
+    good = 1
+    STR.LEN name -> name_len
+    ~ name_len == 0 ->
+        good = 0
+    STR.SLICE name -> 0 -> 1 -> first_char
+    STR.CONTAINS letters -> first_char -> part_ok
+    ~ part_ok == False ->
+        good = 0
+    name_pos = 1
+    %% name_pos < name_len ->
+        next_name_pos = name_pos + 1
+        STR.SLICE name -> name_pos -> next_name_pos -> name_char
+        STR.CONTAINS alnum -> name_char -> part_ok
+        ~ part_ok == False ->
+            good = 0
+        name_pos = next_name_pos
+
+*read_name ->
+    TAB.GET kinds -> name_at -> name_kind
+    TAB.GET tokens -> name_at -> name
+    *identifier
+    ~ name_kind != "W" ->
+        good = 0
+    ~ good == 0 ->
+        message = "identifiant attendu"
+        *fail
+
+*atom ->
+    TAB.GET tokens -> at -> atom_text
+    TAB.GET kinds -> at -> atom_kind
+    e_op = "PUSH_CONST"
+    ~ atom_kind == "S" ->
+        e_a = atom_text
+        *emit
+    || ->
+        ~ atom_text == "True" ->
+            e_a = True
+            *emit
+        || ->
+            ~ atom_text == "False" ->
+                e_a = False
+                *emit
+            || ->
+                STR.SLICE atom_text -> 0 -> 1 -> atom_first
+                STR.CONTAINS digits -> atom_first -> is_number
+                ~ is_number == True ->
+                    STR.LEN atom_text -> atom_len
+                    ~ atom_len > 9 ->
+                        message = "littéral entier hors du sous-ensemble"
+                        *fail
+                    ~ atom_first == "0" ->
+                        ~ atom_len > 1 ->
+                            message = "zéro initial interdit"
+                            *fail
+                    num_pos = 1
+                    %% num_pos < atom_len ->
+                        num_next = num_pos + 1
+                        STR.SLICE atom_text -> num_pos -> num_next -> num_char
+                        STR.CONTAINS digits -> num_char -> num_ok
+                        ~ num_ok == False ->
+                            message = "littéral entier invalide"
+                            *fail
+                        num_pos = num_next
+                    STR.NUM atom_text -> e_a
+                    *emit
+                || ->
+                    name_at = at
+                    *read_name
+                    e_op = "LOAD"
+                    e_a = name
+                    *emit
+
+*expression ->
+    width = expr_end - expr_at
+    ~ width != 1 ->
+        ~ width != 3 ->
+            message = "expression attendue : atome ou atome opérateur atome"
+            *fail
+    at = expr_at
+    *atom
+    ~ width == 3 ->
+        at = expr_at + 2
+        *atom
+        op_at = expr_at + 1
+        TAB.GET kinds -> op_at -> op_kind
+        TAB.GET tokens -> op_at -> oper
+        ~ op_kind != "W" ->
+            message = "opérateur attendu"
+            *fail
+        op_index = 0
+        found = 0
+        %% op_index < op_count ->
+            TAB.GET operators -> op_index -> expected_operator
+            ~ oper == expected_operator ->
+                TAB.GET opcodes -> op_index -> e_a
+                e_op = "BINOP"
+                ~ op_index >= 6 ->
+                    e_op = "CMP"
+                *emit
+                found = 1
+            op_index = op_index + 1
+        ~ found == 0 ->
+            message = "opérateur hors du sous-ensemble"
+            *fail
+
+*arrow ->
+    TAB.GET tokens -> arrow_at -> symbol
+    TAB.GET kinds -> arrow_at -> symbol_kind
+    ~ symbol != "->" ->
+        message = "flèche attendue"
+        *fail
+    ~ symbol_kind != "W" ->
+        message = "flèche attendue"
+        *fail
+
+*store ->
+    name_at = dest_at
+    *read_name
+    e_op = "STORE"
+    e_a = name
+    *emit
+
+*open ->
+    TAB.PUSH block_kinds -> block
+    TAB.PUSH block_patches -> patch_pc
+    TAB.PUSH block_starts -> start_pc
+    level = level + 1
+    need_body = 1
+
+*close ->
+    TAB.POP block_kinds -> block
+    TAB.POP block_patches -> patch_pc
+    TAB.POP block_starts -> start_pc
+    ~ block == "while" ->
+        e_op = "JUMP_ABS"
+        e_a = start_pc
+        *emit
+    ~ block == "routine" ->
+        e_op = "RET_ROUTINE"
+        *emit
+    *patch_here
+    level = level - 1
+
+*condition ->
+    arrow_at = count - 1
+    *arrow
+    expr_at = 1
+    expr_end = arrow_at
+    TAB.LEN boot_ops -> start_pc
+    ~ head == "%%" ->
+        # Le compteur (slot temporaire) est remis à zéro à chaque entrée.
+        e_op = "PUSH_CONST"
+        e_a = 0
+        *emit
+        e_op = "LOCAL_STORE"
+        e_a = loop_slots
+        *emit
+        TAB.LEN boot_ops -> start_pc
+    *expression
+    TAB.LEN boot_ops -> patch_pc
+    e_op = "JUMP_IF_FALSE"
+    e_a = 0
+    *emit
+    block = "if"
+    ~ head == "%%" ->
+        block = "while"
+        e_op = "LOCAL_LOAD"
+        e_a = loop_slots
+        *emit
+        e_op = "PUSH_CONST"
+        e_a = 1
+        *emit
+        e_op = "BINOP"
+        e_a = "ADD"
+        *emit
+        e_op = "LOCAL_STORE"
+        e_a = loop_slots
+        *emit
+        e_op = "LOCAL_LOAD"
+        e_a = loop_slots
+        *emit
+        e_op = "PUSH_CONST"
+        e_a = 10000
+        *emit
+        e_op = "CMP"
+        e_a = "GT"
+        *emit
+        TAB.LEN boot_ops -> skip_trap
+        e_op = "JUMP_IF_FALSE"
+        e_a = skip_trap + 2
+        *emit
+        e_op = "TRAP"
+        e_a = "INFINITE_LOOP"
+        *emit
+        loop_slots = loop_slots + 1
+    *open
+
+*routine ->
+    STR.LEN head -> head_len
+    STR.SLICE head -> 1 -> head_len -> name
+    *identifier
+    ~ good == 0 ->
+        message = "nom de routine invalide"
+        *fail
+    ~ count == 1 ->
+        e_op = "CALL_ROUTINE"
+        e_a = name
+        *emit
+    || ->
+        ~ count != 2 ->
+            message = "en-tête de routine invalide"
+            *fail
+        arrow_at = 1
+        *arrow
+        TAB.LEN boot_ops -> entry
+        e_op = "ROUTINE_REG"
+        e_a = name
+        e_b = entry + 2
+        *emit
+        TAB.LEN boot_ops -> patch_pc
+        e_op = "JUMP_ABS"
+        e_a = 0
+        *emit
+        block = "routine"
+        start_pc = 0
+        *open
+
+*tab_statement ->
+    needed = 4
+    ~ head == "TAB" ->
+        needed = 2
+    ~ head == "TAB.GET" ->
+        needed = 6
+    ~ head == "TAB.SET" ->
+        needed = 6
+    ~ count != needed ->
+        message = "opérandes TAB invalides"
+        *fail
+    name_at = 1
+    *read_name
+    ~ head == "TAB" ->
+        saved_name = name
+        e_op = "MAKE_ARRAY"
+        e_a = 0
+        *emit
+        e_op = "STORE"
+        e_a = saved_name
+        *emit
+    || ->
+        e_op = "LOAD"
+        e_a = name
+        *emit
+        arrow_at = 2
+        *arrow
+        ~ head == "TAB.PUSH" ->
+            at = 3
+            *atom
+            e_op = "APPEND"
+            *emit
+        ~ head == "TAB.POP" ->
+            e_op = "POP_ARRAY"
+            *emit
+            dest_at = 3
+            *store
+        ~ head == "TAB.LEN" ->
+            e_op = "LEN"
+            *emit
+            dest_at = 3
+            *store
+        ~ head == "TAB.GET" ->
+            arrow_at = 4
+            *arrow
+            at = 3
+            *atom
+            e_op = "INDEX"
+            *emit
+            dest_at = 5
+            *store
+        ~ head == "TAB.SET" ->
+            arrow_at = 4
+            *arrow
+            at = 3
+            *atom
+            at = 5
+            *atom
+            e_op = "INDEX_SET"
+            *emit
+
+*str_statement ->
+    arity = 0
+    si = 0
+    %% si < str_count ->
+        TAB.GET str_commands -> si -> str_command
+        ~ head == str_command ->
+            TAB.GET str_arities -> si -> arity
+            STR.NUM arity -> arity
+        si = si + 1
+    required = arity * 2
+    required = required + 2
+    ~ arity == 0 ->
+        message = "commande STR hors du sous-ensemble"
+        *fail
+    ~ count != required ->
+        message = "opérandes STR invalides"
+        *fail
+    argument = 0
+    %% argument < arity ->
+        at = argument * 2
+        at = at + 1
+        *atom
+        arrow_at = at + 1
+        *arrow
+        argument = argument + 1
+    e_op = "CALL_BUILTIN"
+    STR.REPLACE head -> "." -> "_" -> e_a
+    e_b = arity
+    *emit
+    dest_at = count - 1
+    *store
+
+*input_statement ->
+    ~ count != 2 ->
+        message = "entrée invalide"
+        *fail
+    name_at = 1
+    *read_name
+    e_op = "PUSH_CONST"
+    e_a = name
+    *emit
+    e_op = "CALL_BUILTIN"
+    e_a = "INPUT"
+    e_b = 1
+    *emit
+    dest_at = 1
+    *store
+
+*tab_dispatch ->
+    supported_tab = 0
+    ti = 0
+    %% ti < tab_count ->
+        TAB.GET tab_commands -> ti -> tab_command
+        ~ head == tab_command ->
+            supported_tab = 1
+        ti = ti + 1
+    ~ supported_tab == 0 ->
+        message = "commande TAB hors du sous-ensemble"
+        *fail
+    *tab_statement
+
+*assignment ->
+    ~ count < 3 ->
+        message = "instruction hors du sous-ensemble"
+        *fail
+    TAB.GET tokens -> 1 -> equals
+    TAB.GET kinds -> 1 -> equals_kind
+    ~ equals != "=" ->
+        message = "affectation ou commande hors du sous-ensemble"
+        *fail
+    ~ equals_kind != "W" ->
+        message = "signe égal attendu"
+        *fail
+    expr_at = 2
+    expr_end = count
+    *expression
+    dest_at = 0
+    *store
+
+*statement ->
+    # Choix d’un seul cas avant émission, sans enchaîner des retours de routine.
+    STR.SLICE head -> 0 -> 1 -> sigil
+    STR.SLICE head -> 0 -> 4 -> prefix
+    dispatched = 1
+    ~ head == "~" ->
+        *condition
+    || ->
+        ~ head == "%%" ->
+            *condition
+        || ->
+            dispatched = 0
+    ~ sigil == "*" ->
+        *routine
+        dispatched = 1
+    ~ head == "!" ->
+        expr_at = 1
+        expr_end = count
+        *expression
+        e_op = "PRINT"
+        *emit
+        dispatched = 1
+    ~ head == "@STOP" ->
+        ~ count != 1 ->
+            message = "@STOP ne prend pas d’opérande"
+            *fail
+        e_op = "HALT"
+        *emit
+        dispatched = 1
+    ~ head == "?" ->
+        *input_statement
+        dispatched = 1
+    ~ prefix == "STR." ->
+        *str_statement
+        dispatched = 1
+    ~ head == "TAB" ->
+        *tab_statement
+        dispatched = 1
+    ~ prefix == "TAB." ->
+        *tab_dispatch
+        dispatched = 1
+    ~ dispatched == 0 ->
+        *assignment
+
+*compile_line ->
+    rem = spaces % 4
+    ~ rem != 0 ->
+        message = "le retrait doit être un multiple de quatre espaces"
+        *fail
+    depth = spaces / 4
+    ~ need_body == 1 ->
+        ~ depth != level ->
+            message = "bloc indenté attendu"
+            *fail
+        need_body = 0
+    ~ depth > level ->
+        message = "retrait inattendu"
+        *fail
+    TAB.GET tokens -> 0 -> head
+    TAB.GET kinds -> 0 -> line_head_kind
+    ~ line_head_kind != "W" ->
+        message = "instruction attendue"
+        *fail
+    alt = 0
+    %% level > depth ->
+        top = level - 1
+        TAB.GET block_kinds -> top -> current_block
+        ~ head == "||" ->
+            ~ top == depth ->
+                ~ current_block == "if" ->
+                    alt = 1
+                    saved_level = level
+                    level = depth
+        ~ alt == 0 ->
+            *close
+    ~ alt == 1 ->
+        level = saved_level
+        ~ count != 2 ->
+            message = "écrire seulement || ->"
+            *fail
+        arrow_at = 1
+        *arrow
+        TAB.GET block_patches -> top -> patch_pc
+        TAB.LEN boot_ops -> alternate_jump
+        e_op = "JUMP_ABS"
+        e_a = 0
+        *emit
+        *patch_here
+        TAB.SET block_kinds -> top -> "else"
+        TAB.SET block_patches -> top -> alternate_jump
+        need_body = 1
+    || ->
+        ~ head == "||" ->
+            message = "branche alternative sans condition"
+            *fail
+        *statement
+
+TAB boot_ops
+TAB boot_a
+TAB boot_b
+TAB boot_lines
+TAB block_kinds
+TAB block_patches
+TAB block_starts
+boot_error = ""
+boot_line = 1
+level = 0
+need_body = 0
+loop_slots = 0
+e_a = ""
+e_b = ""
+letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_"
+digits = "0123456789"
+alnum = letters + digits
+STR.SPLIT "+ - * / % ** == != < <= > >=" -> " " -> operators
+STR.SPLIT "ADD SUB MUL DIV MOD POW EQ NEQ LT LTE GT GTE" -> " " -> opcodes
+TAB.LEN operators -> op_count
+STR.SPLIT "STR.LEN STR.NUM STR.SPLIT STR.CONTAINS STR.SLICE STR.REPLACE" -> " " -> str_commands
+STR.SPLIT "1 1 2 2 3 3" -> " " -> str_arities
+TAB.LEN str_commands -> str_count
+STR.SPLIT "TAB.PUSH TAB.POP TAB.GET TAB.SET TAB.LEN" -> " " -> tab_commands
+TAB.LEN tab_commands -> tab_count
+? source
+STR.REPLACE source -> "\r\n" -> "\n" -> source
+STR.SPLIT source -> "\n" -> source_lines
+TAB.LEN source_lines -> line_count
+~ line_count < 2 ->
+    message = "en-tête @UVI et @SYNTAX INDENT attendu"
+    *fail
+TAB.GET source_lines -> 0 -> signature
+~ signature != "@UVI" ->
+    message = "@UVI attendu"
+    *fail
+boot_line = 2
+TAB.GET source_lines -> 1 -> dialect
+~ dialect != "@SYNTAX INDENT" ->
+    message = "@SYNTAX INDENT attendu"
+    *fail
+line_index = 2
+%% line_index < line_count ->
+    boot_line = line_index + 1
+    TAB.GET source_lines -> line_index -> ln
+    *lex_line
+    ~ count > 0 ->
+        *compile_line
+    line_index = line_index + 1
+~ need_body == 1 ->
+    message = "bloc indenté attendu avant la fin"
+    *fail
+%% level > 0 ->
+    *close
+boot_line = 0
+e_op = "HALT"
+*emit
