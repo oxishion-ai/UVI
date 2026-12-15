@@ -21,9 +21,12 @@ nouvel hôte doit pouvoir les intégrer sans copier l’IDE.
 3. **Diagnostics et syntaxe.** Le parseur Python et B6 partagent
    les [diagnostics de disposition et d’expression courants](DIAGNOSTICS_UVI.md),
    avec code stable, fichier, ligne, colonne et intervalle quand il est connu.
-   Garder @SYNTAX INDENT facultatif tant
-   que le formateur/migrateur et les éditeurs ne passent pas le corpus
-   existant. Un changement de défaut relève d’une version majeure.
+   Le [migrateur](MIGRATION_INDENT.md) vérifie la conservation de l’AST ;
+   le corpus couvre les exemples du dépôt et le chemin de préparation
+   des éditeurs sans interface graphique. Garder @SYNTAX INDENT
+   facultatif : tester les parcours dans les éditeurs et des scripts
+   utilisateurs avant toute proposition de changement de défaut,
+   réservée à une version majeure.
 4. **Contrat hôte et bibliothèque standard.** Séparer console/saisie,
    VFS, interruption et autorisations des outils propres à l’IDE.
    Tester le contrat avec un hôte headless, desktop et mobile. Bâtir

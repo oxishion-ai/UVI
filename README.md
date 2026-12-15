@@ -37,9 +37,10 @@ Un fichier qui commence par `@UVI` puis `@SYNTAX INDENT` peut utiliser des
 blocs de quatre espaces sous les en-têtes finissant par `->`. Les fichiers
 sans directive gardent leur syntaxe historique. Voir le
 [script d'exemple](docs/examples/indent.uvi) et la
-[RFC de migration](docs/RFC_UVI_INDENT_MEM_BOOTSTRAP.md).
+[RFC de migration](docs/RFC_UVI_INDENT_MEM_BOOTSTRAP.md). Pour convertir une
+copie d’un script existant, utilise le [migrateur](docs/MIGRATION_INDENT.md).
 Le [mode @admin](docs/ADMIN_MEMORY_V1.md) ajoute des tampons VM bornés, sur autorisation ponctuelle de l’hôte.
-Le [bootstrap UVI-B0](bootstrap/README.md) compile son propre source dans la VM UVI.
+Le [bootstrap UVI](bootstrap/README.md) compile son propre source dans la VM UVI.
 Voir aussi le [contrôle de qualité](docs/QUALITE_UVI.md) et la [feuille de route](docs/FEUILLE_DE_ROUTE.md).
 
 ## Structure du dépôt
