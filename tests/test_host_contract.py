@@ -51,7 +51,7 @@ def test_desktop_vm_entrypoint_shows_real_indentation_position():
     uvi_core.UVIIDE.run_script_vm(preview)
     assert len(logs) == 1
     assert logs[0][1] == "err"
-    assert "<script>:3:5" in logs[0][0]
+    assert "<script>:1:5" in logs[0][0]
 
 
 def _vm_run(text, **kwargs):

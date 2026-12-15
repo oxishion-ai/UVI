@@ -1,7 +1,9 @@
 # Migrer un script UVI vers l’indentation
 
-Le mode historique reste le défaut. La migration produit une copie qui
-active l’autre dialecte, avec `@SYNTAX INDENT` en deuxième ligne.
+Après `@UVI`, le mode indenté est désormais le défaut. Pour exécuter un
+script historique tel quel, ajouter `@SYNTAX LEGACY` en deuxième ligne ;
+aucun repli automatique n’est effectué. Le migrateur lit le dialecte
+historique pour produire une copie indentée, avec `@UVI` seul.
 Depuis la racine du dépôt :
 
     python -m scripts.migrate_uvi programme.uvi --check
@@ -27,7 +29,6 @@ Copie indentée :
 
 ```uvi
 @UVI
-@SYNTAX INDENT
 ~ resultat > 0 ->
     ! "positif"
     x = 1

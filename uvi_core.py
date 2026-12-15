@@ -30,7 +30,7 @@ import urllib.request
 import urllib.error
 import uvi_auth
 import uvi_updater
-from uvi_syntax import editor_script_lines
+from uvi_syntax import editor_diagnostic_line, editor_script_lines, source_header_lines
 from uvi_host import vm_host_callbacks
 import tkinter as tk
 from tkinter import filedialog, messagebox
@@ -6301,7 +6301,7 @@ class UVIIDE:
                 self.agent.speak(text_str)
             self.engine.error_flag = True
             if self.engine.is_running and self.engine.current_run_line > 0:
-                self._highlight_error_line(self.engine.current_run_line)
+                self._highlight_error_line(self.engine.current_run_line + getattr(self, "_uvi_source_header_lines", 0))
 
     def _rafraichir_panneaux(self):
         """Un seul point d'entrée pour remettre à jour les panneaux vivants.
@@ -6384,8 +6384,16 @@ class UVIIDE:
         # bytecode à inspecter comme la VM) AVANT de lancer le thread
         # d'exécution, donc sans risque de course avec _exec_draw.
         try:
+            self._uvi_source_header_lines = source_header_lines(lines)
             ast_nodes_preview = self.engine.parser.parse_program(editor_script_lines(lines))
             has_drawing = any(isinstance(n, DrawNode) for n in ast_nodes_preview)
+        except UVISyntaxError as error:
+            self._mode_execution(False)
+            self.cmd_input.config(state=tk.NORMAL)
+            self.show_terminal()
+            self.log(str(error), "err")
+            self._highlight_error_line(editor_diagnostic_line(lines, error.diagnostic))
+            return
         except Exception:
             has_drawing = False
         self.show_canvas() if has_drawing else self.show_terminal()
@@ -6486,6 +6494,13 @@ class UVIIDE:
             ast_nodes = self.engine.parser.parse_program(editor_script_lines(lines))
             compiler = UVIBytecodeCompilerV2()
             bytecode = compiler.compile_program(ast_nodes)
+        except UVISyntaxError as e:
+            self.show_terminal()
+            self.log(f"Erreur de compilation VM : {e}", "err")
+            highlight = getattr(self, "_highlight_error_line", None)
+            if highlight is not None:
+                highlight(editor_diagnostic_line(lines, e.diagnostic))
+            return
         except BytecodeError as e:
             self.show_terminal()
             self.log(f"Erreur de compilation VM : {e}", "err")

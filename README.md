@@ -31,14 +31,16 @@ sans serveur à configurer : Shion tourne en process, dans l'IDE lui-même
 (voir `docs/SHION_ARCHITECTURE.md` §8 pour les autres paliers de
 déploiement — serveur partagé, matériel obsolète).
 
-## Syntaxe indentée (optionnelle)
+## Syntaxe indentée
 
-Un fichier qui commence par `@UVI` puis `@SYNTAX INDENT` peut utiliser des
-blocs de quatre espaces sous les en-têtes finissant par `->`. Les fichiers
-sans directive gardent leur syntaxe historique. Voir le
-[script d'exemple](docs/examples/indent.uvi) et la
-[RFC de migration](docs/RFC_UVI_INDENT_MEM_BOOTSTRAP.md). Pour convertir une
-copie d’un script existant, utilise le [migrateur](docs/MIGRATION_INDENT.md).
+Un fichier qui commence par `@UVI` utilise les blocs de quatre espaces
+sous les en-têtes finissant par `->`. L’instruction juste après l’en-tête
+est à la ligne logique 1. `@SYNTAX INDENT` reste accepté en deuxième ligne.
+Pour exécuter un ancien fichier sans le convertir, ajouter explicitement
+`@SYNTAX LEGACY` après `@UVI` ; pour créer une copie en syntaxe actuelle,
+utiliser le [migrateur](docs/MIGRATION_INDENT.md). Voir le
+[script d’exemple](docs/examples/indent.uvi).
+
 Le [mode @admin](docs/ADMIN_MEMORY_V1.md) ajoute des tampons VM bornés, sur autorisation ponctuelle de l’hôte.
 Le [bootstrap UVI](bootstrap/README.md) compile son propre source dans la VM UVI.
 La [bibliothèque standard](docs/BIBLIOTHEQUE_STANDARD.md) fournit `std:math`, `std:text` et `std:array`.

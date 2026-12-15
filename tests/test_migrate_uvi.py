@@ -11,7 +11,7 @@ from uvi_syntax import editor_script_lines, has_syntax_directive
 
 ROOT = Path(__file__).resolve().parents[1]
 HEADER = "@UVI\n"
-INDENT = "@UVI\n@SYNTAX INDENT\n"
+INDENT = "@UVI\n"
 
 
 def vm_as_seen_by_editor(source, **options):
@@ -81,12 +81,12 @@ def test_headless_editor_contract_before_and_after(body, expected):
     legacy = HEADER + body
     converted = migrate(legacy)
     assert not has_syntax_directive(legacy.splitlines())
-    assert has_syntax_directive(converted.splitlines())
-    first_vm, next_vm = vm_as_seen_by_editor(legacy), vm_as_seen_by_editor(converted)
+    assert converted.splitlines()[0] == "@UVI"
+    first_vm, next_vm = vm_as_seen_by_editor(legacy.replace("@UVI\n", "@UVI\n@SYNTAX LEGACY\n", 1)), vm_as_seen_by_editor(converted)
     assert first_vm.trapped == next_vm.trapped is None
     assert first_vm.output == next_vm.output
     assert first_vm.variables == next_vm.variables
-    first_host, first_engine = interp_as_seen_by_editor(legacy)
+    first_host, first_engine = interp_as_seen_by_editor(legacy.replace("@UVI\n", "@UVI\n@SYNTAX LEGACY\n", 1))
     next_host, next_engine = interp_as_seen_by_editor(converted)
     assert not first_engine.error_flag and not next_engine.error_flag
     assert first_host.sortie == next_host.sortie == [str(x) for x in next_vm.output] == expected
@@ -128,8 +128,8 @@ def test_unsafe_conversions_report_original_filename_and_line(source, code, line
 def test_crlf_and_already_indented_continuation_are_preserved():
     old = "@UVI\r\n~ 1 -> ! 2\r\n"
     indent = migrate(old)
-    assert indent == "@UVI\r\n@SYNTAX INDENT\r\n~ 1 ->\r\n    ! 2\r\n"
-    existing = INDENT + "x = (\n  1 + 2\n)\n"
+    assert indent == "@UVI\r\n~ 1 ->\r\n    ! 2\r\n"
+    existing = "@UVI\n@SYNTAX INDENT\n" + "x = (\n  1 + 2\n)\n"
     assert migrate(existing) == existing
 
 
@@ -161,7 +161,7 @@ def test_cli_check_copy_and_fail_closed(tmp_path):
 def test_migration_preserves_runtime_trap_and_preceding_effects():
     original = HEADER + 'x = 2\n! x\n~ True -> x = 1 / 0 | ! "jamais"\n'
     converted = migrate(original)
-    for source in (original, converted):
+    for source in (original.replace("@UVI\n", "@UVI\n@SYNTAX LEGACY\n", 1), converted):
         host, engine = interp_as_seen_by_editor(source)
         vm = vm_as_seen_by_editor(source)
         assert host.sortie == [str(x) for x in vm.output] == ["2"]

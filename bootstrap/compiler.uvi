@@ -1,5 +1,4 @@
 @UVI
-@SYNTAX INDENT
 # UVI-B6. Le pilote lit les tableaux boot_* après HALT.
 *fail ->
     # Les fonctions écrivent dans leur frame. Le tableau global permet
@@ -1304,21 +1303,24 @@ TAB.LEN tab_commands -> tab_count
 STR.REPLACE source -> "\r\n" -> "\n" -> source
 STR.SPLIT source -> "\n" -> source_lines
 TAB.LEN source_lines -> line_count
-~ line_count < 2 ->
-    message = "en-tête @UVI et @SYNTAX INDENT attendu"
-    *fail
 TAB.GET source_lines -> 0 -> signature
 ~ signature != "@UVI" ->
     message = "@UVI attendu"
     *fail
-boot_line = 2
-TAB.GET source_lines -> 1 -> dialect
-~ dialect != "@SYNTAX INDENT" ->
-    message = "@SYNTAX INDENT attendu"
-    *fail
-line_index = 2
+header_lines = 1
+~ line_count > 1 ->
+    boot_line = 2
+    TAB.GET source_lines -> 1 -> dialect
+    ~ dialect == "@SYNTAX INDENT" ->
+        header_lines = 2
+    || ->
+        STR.SLICE dialect -> 0 -> 7 -> directive
+        ~ directive == "@SYNTAX" ->
+            message = "Seul @SYNTAX INDENT est admis dans B6"
+            *fail
+line_index = header_lines
 %% line_index < line_count ->
-    boot_line = line_index + 1
+    boot_line = line_index - header_lines + 1
     TAB.GET source_lines -> line_index -> ln
     *lex_line
     ~ count > 0 ->

@@ -1,14 +1,15 @@
 # Diagnostics de disposition UVI
 
-Le dialecte indenté s’active toujours avec `@SYNTAX INDENT` en deuxième
-ligne, après `@UVI`. Le langage historique n’est pas modifié.
+Le dialecte indenté s’active dès `@UVI`. L’en-tête ne compte pas dans
+les lignes logiques du programme ; le curseur de l’éditeur reste
+positionné sur la ligne physique correspondante.
 
 Les erreurs de disposition et les diagnostics d’expression courants
 sont partagés entre le parseur Python (interpréteur et compilateur VM)
 et le compilateur auto-hébergé B6.
 Exemple : si `~ 1 ->` ligne 3 n’est suivi d’aucun corps indenté :
 
-    exemple.uvi:3:5 [BLOCK_BODY_EXPECTED] : Corps attendu après -> : ajoute quatre espaces avant l’instruction.
+    exemple.uvi:1:5 [BLOCK_BODY_EXPECTED] : Corps attendu après -> : ajoute quatre espaces avant l’instruction.
 
 Le repère vise la flèche, même si des commentaires suivent ou si le
 fichier se termine sans saut de ligne. Pour un mauvais retrait, le
@@ -27,7 +28,7 @@ d’indentation, il vise la tabulation elle-même.
   hôtes existants. `UVIError.diagnostic.code` est le sous-code précis.
 - `diagnostic.to_dict()` fournit `code`, `message`, `source_name`,
   `line`, `column`, `end_line` et `end_column`. Les positions sont
-  physiques, à partir de 1, en caractères Unicode. La fin est exclusive.
+  à partir de 1 dans le programme, en caractères Unicode pour les colonnes. La fin est exclusive.
   Les deux champs de fin valent `null` lorsqu’aucun intervalle n’est
   associé. Seul le code est stable ; ne pas analyser le texte traduit.
 

@@ -7,6 +7,7 @@ from typing import Optional
 INDENT_WIDTH = 4
 MAX_BLOCK_DEPTH = 64
 DIRECTIVE = "@SYNTAX INDENT"
+LEGACY_DIRECTIVE = "@SYNTAX LEGACY"
 _DIRECTIVE_PREFIX = re.compile(r"@SYNTAX\b")
 _BLOCK_HEADS = {"DEF", "IF", "FOR", "WHILE"}
 
@@ -114,9 +115,21 @@ def has_syntax_directive(lines):
     )
 
 
+def source_header_lines(lines):
+    """Nombre de lignes physiques réservées à l’en-tête."""
+    if not lines or lines[0].strip() != "@UVI":
+        return 0
+    return 2 if has_syntax_directive(lines) else 1
+
+
+def editor_diagnostic_line(lines, diagnostic):
+    """Traduit une ligne du programme vers la ligne physique de l’éditeur."""
+    return diagnostic.line + (0 if diagnostic.code == "SOURCE_HEADER" else source_header_lines(lines))
+
+
 def editor_script_lines(lines):
-    """Les scripts historiques gardent le décalage d'origine des éditeurs."""
-    return lines if has_syntax_directive(lines) else lines[1:]
+    """Conserve l’en-tête pour que le moteur choisisse le dialecte."""
+    return lines
 
 
 def _strict_regex(lexer):
@@ -199,9 +212,9 @@ def layout_events(lines, lexer, *, first_line=3):
     yield LayoutEvent("EOF", end_line, 1)
 
 
-def parse_layout(lines, lexer):
+def parse_layout(lines, lexer, *, first_line=3):
     """Associe uniquement les blocs ; le moteur conserve la grammaire des commandes."""
-    events = iter(layout_events(lines, lexer))
+    events = iter(layout_events(lines, lexer, first_line=first_line))
     current = next(events)
 
     def advance():

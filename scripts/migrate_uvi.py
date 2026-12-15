@@ -8,7 +8,7 @@ from pathlib import Path
 import sys
 
 from uvi_engine import ASTNode, SignatureNode, UnknownNode, UVILexer, UVIParser, UVISyntaxError
-from uvi_syntax import DIRECTIVE, INDENT_WIDTH, MAX_BLOCK_DEPTH, SourceDiagnostic
+from uvi_syntax import DIRECTIVE, LEGACY_DIRECTIVE, INDENT_WIDTH, MAX_BLOCK_DEPTH, SourceDiagnostic
 
 
 class MigrationError(Exception):
@@ -143,11 +143,12 @@ def migrate(source: str, *, source_name="<script>", fragment=False) -> str:
     physical = source.splitlines()
     has_signature = bool(physical and physical[0] == "@UVI")
     if len(physical) >= 2 and physical[1].lstrip().startswith("@SYNTAX"):
-        if not has_signature or physical[1] != DIRECTIVE:
+        if not has_signature or physical[1] not in (DIRECTIVE, LEGACY_DIRECTIVE):
             raise MigrationError("MIGRATE_DIRECTIVE", f"Attendu : {DIRECTIVE} seul en deuxième ligne.",
                                  source_name, 2)
-        parser.parse_program(physical, source_name=source_name)
-        return source
+        if physical[1] == DIRECTIVE:
+            parser.parse_program(physical, source_name=source_name)
+            return source
     if not has_signature and not fragment:
         raise MigrationError("MIGRATE_SIGNATURE", "Attendu : @UVI seul en première ligne.",
                              source_name, 1)
@@ -155,11 +156,20 @@ def migrate(source: str, *, source_name="<script>", fragment=False) -> str:
         raise MigrationError("MIGRATE_SIGNATURE", "Attendu : @UVI seul en première ligne.",
                              source_name, 1)
 
+    if has_signature and not (len(physical) >= 2 and physical[1] == LEGACY_DIRECTIVE):
+        if any(line.startswith("    ") and line.strip() for line in physical[1:]):
+            try:
+                parser.parse_program(physical, source_name=source_name)
+            except UVISyntaxError:
+                pass  # The legacy format may contain cosmetic indentation.
+            else:
+                return source
+
     newline = "\r\n" if "\r\n" in source and "\n" not in source.replace("\r\n", "") else "\n"
-    rendered = ["@UVI", DIRECTIVE]
-    origins = [1, 1]
+    rendered = ["@UVI"]
+    origins = []
     expected = []
-    first = 1 if has_signature else 0
+    first = (2 if len(physical) >= 2 and physical[1] == LEGACY_DIRECTIVE else 1) if has_signature else 0
     for number, line in enumerate(physical[first:], first + 1):
         item = _LegacyLine(line, number, source_name, lexer.regex)
         node = parser.parse_line(line, number)

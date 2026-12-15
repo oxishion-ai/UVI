@@ -1,5 +1,4 @@
 @UVI
-@SYNTAX INDENT
 @admin ->
     MEM.ALLOC 4 -> tampon
     MEM.WRITE_U8 tampon -> 0 -> 42

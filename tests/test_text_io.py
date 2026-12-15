@@ -93,7 +93,7 @@ def test_backend_error_does_not_disclose_internal_details(body):
 ])
 def test_capability_is_not_inherited_by_module_initializers_or_exports(tmp_path, init, call):
     vfs = U.VFSManager(str(tmp_path))
-    vfs.write_file("io_test.uvi", '@UVI\n' + init)
+    vfs.write_file("io_test.uvi", '@UVI\n@SYNTAX LEGACY\n' + init)
     invocations = []
     ports = {"in": UVITextPort(read=lambda: invocations.append("appel") or "ok")}
     body = 'IO.READ "in" -> avant\nMODULE "io_test.uvi" -> m' + call + '\n! "non"'
@@ -122,7 +122,7 @@ def test_malformed_indented_io_is_diagnosed_with_source_position(line):
     parser = U.UVIParser(U.UVILexer())
     with pytest.raises(U.UVISyntaxError) as error:
         parser.parse_program(["@UVI", "@SYNTAX INDENT", line], source_name="ports.uvi")
-    assert error.value.line == 3 and error.value.column >= 1
+    assert error.value.line == 1 and error.value.column >= 1
     assert "ports.uvi" in str(error.value)
 
 

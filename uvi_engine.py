@@ -7088,18 +7088,22 @@ class UVIParser:
 
     def parse_program(self, lines: List[str], *, source_name="<script>") -> List[ASTNode]:
         lines = list(lines)
-        if uvi_syntax.has_syntax_directive(lines):
+        header = uvi_syntax.source_header_lines(lines)
+        if header:
             try:
                 if lines[0].rstrip("\r\n") != "@UVI":
-                    raise uvi_syntax.LayoutError("Écris @UVI seul en première ligne.", 1, 1)
-                if lines[1].rstrip("\r\n") != uvi_syntax.DIRECTIVE:
+                    raise uvi_syntax.LayoutError("Écris @UVI seul en première ligne.", 1, 1, code="SOURCE_HEADER")
+                directive = lines[1].rstrip("\r\n") if header == 2 else uvi_syntax.DIRECTIVE
+                if directive not in (uvi_syntax.DIRECTIVE, uvi_syntax.LEGACY_DIRECTIVE):
                     raise uvi_syntax.LayoutError(
-                        "Écris @SYNTAX INDENT seul en deuxième ligne.", 2, 1
+                        "Directive inconnue : utilise @SYNTAX INDENT ou @SYNTAX LEGACY.", 2, 1, code="SOURCE_HEADER"
                     )
-                statements = uvi_syntax.parse_layout(
-                    [line.rstrip("\r\n") for line in lines[2:]], self.lexer
-                )
-                return [self._from_indented(statement) for statement in statements]
+                lines = lines[header:]
+                if directive == uvi_syntax.DIRECTIVE:
+                    statements = uvi_syntax.parse_layout(
+                        [line.rstrip("\r\n") for line in lines], self.lexer, first_line=1
+                    )
+                    return [self._from_indented(statement) for statement in statements]
             except uvi_syntax.LayoutError as exc:
                 raise UVISyntaxError(exc.args[0], exc.line, exc.column, source_name,
                                      diagnostic=exc.diagnostic(source_name)) from None

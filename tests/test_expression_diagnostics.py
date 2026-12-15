@@ -17,24 +17,24 @@ def compiler():
 
 
 @pytest.mark.parametrize(("body", "code", "line", "column", "end"), [
-    ("! 1+", "EXPR_EXPECTED", 3, 5, None),
-    ("x = 1 + # commentaire", "EXPR_EXPECTED", 3, 8, None),
-    ("x =", "EXPR_EXPECTED", 3, 4, None),
-    ("! 1 2", "EXPR_UNEXPECTED_TOKEN", 3, 5, 6),
-    ('! "é" 2', "EXPR_UNEXPECTED_TOKEN", 3, 7, 8),
-    ("! 1+*2", "EXPR_EXPECTED", 3, 5, 6),
-    ("! (1 + )", "EXPR_EXPECTED", 3, 8, 9),
-    ("! (1 + 2", "EXPR_UNCLOSED_PAREN", 3, 3, 4),
-    ("! 1)", "EXPR_UNMATCHED_PAREN", 3, 4, 5),
-    ('! "é', "EXPR_UNCLOSED_STRING", 3, 3, 4),
-    ("CALL f(,1)", "EXPR_EXPECTED", 3, 8, 9),
-    ("CALL f(1,)", "EXPR_EXPECTED", 3, 10, 11),
-    ("CALL f(1 +  )", "EXPR_EXPECTED", 3, 13, 14),
-    ("CALL f(1 2)", "EXPR_UNEXPECTED_TOKEN", 3, 10, 11),
-    ("~ x + ->\n    ! 1", "EXPR_EXPECTED", 3, 6, None),
-    ('MODULE "lib" + -> m', "EXPR_EXPECTED", 3, 15, None),
-    ("! a::", "EXPR_EXPECTED", 3, 6, None),
-    ("@admin ->\n    MEM.ALLOC 1 + -> t", "EXPR_EXPECTED", 4, 18, None),
+    ("! 1+", "EXPR_EXPECTED", 1, 5, None),
+    ("x = 1 + # commentaire", "EXPR_EXPECTED", 1, 8, None),
+    ("x =", "EXPR_EXPECTED", 1, 4, None),
+    ("! 1 2", "EXPR_UNEXPECTED_TOKEN", 1, 5, 6),
+    ('! "é" 2', "EXPR_UNEXPECTED_TOKEN", 1, 7, 8),
+    ("! 1+*2", "EXPR_EXPECTED", 1, 5, 6),
+    ("! (1 + )", "EXPR_EXPECTED", 1, 8, 9),
+    ("! (1 + 2", "EXPR_UNCLOSED_PAREN", 1, 3, 4),
+    ("! 1)", "EXPR_UNMATCHED_PAREN", 1, 4, 5),
+    ('! "é', "EXPR_UNCLOSED_STRING", 1, 3, 4),
+    ("CALL f(,1)", "EXPR_EXPECTED", 1, 8, 9),
+    ("CALL f(1,)", "EXPR_EXPECTED", 1, 10, 11),
+    ("CALL f(1 +  )", "EXPR_EXPECTED", 1, 13, 14),
+    ("CALL f(1 2)", "EXPR_UNEXPECTED_TOKEN", 1, 10, 11),
+    ("~ x + ->\n    ! 1", "EXPR_EXPECTED", 1, 6, None),
+    ('MODULE "lib" + -> m', "EXPR_EXPECTED", 1, 15, None),
+    ("! a::", "EXPR_EXPECTED", 1, 6, None),
+    ("@admin ->\n    MEM.ALLOC 1 + -> t", "EXPR_EXPECTED", 2, 18, None),
 ])
 def test_shared_expression_diagnostics(compiler, body, code, line, column, end):
     source = (HEADER + body).replace("\n", "\r\n")
@@ -49,12 +49,12 @@ def test_shared_expression_diagnostics(compiler, body, code, line, column, end):
     assert (diagnostic.end_line, diagnostic.end_column) == ((line, end) if end else (None, None))
 
 
-def test_multiline_expression_points_to_physical_line_in_c0():
+def test_multiline_expression_points_to_logical_line_in_c0():
     source = HEADER + "! (\n    1 +\n    )"
     with pytest.raises(UVISyntaxError) as raised:
         UVIParser(UVILexer()).parse_program(source.splitlines(), source_name="suite.uvi")
     symptom = raised.value.diagnostic
-    assert (symptom.code, symptom.line, symptom.column, symptom.end_column) == ("EXPR_EXPECTED", 5, 5, 6)
+    assert (symptom.code, symptom.line, symptom.column, symptom.end_column) == ("EXPR_EXPECTED", 3, 5, 6)
 
 
 def test_expression_is_checked_before_effects_only_when_opted_in():
@@ -98,7 +98,7 @@ def test_expression_cli_reports_span_location_from_saved_image(compiler, tmp_pat
         cwd=root, capture_output=True, text=True, timeout=30,
     )
     assert result.returncode == 1 and not output.exists()
-    assert f"{source}:3:6 [EXPR_EXPECTED]" in result.stderr
+    assert f"{source}:1:6 [EXPR_EXPECTED]" in result.stderr
 
 
 def test_valid_word_identifiers_still_compile_with_b6(compiler):

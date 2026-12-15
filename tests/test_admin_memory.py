@@ -60,7 +60,7 @@ def test_tree_walker_gives_a_positioned_vm_required_error():
     assert host.sortie == []
     assert not engine.is_running
     error, = engine.last_errors
-    assert (error.kind, error.line) == ("ADMIN_VM_REQUIRED", 4)
+    assert (error.kind, error.line) == ("ADMIN_VM_REQUIRED", 2)
 
 
 @pytest.mark.parametrize(("instruction", "code"), [
@@ -154,7 +154,7 @@ def test_all_exit_paths_drop_live_buffers(monkeypatch):
     closes.clear()
     vm = U.UVIVirtualMachine(admin_memory_authorized=True)
     vm.debugger = U.UVIDebugger()
-    vm.debugger.set_breakpoint(5)
+    vm.debugger.set_breakpoint(3)
     program = compile_admin("@admin ->\n    MEM.ALLOC 1 -> t\n    ! 0\n")
     with pytest.raises(U.UVIDebugPause):
         vm.run(program)

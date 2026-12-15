@@ -31,7 +31,7 @@ from kivy.uix.textinput import TextInput
 from kivy.graphics import Color, Rectangle
 
 import uvi_engine as moteur_uvi
-from uvi_syntax import editor_script_lines
+from uvi_syntax import editor_diagnostic_line, editor_script_lines
 from uvi_host import vm_host_callbacks
 
 from .host import UVIMobileHost
@@ -49,10 +49,12 @@ SCRIPT_EXEMPLE = """@UVI
 ! "Bonjour depuis UVI !"
 
 Total = 0
-% 5 -> Total = Total + 10
+% 5 ->
+    Total = Total + 10
 ! "Total apres la boucle : {Total}"
 
-DEF Carre(n) -> _retour = n * n
+DEF Carre(n) ->
+    _retour = n * n
 CALL Carre(7) -> R
 ! "7 au carre = {R}"
 
@@ -303,6 +305,8 @@ class UVIMobileApp(App):
         except moteur_uvi.UVISyntaxError as error:
             self._afficher("console")
             self.hote.log(str(error), "err")
+            self.editeur.cursor = (max(0, error.column - 1),
+                                  max(0, editor_diagnostic_line(lignes, error.diagnostic) - 1))
             return
         except Exception:
             noeuds = []  # Le chemin d’exécution conserve le diagnostic historique.

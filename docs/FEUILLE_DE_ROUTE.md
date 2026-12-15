@@ -23,10 +23,8 @@ nouvel hôte doit pouvoir les intégrer sans copier l’IDE.
    avec code stable, fichier, ligne, colonne et intervalle quand il est connu.
    Le [migrateur](MIGRATION_INDENT.md) vérifie la conservation de l’AST ;
    le corpus couvre les exemples du dépôt et le chemin de préparation
-   des éditeurs sans interface graphique. Garder @SYNTAX INDENT
-   facultatif : tester les parcours dans les éditeurs et des scripts
-   utilisateurs avant toute proposition de changement de défaut,
-   réservée à une version majeure.
+   des éditeurs sans interface graphique. `@UVI` active la syntaxe
+   indentée ; le mode historique exige `@SYNTAX LEGACY`.
 4. **Contrat hôte et bibliothèque standard.** Le [contrat V1](CONTRAT_HOTE.md)
    sépare console/saisie, VFS, interruption et autorisations de l’éditeur ;
    bureau et mobile partagent l’adaptateur VM. Les premiers [modules

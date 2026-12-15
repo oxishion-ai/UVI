@@ -78,23 +78,23 @@ def test_header_with_an_operand_arrow_keeps_that_arrow():
 
 
 @pytest.mark.parametrize(("body", "line", "column", "hint"), [
-    ("\t!1", 3, 1, "tabulation"),
-    ("  !1", 3, 3, "quatre espaces"),
-    ("    !1", 3, 5, "inattendue"),
-    ("~ 1 ->\n    ! 1\n  ! 2", 5, 3, "aucun niveau"),
-    ("~ 1 ->\n# commentaire\n! 1", 3, 5, "Corps attendu"),
-    ("~ 1 ->", 3, 5, "Corps attendu"),
-    ("|| ->\n    ! 1", 3, 1, "même niveau"),
-    ("~ 1 ->\n    ! 1\n|| -> ! 2", 5, 1, "seulement"),
-    ("~ 1 -> ! 1", 3, 8, "Termine"),
-    ('! 1 | ! 2', 3, 5, "propre ligne"),
-    ('! "non fermé', 3, 3, "non fermée"),
-    ("! (1\n  + 2", 3, 3, "non refermée"),
-    ("! 1)", 3, 4, "fermante"),
-    ("DEF f(x, x) ->\n    ! 1", 3, 1, "qu’une fois"),
-    ("DEF f(x,) ->\n    ! 1", 3, 1, "virgules"),
-    ("@STOP 1", 3, 7, "aucun argument"),
-    ("@system ->\n    ! 1", 3, 1, "inconnu"),
+    ("\t!1", 1, 1, "tabulation"),
+    ("  !1", 1, 3, "quatre espaces"),
+    ("    !1", 1, 5, "inattendue"),
+    ("~ 1 ->\n    ! 1\n  ! 2", 3, 3, "aucun niveau"),
+    ("~ 1 ->\n# commentaire\n! 1", 1, 5, "Corps attendu"),
+    ("~ 1 ->", 1, 5, "Corps attendu"),
+    ("|| ->\n    ! 1", 1, 1, "même niveau"),
+    ("~ 1 ->\n    ! 1\n|| -> ! 2", 3, 1, "seulement"),
+    ("~ 1 -> ! 1", 1, 8, "Termine"),
+    ('! 1 | ! 2', 1, 5, "propre ligne"),
+    ('! "non fermé', 1, 3, "non fermée"),
+    ("! (1\n  + 2", 1, 3, "non refermée"),
+    ("! 1)", 1, 4, "fermante"),
+    ("DEF f(x, x) ->\n    ! 1", 1, 1, "qu’une fois"),
+    ("DEF f(x,) ->\n    ! 1", 1, 1, "virgules"),
+    ("@STOP 1", 1, 7, "aucun argument"),
+    ("@system ->\n    ! 1", 1, 1, "inconnu"),
 ])
 def test_positioned_layout_diagnostics(body, line, column, hint):
     with pytest.raises(U.UVISyntaxError) as caught:
@@ -117,15 +117,15 @@ def test_failed_parse_is_atomic_and_engine_can_run_next_script():
     engine.run_sequence((HEADER + '! "ne doit pas être imprimé"\n~ 1 ->').splitlines())
     assert host.sortie == []
     error, = engine.last_errors
-    assert (error.kind, error.line, error.column) == ("INDENT_SYNTAX", 4, 5)
+    assert (error.kind, error.line, error.column) == ("INDENT_SYNTAX", 2, 5)
     assert not engine.is_running
     engine.run_sequence((HEADER + '! "ok"').splitlines())
     assert host.sortie == ["ok"]
 
 
 def test_legacy_opt_in_is_not_inferred_from_indent():
-    lines = ["@UVI", "   ~ 1 -> ! 2 | ! 3"]
-    assert editor_script_lines(lines) == lines[1:]
+    lines = ["@UVI", "@SYNTAX LEGACY", "   ~ 1 -> ! 2 | ! 3"]
+    assert editor_script_lines(lines) == lines
     host, _, _ = assert_engines_agree("\n".join(editor_script_lines(lines)))
     assert host.sortie == ["2", "3"]
     assert editor_script_lines(HEADER.splitlines()) == HEADER.splitlines()
@@ -136,7 +136,7 @@ def test_debug_pc_and_source_line_preserved():
     source = HEADER + "~ 1 ->\n    ! 2"
     program = compiler.compile_program(new_parser().parse_program(source.splitlines()))
     printed, = (i for i in program["instructions"] if i["opcode"] == "PRINT")
-    assert printed["line"] == 4
+    assert printed["line"] == 2
 
 
 def test_indented_module_can_be_loaded_by_legacy_caller(tmp_path, monkeypatch):
@@ -178,7 +178,7 @@ s = CALL echo("d(e#f)")
 def test_malformed_call_is_a_positioned_parse_error(line):
     with pytest.raises(U.UVISyntaxError) as caught:
         new_parser().parse_program((HEADER + line).splitlines())
-    assert caught.value.line == 3
+    assert caught.value.line == 1
     assert caught.value.column > 1
 
 
@@ -189,7 +189,7 @@ def test_new_module_reports_its_own_diagnostic(tmp_path, monkeypatch):
     host, engine = run_tw(source)
     vm = run_vm(source)
     assert host.sortie == vm.output == []
-    assert (engine.last_errors[0].line, engine.last_errors[0].column) == (3, 5)
+    assert (engine.last_errors[0].line, engine.last_errors[0].column) == (1, 5)
     assert "lib.uvi" in engine.last_errors[0].message
     assert vm.trapped == "MODULE_COMPILE_ERROR"
-    assert "lib.uvi:3:5" in vm.trap_message
+    assert "lib.uvi:1:5" in vm.trap_message

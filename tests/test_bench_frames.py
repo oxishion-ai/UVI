@@ -35,7 +35,7 @@ def test_frame_candidates_match_steps_output_and_final_state(case):
 
 def test_debug_breakpoint_reads_named_variables_and_recursive_stack():
     source, expected = B.SCENARIOS["recursion"]
-    line = next(i for i, text in enumerate(source.splitlines(), 1) if text.strip() == "x = x + n")
+    line = next(i for i, text in enumerate(source.splitlines()[2:], 1) if text.strip() == "x = x + n")
     bytecode = B.compile_workload(source)
     stock = U.Frame
     pauses = []

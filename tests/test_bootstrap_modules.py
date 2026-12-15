@@ -144,7 +144,7 @@ def test_virtual_loading_failures(compiler, body, trap):
     ('IMPORT "unknown.uvi"', "introuvable"),
     ('IMPORT "a.uvi"\nIMPORT "a.uvi"', "import répété"),
     ('IMPORT "cycle.uvi"', "import circulaire"),
-    ('IMPORT "bad.uvi"', r"bad.uvi:3:8 \[EXPR_EXPECTED"),
+    ('IMPORT "bad.uvi"', r"bad.uvi:1:8 \[EXPR_EXPECTED"),
     ('MODULE "a.uvi" ->', "alias unique"),
     ('! a::', "EXPR_EXPECTED"),
 ])

@@ -31,7 +31,7 @@ Résultat attendu : « Somme correcte », puis « 15 ».
 
 ## Le sous-ensemble B6
 
-- Deux lignes d’en-tête exactes : @UVI et @SYNTAX INDENT. Blocs de quatre
+- En-tête exact @UVI ; @SYNTAX INDENT reste facultatif. Blocs de quatre
   espaces et flèche terminale. LF/CRLF, commentaires # et lignes vides.
   Les opérateurs symboliques n’imposent pas d’espaces. Les mots-clés
   gardent leur séparation lexicale. Pas de tabulations ni de

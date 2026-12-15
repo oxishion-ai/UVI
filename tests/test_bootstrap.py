@@ -217,11 +217,11 @@ def test_line_endings_and_source_positions(images):
     normal = B.compile_with(c, source)
     assert B.canonical(normal) == B.canonical(B.compile_with(c, source.replace("\n", "\r\n")))
     printed, = (i for i in normal["instructions"] if i["opcode"] == "PRINT")
-    assert printed["line"] == 4
+    assert printed["line"] == 2
 
 
 @pytest.mark.parametrize(("source", "message"), [
-    ('@UVI\n! 1\n', "Ligne 2 : @SYNTAX INDENT"),
+    ('@UVI\n@SYNTAX LEGACY\n! 1\n', "Seul @SYNTAX INDENT"),
     (HEADER + "  ! 1\n", "INDENT_WIDTH"),
     (HEADER + "~ True ->\n! 1\n", "BLOCK_BODY_EXPECTED"),
     (HEADER + "~ True ->", "BLOCK_BODY_EXPECTED"),
@@ -242,18 +242,18 @@ def test_line_endings_and_source_positions(images):
     (HEADER + "! 1 + NOT False", "EXPR_EXPECTED"),
     (HEADER + "TAB.GET a 0 -> 1 -> x", "opérandes TAB invalides"),
     (HEADER + "MEM.ALLOC 1 -> t\n", r"MEM\.\* requiert un bloc @admin"),
-    (HEADER + "DEF f(x,x) ->\n    ! x\n", "Ligne 3 : paramètre déclaré deux fois"),
+    (HEADER + "DEF f(x,x) ->\n    ! x\n", "Ligne 1 : paramètre déclaré deux fois"),
     (HEADER + "DEF f(x ->\n    ! x\n", "EXPR_UNCLOSED_PAREN"),
-    (HEADER + "DEF f(x,) ->\n    ! x\n", "Ligne 3 : élément attendu après la virgule"),
+    (HEADER + "DEF f(x,) ->\n    ! x\n", "Ligne 1 : élément attendu après la virgule"),
     (HEADER + "DEF f() -> ! 1\n", "BLOCK_HEADER_ARROW"),
     (HEADER + "DEF f() ->\n", "BLOCK_BODY_EXPECTED"),
-    (HEADER + "~ True ->\n    DEF f() ->\n        ! 1\n", "Ligne 4 : DEF doit être au niveau principal"),
+    (HEADER + "~ True ->\n    DEF f() ->\n        ! 1\n", "Ligne 2 : DEF doit être au niveau principal"),
     (HEADER + "CALL f(1,)\n", "EXPR_EXPECTED"),
     (HEADER + "CALL f(,1)\n", "EXPR_EXPECTED"),
     (HEADER + "CALL f(1\n", "EXPR_UNCLOSED_PAREN"),
-    (HEADER + "CALL f(1) ->\n", "Ligne 3 : CALL attend une destination unique"),
-    (HEADER + "x = CALL f(1) -> y\n", "Ligne 3 : une affectation CALL"),
-    (HEADER + "CALL alias::()\n", "Ligne 3 : identifiant attendu"),
+    (HEADER + "CALL f(1) ->\n", "Ligne 1 : CALL attend une destination unique"),
+    (HEADER + "x = CALL f(1) -> y\n", "Ligne 1 : une affectation CALL"),
+    (HEADER + "CALL alias::()\n", "Ligne 1 : identifiant attendu"),
     (HEADER + "CALL f(g(1))\n", "EXPR_UNEXPECTED_TOKEN"),
 
 ])
@@ -319,7 +319,7 @@ def test_function_instruction_transport(images):
     definition, = (i for i in artifact["instructions"] if i["opcode"] == "DEF_REG")
     name, params, entry, meta = definition["operands"]
     assert (name, params, meta, definition["line"]) == (
-        "f", ["a", "b"], {"n_params": 2, "n_locals": 0}, 3)
+        "f", ["a", "b"], {"n_params": 2, "n_locals": 0}, 1)
     assert artifact["instructions"][entry]["opcode"] == "PUSH_CONST"
     assert B.validate_image(artifact) == artifact
 

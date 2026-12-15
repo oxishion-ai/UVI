@@ -18,22 +18,22 @@ def compiler():
 
 
 @pytest.mark.parametrize(("body", "code", "line", "column", "end"), [
-    ("  \t! 1", "INDENT_TAB", 3, 3, 4),
-    ("  ! 1", "INDENT_WIDTH", 3, 3, None),
-    ("        ! 1", "INDENT_WIDTH", 3, 9, None),
-    ("    ! 1", "INDENT_UNEXPECTED", 3, 5, None),
-    ("~ x ->\n    ! 1\n  ! 2", "INDENT_DEDENT", 5, 3, None),
-    ("~ x ->\n# commentaire\n! 1", "BLOCK_BODY_EXPECTED", 3, 5, 7),
-    ("~ x ->\n# commentaire", "BLOCK_BODY_EXPECTED", 3, 5, 7),
-    ("~ x ->\n\t # commentaire\n", "BLOCK_BODY_EXPECTED", 3, 5, 7),
-    ("~ x ->\n    ~ x ->\n! 1", "BLOCK_BODY_EXPECTED", 4, 9, 11),
-    ("|| ->\n    ! 1", "BLOCK_ELSE_ORPHAN", 3, 1, 3),
-    ("~ x ->\n    ! 1\n|| -> ! 2", "BLOCK_ELSE_HEADER", 5, 1, 3),
-    ("~ x ->\n    ! 1\n|| ->\n# commentaire", "BLOCK_BODY_EXPECTED", 5, 4, 6),
-    ("~ x -> ! 1", "BLOCK_HEADER_ARROW", 3, 8, 9),
-    ("~ x", "BLOCK_HEADER_ARROW", 3, 3, 4),
-    ("~ \"éé\" -> ! 1", "BLOCK_HEADER_ARROW", 3, 11, 12),
-    ("! 1 | ! 2", "BLOCK_INLINE_SEPARATOR", 3, 5, 6),
+    ("  \t! 1", "INDENT_TAB", 1, 3, 4),
+    ("  ! 1", "INDENT_WIDTH", 1, 3, None),
+    ("        ! 1", "INDENT_WIDTH", 1, 9, None),
+    ("    ! 1", "INDENT_UNEXPECTED", 1, 5, None),
+    ("~ x ->\n    ! 1\n  ! 2", "INDENT_DEDENT", 3, 3, None),
+    ("~ x ->\n# commentaire\n! 1", "BLOCK_BODY_EXPECTED", 1, 5, 7),
+    ("~ x ->\n# commentaire", "BLOCK_BODY_EXPECTED", 1, 5, 7),
+    ("~ x ->\n\t # commentaire\n", "BLOCK_BODY_EXPECTED", 1, 5, 7),
+    ("~ x ->\n    ~ x ->\n! 1", "BLOCK_BODY_EXPECTED", 2, 9, 11),
+    ("|| ->\n    ! 1", "BLOCK_ELSE_ORPHAN", 1, 1, 3),
+    ("~ x ->\n    ! 1\n|| -> ! 2", "BLOCK_ELSE_HEADER", 3, 1, 3),
+    ("~ x ->\n    ! 1\n|| ->\n# commentaire", "BLOCK_BODY_EXPECTED", 3, 4, 6),
+    ("~ x -> ! 1", "BLOCK_HEADER_ARROW", 1, 8, 9),
+    ("~ x", "BLOCK_HEADER_ARROW", 1, 3, 4),
+    ("~ \"éé\" -> ! 1", "BLOCK_HEADER_ARROW", 1, 11, 12),
+    ("! 1 | ! 2", "BLOCK_INLINE_SEPARATOR", 1, 5, 6),
 ])
 def test_same_structured_layout_diagnostic_in_both_frontends(compiler, body, code, line, column, end):
     source = (HEADER + body).replace("\n", "\r\n")
@@ -58,7 +58,7 @@ def test_runtime_preserves_historical_kind_and_carries_specific_diagnostic():
     assert error.kind == "INDENT_SYNTAX" and host.sortie == []
     assert error.diagnostic.code == "BLOCK_BODY_EXPECTED"
     assert error.diagnostic.source_name == "projet.uvi"
-    assert "projet.uvi:4:5 [BLOCK_BODY_EXPECTED]" in host.erreurs[0]
+    assert "projet.uvi:2:5 [BLOCK_BODY_EXPECTED]" in host.erreurs[0]
 
 
 def test_virtual_dependency_preserves_its_source_name(compiler):
@@ -83,7 +83,7 @@ def test_saved_compiler_cli_shows_source_location_and_code(compiler, tmp_path):
         cwd=root, capture_output=True, text=True, timeout=30,
     )
     assert result.returncode == 1 and not output.exists()
-    assert f"{source}:3:5 [BLOCK_BODY_EXPECTED]" in result.stderr
+    assert f"{source}:1:5 [BLOCK_BODY_EXPECTED]" in result.stderr
 
 
 def test_layout_nesting_boundary_in_both_frontends(compiler):
@@ -98,4 +98,4 @@ def test_layout_nesting_boundary_in_both_frontends(compiler):
     with pytest.raises(B.BootstrapSyntaxError) as c2:
         B.compile_with(compiler, source(65))
     assert c0.value.diagnostic == c2.value.diagnostic
-    assert (c0.value.diagnostic.code, c0.value.line, c0.value.column) == ("INDENT_DEPTH", 68, 261)
+    assert (c0.value.diagnostic.code, c0.value.line, c0.value.column) == ("INDENT_DEPTH", 66, 261)

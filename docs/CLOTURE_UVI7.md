@@ -13,8 +13,8 @@ recette sur PC et téléphone Android. Elle n’annonce ni fusion dans
    compile le sous-ensemble UVI pris en charge, jusqu’aux modules VFS et
    à la compilation de blocs `@admin`. Il vérifie que C2 et C3 produisent
    le même bytecode canonique. Les ports texte de C0 ne font pas partie de B6.
-3. **Syntaxe et migration.** `@SYNTAX INDENT` active les blocs indentés ;
-   le dialecte historique reste le défaut. Les diagnostics localisent
+3. **Syntaxe et migration.** `@UVI` active les blocs indentés ;
+   l’ancien dialecte demande `@SYNTAX LEGACY`. Les diagnostics localisent
    les erreurs. Le [migrateur](MIGRATION_INDENT.md) vérifie l’arbre de
    syntaxe et écrit une copie sans jamais écraser l’original.
 4. **Portabilité.** Le [contrat hôte](CONTRAT_HOTE.md) découple le moteur
