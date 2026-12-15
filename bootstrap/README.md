@@ -1,4 +1,4 @@
-# UVI-B2 : compilateur UVI écrit en UVI
+# UVI-B3 : compilateur UVI écrit en UVI
 
 Le [source du compilateur](compiler.uvi) analyse le texte, reconnaît les
 blocs, émet les instructions et résout les cibles de sauts. Il s’exécute
@@ -29,7 +29,7 @@ l’API du projet :
 
 Résultat attendu : « Somme correcte », puis « 15 ».
 
-## Le sous-ensemble B2
+## Le sous-ensemble B3
 
 - Deux lignes d’en-tête exactes : @UVI et @SYNTAX INDENT. Blocs de quatre
   espaces et flèche terminale. LF/CRLF, commentaires # et lignes vides.
@@ -52,11 +52,11 @@ Résultat attendu : « Somme correcte », puis « 15 ».
   appels sont autorisés dans les blocs. Les paramètres dupliqués, la
   virgule finale, les définitions imbriquées et les expressions avec
   appels imbriqués ne sont pas pris en charge.
-- Les boucles comptées %, l’IA, les modules, le dessin, les accès disque
-  et @admin restent dans le compilateur UVI ordinaire. B2 ne change ni
-  celui-ci, ni le format de la VM, ni les IDE. Les anciennes images B0
-  et B1 restent utilisables pour leurs sous-ensembles respectifs avec
-  `--compiler`.
+- Les boucles comptées %, l’IA, le dessin, les accès disque et @admin
+  restent dans le compilateur UVI ordinaire. B3 ajoute un chargement
+  exclusivement VFS sans changer le comportement des modules existants
+  de C0 ni les IDE. Les images B0 à B2 restent utilisables pour leurs
+  sous-ensembles respectifs avec `--compiler`.
 
 ### Priorité des expressions
 
@@ -67,7 +67,7 @@ binaires s’associent à gauche. Ainsi `2**3**2` vaut 512,
 `-2**2` vaut -4 et `2**-2` vaut 0,25. `AND` et `OR` produisent un
 booléen et n’évaluent pas le côté droit quand le résultat est déjà connu.
 Les comparaisons chaînées (`a < b < c`) demandent encore une écriture
-avec `AND` dans B2. Le parseur borne les descentes récursives à 24 et
+avec `AND` dans B3. Le parseur borne les descentes récursives à 24 et
 signale la ligne en cas de dépassement.
 
 ### Fonctions
@@ -99,6 +99,54 @@ Python (C0). L’ancien interpréteur vérifie l’arité avant d’évaluer
 les arguments, alors que la VM les évalue d’abord : ce lot ne change
 pas cet ordre. Il ne rend pas les images JSON tierces dignes de confiance ;
 la validation du pilote vérifie leur format et sa liste d’opcodes.
+
+### Modules et inclusions VFS
+
+```uvi
+@UVI
+@SYNTAX INDENT
+IMPORT "init.uvi"
+MODULE "calcul.uvi" -> c
+CALL c::ajouter(2) -> resultat
+! resultat + c::coefficient
+```
+
+- `MODULE expression [-> alias]` charge à l’exécution une source VFS
+  dans une VM isolée. Sans alias, le nom sans extension sert d’alias
+  s’il est valide. Dans le module, `EXPORT nom` expose un nom déjà
+  défini ; côté appelant, `alias::nom` lit une variable exportée et
+  `CALL alias::fonction(...)` appelle une fonction exportée. Comme
+  dans la VM existante, les alias sont partagés entre modules ;
+  les variables et fonctions non exportées ne le sont pas.
+- `IMPORT "fichier.uvi"` inclut au point d’appel les instructions
+  compilées dans le même espace de noms. B3 le fait **à la compilation**,
+  uniquement avec un littéral au niveau principal. Les doublons et
+  cycles sont refusés ; pas d’import dynamique ou conditionnel. Les
+  sources incluses utilisent leurs propres numéros de ligne. Les
+  modules et les fichiers inclus ont les mêmes en-têtes B3.
+- Noms VFS plats (1 à 128 caractères ASCII, lettres, chiffres et
+  `_.-`, commençant par une lettre, un chiffre ou `_`). Aucun chemin
+  absolu ou relatif, préfixe `std:`/`pkg:` ou repli vers le disque.
+  La session borne les compilations à 32 sources virtuelles et 256 Kio ;
+  chaque source a la limite normale de 64 Kio. Les chargements en
+  cascade et les appels inter-modules ont une profondeur bornée.
+  Les modules n’héritent d’aucune autorisation @admin.
+
+L’hôte fournit les textes, pas des chemins. Le manifeste CLI est un
+objet JSON dont chaque valeur est le texte UVI complet (par exemple
+`{"init.uvi":"@UVI\n@SYNTAX INDENT\nx = 2\n"}`). Pour cet exemple,
+le manifeste doit aussi fournir `calcul.uvi`, qui définit et exporte
+`ajouter` et `coefficient` :
+
+    python -m bootstrap.uvi_bootstrap compile main.uvi --compiler /tmp/uvi-c2.json \
+        --vfs sources.json --out /tmp/main.json
+    python -m bootstrap.uvi_bootstrap run /tmp/main.json --compiler /tmp/uvi-c2.json \
+        --vfs sources.json
+
+L’API équivalente est `compile_with(c2, source, vfs=vfs)` puis
+`run_with(c2, bytecode, vfs=vfs)`. Elle utilise uniquement
+`vfs.read_file(nom)` pour les sources virtuelles. Une VM sans résolveur
+ne peut pas exécuter `VFS_MODULE_LOAD`.
 
 Le pilote peut refuser un source au-delà de 64 Kio, au-delà de 20 000
 instructions émises ou après dépassement du budget de pas. La VM de

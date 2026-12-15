@@ -1,6 +1,6 @@
 @UVI
 @SYNTAX INDENT
-# UVI-B2. Le pilote lit les tableaux boot_* après HALT.
+# UVI-B3. Le pilote lit les tableaux boot_* après HALT.
 *fail ->
     # Les fonctions écrivent dans leur frame. Le tableau global permet
     # de restituer un diagnostic même depuis un parseur récursif.
@@ -32,7 +32,7 @@
 *punctuation ->
     is_punct = False
     ~ ch != "" ->
-        STR.CONTAINS "(),+-*/%<>=!|~?" -> ch -> is_punct
+        STR.CONTAINS "(),+-*/%<>=!|~?:" -> ch -> is_punct
 
 *lex_string ->
     word = ""
@@ -119,7 +119,7 @@
 *lex_symbol ->
     pair = punct + ch
     framed = " " + pair + " "
-    STR.CONTAINS " -> ** != == <= >= %% || " -> framed -> compound
+    STR.CONTAINS " -> ** != == <= >= %% || :: " -> framed -> compound
     ~ compound ->
         punct = pair
         *take
@@ -283,9 +283,34 @@ DEF valid_identifier(value) ->
                 ~ sym_kind == "" OR (sym_kind == "W" AND (sym == ")" OR sym == ",")) ->
                     message = "expression attendue"
                     *fail
-                at = pos
-                *atom
-                pos = pos + 1
+                *expr_atom
+
+*expr_atom ->
+    after_atom = pos + 1
+    qualified = False
+    ~ sym_kind == "W" AND after_atom < limit ->
+        TAB.GET kinds -> after_atom -> sep_kind
+        TAB.GET tokens -> after_atom -> sep
+        ~ sep_kind == "W" AND sep == "::" ->
+            qualified = True
+    ~ qualified ->
+        name_at = pos
+        *read_name
+        module_alias = name
+        name_at = pos + 2
+        ~ name_at >= limit ->
+            message = "nom exporté attendu après ::"
+            *fail
+        *read_name
+        e_op = "MODULE_GET"
+        e_a = module_alias
+        e_b = name
+        *emit
+        pos = pos + 3
+    || ->
+        at = pos
+        *atom
+        pos = pos + 1
 
 *expr_bool ->
     # Comme C0, tester les deux côtés avec la vérité UVI de la VM,
@@ -510,8 +535,20 @@ DEF emit_expr(pos, limit, minimum, depth) ->
     name_at = fn_pos
     *read_name
     fn_name = name
+    fn_alias = ""
     fn_pos = fn_pos + 1
     *function_token
+    ~ fn_kind == "W" AND fn_symbol == "::" AND head != "DEF" ->
+        fn_alias = fn_name
+        fn_pos = fn_pos + 1
+        ~ fn_pos >= count ->
+            message = "nom de fonction attendu après ::"
+            *fail
+        name_at = fn_pos
+        *read_name
+        fn_name = name
+        fn_pos = fn_pos + 1
+        *function_token
     ~ fn_symbol != "(" ->
         message = "parenthèse ouvrante attendue après le nom de fonction"
         *fail
@@ -607,9 +644,15 @@ DEF emit_expr(pos, limit, minimum, depth) ->
             *fail
         fn_argc = fn_argc + 1
         *function_item_end
-    e_op = "CALL_FUNC"
-    e_a = fn_name
-    e_b = fn_argc
+    ~ fn_alias == "" ->
+        e_op = "CALL_FUNC"
+        e_a = fn_name
+        e_b = fn_argc
+    || ->
+        e_op = "CALL_MODULE_FUNC"
+        e_a = fn_alias
+        e_b = fn_name
+        e_c = fn_argc
     *emit
     fn_pos = fn_pos + 1
     ~ call_assignment == 1 ->
@@ -782,6 +825,56 @@ DEF emit_expr(pos, limit, minimum, depth) ->
         dest_at = 0
         *store
 
+*module_statement ->
+    expr_at = 1
+    expr_end = count
+    module_scan = 1
+    module_alias = ""
+    %% module_scan < count ->
+        TAB.GET tokens -> module_scan -> module_token
+        TAB.GET kinds -> module_scan -> module_kind
+        ~ module_kind == "W" AND module_token == "->" ->
+            expr_end = module_scan
+            name_at = module_scan + 1
+            module_end = name_at + 1
+            ~ module_end != count ->
+                message = "MODULE attend un alias unique après la flèche"
+                *fail
+            *read_name
+            module_alias = name
+            module_scan = count
+        || ->
+            module_scan = module_scan + 1
+    *expression
+    e_op = "VFS_MODULE_LOAD"
+    e_a = module_alias
+    *emit
+
+*export_statement ->
+    ~ count != 2 ->
+        message = "EXPORT attend un identifiant"
+        *fail
+    name_at = 1
+    *read_name
+    e_op = "EXPORT_NAME"
+    e_a = name
+    *emit
+
+*import_statement ->
+    ~ level != 0 ->
+        message = "IMPORT doit être au niveau principal"
+        *fail
+    ~ count != 2 ->
+        message = "IMPORT attend un nom de source VFS littéral"
+        *fail
+    TAB.GET kinds -> 1 -> import_kind
+    ~ import_kind != "S" ->
+        message = "IMPORT attend un nom de source VFS littéral"
+        *fail
+    e_op = "BOOT_INCLUDE"
+    TAB.GET tokens -> 1 -> e_a
+    *emit
+
 *statement ->
     # Choix d’un seul cas avant émission, sans enchaîner des retours de routine.
     STR.SLICE head -> 0 -> 1 -> sigil
@@ -818,6 +911,15 @@ DEF emit_expr(pos, limit, minimum, depth) ->
         call_assignment = 0
         fn_pos = 1
         *call_statement
+        dispatched = 1
+    ~ head == "MODULE" ->
+        *module_statement
+        dispatched = 1
+    ~ head == "EXPORT" ->
+        *export_statement
+        dispatched = 1
+    ~ head == "IMPORT" ->
+        *import_statement
         dispatched = 1
     ~ head == "?" ->
         *input_statement

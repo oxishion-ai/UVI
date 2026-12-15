@@ -1,4 +1,4 @@
-"""Non-privileged bytecode packaging and bootstrap driver for UVI-B2.
+"""Non-privileged bytecode packaging and bootstrap driver for UVI-B3.
 
 Only seed() uses the Python frontend. compile_with() hands the entire source
 to the UVI compiler in the VM. It only validates and packages its output.
@@ -10,15 +10,21 @@ from hashlib import sha256
 import json
 from pathlib import Path
 
-from uvi_engine import UVIBytecodeCompilerV2, UVILexer, UVIParser, UVIVirtualMachine
+from uvi_engine import (
+    BytecodeError, InMemoryVFS, UVIBytecodeCompilerV2, UVILexer, UVIParser,
+    UVIVirtualMachine, is_virtual_source_name,
+)
 
 COMPILER_SOURCE = Path(__file__).with_name("compiler.uvi")
 MAX_SOURCE = 64 * 1024
 MAX_INSTRUCTIONS = 20_000
+MAX_VIRTUAL_SOURCES = 32
+MAX_VIRTUAL_DEPTH = 16
+MAX_VIRTUAL_BYTES = 256 * 1024
 RUN_ARGS = dict(max_steps=6_000_000, max_array_size=MAX_INSTRUCTIONS, max_string_length=MAX_SOURCE)
 NO_ARGS = frozenset({"APPEND", "POP_ARRAY", "INDEX", "INDEX_SET", "LEN",
                      "POP", "PRINT", "HALT", "RET_ROUTINE", "RET", "UNARY_NEG", "UNARY_NOT"})
-NAME_ARGS = frozenset({"LOAD", "STORE", "CALL_ROUTINE"})
+NAME_ARGS = frozenset({"LOAD", "STORE", "CALL_ROUTINE", "EXPORT_NAME"})
 INTEGER_ARGS = frozenset({"LOCAL_LOAD", "LOCAL_STORE", "MAKE_ARRAY"})
 JUMP_ARGS = frozenset({"JUMP_ABS", "JUMP_IF_FALSE", "JUMP_IF_TRUE"})
 COMPARISONS = frozenset({"EQ", "NEQ", "LT", "LTE", "GT", "GTE"})
@@ -51,15 +57,23 @@ def _bounded_int(value, limit):
     return type(value) is int and 0 <= value < limit
 
 
-def _operands(op, a, b, c, d, count):
+def _operands(op, a, b, c, d, count, allow_include):
     if op == "DEF_REG":
         if (_name(a) and type(b) is list and len(b) < MAX_INSTRUCTIONS
                 and all(_name(param) for param in b) and len(set(b)) == len(b)
                 and _bounded_int(c, count) and _bounded_int(d, MAX_INSTRUCTIONS)):
             return [a, b.copy(), c, {"n_params": len(b), "n_locals": d}]
         raise BootstrapError("Instruction émise invalide : DEF_REG.")
+    if op == "CALL_MODULE_FUNC" and _name(a) and _name(b) and _bounded_int(c, MAX_INSTRUCTIONS) and d == "":
+        return [a, b, c]
     if c != "" or d != "":
         raise BootstrapError(f"Instruction émise invalide : {op!r}.")
+    if op == "MODULE_GET" and _name(a) and _name(b):
+        return [a, b]
+    if op == "VFS_MODULE_LOAD" and (a == "" or _name(a)) and b == "":
+        return [a]
+    if op == "BOOT_INCLUDE" and allow_include and type(a) is str and b == "":
+        return [a]
     if op == "CALL_FUNC" and _name(a) and _bounded_int(b, MAX_INSTRUCTIONS):
         return [a, b]
     if op in NO_ARGS and a == "" and b == "":
@@ -85,7 +99,7 @@ def _operands(op, a, b, c, d, count):
     raise BootstrapError(f"Instruction émise invalide : {op!r}.")
 
 
-def package(variables: dict) -> dict:
+def package(variables: dict, *, allow_include=False) -> dict:
     """The UVI compiler determines opcodes, values, resolved PC targets and lines."""
     names = ("boot_ops", "boot_a", "boot_b", "boot_c", "boot_d", "boot_lines")
     columns = [variables.get(name) for name in names]
@@ -103,7 +117,7 @@ def package(variables: dict) -> dict:
     for op, a, b, c, d, line in zip(*columns):
         if type(op) is not str or type(line) is not int or not 0 <= line <= MAX_SOURCE:
             raise BootstrapError("Opcode ou position source émis invalide.")
-        instructions.append({"opcode": op, "operands": _operands(op, a, b, c, d, count), "line": line})
+        instructions.append({"opcode": op, "operands": _operands(op, a, b, c, d, count, allow_include), "line": line})
     if instructions[-1]["opcode"] != "HALT":
         raise BootstrapError("HALT final manquant.")
     return {"bytecode_version": "1.0", "instructions": instructions}
@@ -133,7 +147,7 @@ def validate_image(image):
                     or meta["n_params"] != len(data[1])):
                 raise BootstrapError("Métadonnées DEF_REG d’image invalides.")
             data = [*data[:3], meta["n_locals"]]
-        elif len(data) > 2:
+        elif len(data) > (3 if op == "CALL_MODULE_FUNC" else 2):
             raise BootstrapError("Opérandes d’image invalides.")
         padded = data + [""] * (4 - len(data))
         table["boot_ops"].append(op)
@@ -146,9 +160,16 @@ def validate_image(image):
     return validated
 
 
-def compile_with(compiler: dict, source: str) -> dict:
-    if len(source.encode("utf-8")) > MAX_SOURCE:
-        raise BootstrapError("Source UVI-B2 trop grande (64 Kio maximum).")
+def _source_size(source: str) -> int:
+    try:
+        return len(source.encode("utf-8"))
+    except UnicodeEncodeError as exc:
+        raise BootstrapError("Source UVI non encodable en UTF-8.") from exc
+
+
+def _compile_unit(compiler: dict, source: str) -> dict:
+    if _source_size(source) > MAX_SOURCE:
+        raise BootstrapError("Source UVI-B3 trop grande (64 Kio maximum).")
     available = True
 
     def input_source(name):
@@ -158,7 +179,9 @@ def compile_with(compiler: dict, source: str) -> dict:
         available = False
         return source
 
-    vm = UVIVirtualMachine(input_fn=input_source, **RUN_ARGS)
+    # Le compilateur ne charge jamais de module pendant sa propre exécution.
+    vm = UVIVirtualMachine(input_fn=input_source, **RUN_ARGS,
+                           virtual_source_compiler=_no_compiler_modules)
     try:
         result = vm.run(compiler)
     except (IndexError, TypeError, ValueError, KeyError) as exc:
@@ -177,7 +200,144 @@ def compile_with(compiler: dict, source: str) -> dict:
         raise BootstrapError(f"Ligne {result.variables.get('boot_line')} : {result.variables['boot_error']}.")
     if available or result.variables.get("boot_error") != "" or result.variables.get("boot_line") != 0:
         raise BootstrapError("Le compilateur UVI n’a pas signalé une compilation complète.")
-    return package(result.variables)
+    return package(result.variables, allow_include=True)
+
+
+def _no_compiler_modules(name, source):
+    raise BytecodeError("Chargement de modules interdit pendant la compilation.")
+
+
+class _VirtualSources:
+    """Budget partagé entre le chargement des modules et leurs inclusions."""
+    def __init__(self, compiler, vfs):
+        self.compiler = compiler
+        self.vfs = vfs if vfs is not None else InMemoryVFS()
+        self.units = {}
+        self.source_bytes = 0
+
+    def unit(self, name, source=None):
+        if not is_virtual_source_name(name):
+            raise BootstrapError(f"Nom de source VFS invalide : {name!r}.")
+        if name in self.units:
+            previous, program = self.units[name]
+            if source is not None and source != previous:
+                raise BootstrapError(f"La source VFS {name!r} a changé durant cette session.")
+            return program
+        if source is None:
+            source = self.vfs.read_file(name)
+        if type(source) is not str:
+            raise BootstrapError(f"Source VFS {name!r} introuvable.")
+        size = _source_size(source)
+        if (len(self.units) >= MAX_VIRTUAL_SOURCES
+                or self.source_bytes + size > MAX_VIRTUAL_BYTES):
+            raise BootstrapError("Budget global de sources VFS dépassé.")
+        self.source_bytes += size
+        try:
+            program = _compile_unit(self.compiler, source)
+        except BootstrapError as exc:
+            raise BootstrapError(f"{name} : {exc}") from exc
+        self.units[name] = (source, program)
+        return program
+
+    def module(self, name, content):
+        try:
+            return self.link(self.unit(name, content), root_name=name)
+        except BootstrapError as exc:
+            raise BytecodeError(str(exc)) from exc
+
+    def link(self, program, *, root_name=None):
+        """Inline top-level imports; relocate only bytecode addresses and slots."""
+        # Entrées de relocation : chaque unité conserve sa table PC privée.
+        records = []
+        seen = set()
+        active = {root_name} if root_name is not None else set()
+        slots = 0
+
+        def append_unit(unit, name, include=False):
+            nonlocal slots
+            instructions = unit["instructions"]
+            pcs = []
+            offset = slots
+            last = len(instructions) - 1
+            slots += max((ins["operands"][0] + 1 for ins in instructions
+                          if ins["opcode"] in {"LOCAL_LOAD", "LOCAL_STORE"}), default=0)
+            if slots >= MAX_INSTRUCTIONS:
+                raise BootstrapError("Trop de slots temporaires après les inclusions VFS.")
+            for idx, ins in enumerate(instructions):
+                op, args = ins["opcode"], ins["operands"]
+                pcs.append(len(records))
+                if op == "BOOT_INCLUDE":
+                    target, = args
+                    location = f"{name + ':' if name else ''}{ins['line']}"
+                    if target in active:
+                        raise BootstrapError(f"Ligne {location} : import circulaire de {target!r}.")
+                    if target in seen:
+                        raise BootstrapError(f"Ligne {location} : import répété de {target!r}.")
+                    if len(active) >= MAX_VIRTUAL_DEPTH:
+                        raise BootstrapError(f"Ligne {location} : imports VFS trop imbriqués.")
+                    active.add(target)
+                    seen.add(target)
+                    try:
+                        append_unit(self.unit(target), target, include=True)
+                    finally:
+                        active.remove(target)
+                elif not include or idx != last:
+                    if len(records) >= MAX_INSTRUCTIONS:
+                        raise BootstrapError("Trop d’instructions après les inclusions VFS.")
+                    records.append((ins, pcs, offset))
+
+        append_unit(program, root_name)
+        result = []
+        for original, pcs, offset in records:
+            op = original["opcode"]
+            args = original["operands"].copy()
+            if op in JUMP_ARGS:
+                args[0] = pcs[args[0]]
+            elif op == "ROUTINE_REG":
+                args[1] = pcs[args[1]]
+            elif op == "DEF_REG":
+                args[2] = pcs[args[2]]
+                if args[3]["n_locals"]:
+                    args[3] = {**args[3], "n_locals": args[3]["n_locals"] + offset}
+            elif op in {"LOCAL_LOAD", "LOCAL_STORE"}:
+                args[0] += offset
+            result.append({**original, "operands": args})
+        return {"bytecode_version": "1.0", "instructions": result}
+
+
+def compile_with(compiler: dict, source: str, *, vfs=None) -> dict:
+    unit = _compile_unit(compiler, source)
+    if not any(i["opcode"] == "BOOT_INCLUDE" for i in unit["instructions"]):
+        return unit
+    return _VirtualSources(compiler, vfs).link(unit)
+
+
+def run_with(compiler: dict, program: dict, *, vfs=None, **vm_options):
+    """Run B3 bytecode with no implicit filesystem resolver or Python frontend."""
+    sources = _VirtualSources(compiler, vfs)
+    vm = UVIVirtualMachine(vfs=sources.vfs, virtual_source_compiler=sources.module, **vm_options)
+    return vm.run(validate_image(program))
+
+
+def _manifest(path):
+    vfs = InMemoryVFS()
+    if path is not None:
+        # Le manifeste est fourni explicitement par l’hôte ; aucune entrée
+        # ne référence un chemin réel. La marge couvre les échappements JSON.
+        cap = MAX_VIRTUAL_BYTES * 8
+        with path.open("rb") as stream:
+            data = stream.read(cap + 1)
+        if len(data) > cap:
+            raise BootstrapError("Manifeste VFS trop grand.")
+        sources = json.loads(data)
+        if (type(sources) is not dict or len(sources) > MAX_VIRTUAL_SOURCES
+                or any(not is_virtual_source_name(k) or type(v) is not str for k, v in sources.items())):
+            raise BootstrapError("Le manifeste VFS doit associer des noms simples à des sources UVI.")
+        if sum(_source_size(v) for v in sources.values()) > MAX_VIRTUAL_BYTES:
+            raise BootstrapError("Budget global de sources VFS dépassé.")
+        for name, source in sources.items():
+            vfs.write_file(name, source)
+    return vfs
 
 
 def verify(compiler_source: str):
@@ -194,10 +354,14 @@ def main(argv=None):
     mode = cli.add_subparsers(dest="command", required=True)
     check = mode.add_parser("verify", help="Vérifier C0 → C1 → C2 → C3.")
     check.add_argument("--out", type=Path, help="Enregistrer le compilateur C2 vérifié.")
-    compile_cmd = mode.add_parser("compile", help="Compiler un source UVI-B2.")
+    compile_cmd = mode.add_parser("compile", help="Compiler un source UVI-B3.")
     compile_cmd.add_argument("source", type=Path)
     compile_cmd.add_argument("--out", type=Path, required=True)
-    compile_cmd.add_argument("--compiler", type=Path, help="Image C2 issue de verify (sans C0).")
+    run_cmd = mode.add_parser("run", help="Exécuter le bytecode avec des modules VFS.")
+    run_cmd.add_argument("program", type=Path)
+    for command in (compile_cmd, run_cmd):
+        command.add_argument("--compiler", type=Path, help="Image C2 issue de verify (sans C0).")
+        command.add_argument("--vfs", type=Path, help="Manifeste JSON nom de source → texte UVI.")
     options = cli.parse_args(argv)
     try:
         if options.command == "verify":
@@ -211,10 +375,17 @@ def main(argv=None):
                 compiler = seed(COMPILER_SOURCE.read_text(encoding="utf-8"))
             else:
                 compiler = validate_image(json.loads(options.compiler.read_text(encoding="utf-8")))
-            result = compile_with(compiler, options.source.read_text(encoding="utf-8"))
-            options.out.write_bytes(canonical(result))
+            vfs = _manifest(options.vfs)
+            if options.command == "compile":
+                result = compile_with(compiler, options.source.read_text(encoding="utf-8"), vfs=vfs)
+                options.out.write_bytes(canonical(result))
+            else:
+                program = json.loads(options.program.read_text(encoding="utf-8"))
+                result = run_with(compiler, program, vfs=vfs, print_fn=print)
+                if result.trapped:
+                    raise BootstrapError(f"{result.trapped} : {result.trap_message}")
     except (BootstrapError, ValueError, TypeError, KeyError, OSError) as exc:
-        cli.exit(1, f"UVI-B2 : {exc}\n")
+        cli.exit(1, f"UVI-B3 : {exc}\n")
     return 0
 
 

@@ -247,6 +247,7 @@ class OpcodeV1:
     # principe déjà appliqué à ROUTINE_REG/CALL_ROUTINE vs DEF_REG/
     # CALL_FUNC pour les routines).
     MODULE_LOAD      = "MODULE_LOAD"      # charge fichier -> alias, VM enfant
+    VFS_MODULE_LOAD  = "VFS_MODULE_LOAD"  # VFS explicite, sans compilateur Python ni repli disque
     EXPORT_NAME       = "EXPORT_NAME"      # marque un nom comme exporté
     CALL_MODULE_FUNC = "CALL_MODULE_FUNC"  # CALL alias::nom(args)
     MODULE_GET       = "MODULE_GET"       # lecture alias::nom en expression
@@ -2099,6 +2100,11 @@ class InMemoryVFS:
         return filename in self._files
 
 
+def is_virtual_source_name(name):
+    """Flat VFS key, never a path or a package identifier."""
+    return isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}", name) is not None
+
+
 class UVIVirtualMachine:
     def __init__(
         self,
@@ -2118,7 +2124,10 @@ class UVIVirtualMachine:
         *,
         admin_memory_authorized: bool = False,
         admin_memory_bytes: int = uvi_memory.DEFAULT_ADMIN_BYTES,
+        virtual_source_compiler: Optional[Callable[[str, str], dict]] = None,
     ):
+        self._virtual_source_compiler = virtual_source_compiler
+        self._virtual_call_depth = [0] if virtual_source_compiler is not None else None
         self.vfs = vfs if vfs is not None else InMemoryVFS()
         self.shion_ask_fn = shion_ask_fn
         self.input_fn = input_fn
@@ -2326,7 +2335,7 @@ class UVIVirtualMachine:
             return nom_fic
         return None
 
-    def _load_module(self, nom_fic: str, alias: str) -> Optional["VMModule"]:
+    def _load_module(self, nom_fic: str, alias: str, *, virtual: bool = False) -> Optional["VMModule"]:
         """Charge nom_fic dans un VMModule nommé alias, en compilant et
         exécutant son contenu dans une VM ENFANT complètement séparée
         (voir docstring de VMModule pour la justification de ce choix
@@ -2346,28 +2355,45 @@ class UVIVirtualMachine:
         alias = alias.strip() if alias else self._default_module_alias(nom_fic)
         if not alias:
             raise UVIRuntimeTrap("INVALID_MODULE", "Alias de module invalide.")
-        chemin_final = self._resolve_module_path(nom_fic)
-        if not chemin_final:
-            raise UVIRuntimeTrap("FILE_NOT_FOUND", f"Module '{nom_fic}' introuvable.")
-        abs_path = os.path.abspath(chemin_final)
-        if abs_path in self.loading_modules:
+        if virtual:
+            if self._virtual_source_compiler is None:
+                raise UVIRuntimeTrap("VFS_MODULE_REQUIRED", "Aucun compilateur de sources VFS autorisé.")
+            if not is_virtual_source_name(nom_fic) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", alias):
+                raise UVIRuntimeTrap("INVALID_MODULE", "Nom de source VFS ou alias invalide.")
+            source_id = "vfs:" + nom_fic
+        else:
+            if self._virtual_source_compiler is not None:
+                raise UVIRuntimeTrap("VFS_MODULE_REQUIRED", "Le chargement historique sur disque est désactivé.")
+            chemin_final = self._resolve_module_path(nom_fic)
+            if not chemin_final:
+                raise UVIRuntimeTrap("FILE_NOT_FOUND", f"Module '{nom_fic}' introuvable.")
+            source_id = os.path.abspath(chemin_final)
+        if source_id in self.loading_modules:
             raise UVIRuntimeTrap("CIRCULAR_MODULE", f"Chargement de module circulaire bloqué : '{nom_fic}'.")
-        if alias in self.modules and self.modules[alias].source_path == abs_path:
+        if alias in self.modules and self.modules[alias].source_path == source_id:
             return self.modules[alias]
+        if virtual and len(self.loading_modules) >= 16:
+            raise UVIRuntimeTrap("MODULE_DEPTH", "Au plus 16 chargements VFS imbriqués.")
 
-        with open(chemin_final, 'r', encoding='utf-8') as f:
-            content = f.read()
-
-        self.loading_modules.add(abs_path)
+        self.loading_modules.add(source_id)
         try:
-            lexer = UVILexer()
-            parser = UVIParser(lexer)
-            ast_nodes = parser.parse_program(content.splitlines(), source_name=nom_fic)
-            compiler = UVIBytecodeCompilerV2()
-            bytecode = compiler.compile_program(ast_nodes)
+            if virtual:
+                content = self.vfs.read_file(nom_fic)
+                if type(content) is not str:
+                    raise UVIRuntimeTrap("FILE_NOT_FOUND", f"Module VFS '{nom_fic}' introuvable.")
+                bytecode = self._virtual_source_compiler(nom_fic, content)
+            else:
+                with open(chemin_final, 'r', encoding='utf-8') as f:
+                    content = f.read()
+                parser = UVIParser(UVILexer())
+                ast_nodes = parser.parse_program(content.splitlines(), source_name=nom_fic)
+                bytecode = UVIBytecodeCompilerV2().compile_program(ast_nodes)
         except BytecodeError as e:
-            self.loading_modules.discard(abs_path)
-            raise UVIRuntimeTrap("MODULE_COMPILE_ERROR", f"Erreur de compilation dans '{nom_fic}' : {e}")
+            self.loading_modules.discard(source_id)
+            raise UVIRuntimeTrap("MODULE_COMPILE_ERROR", f"Erreur de compilation dans '{nom_fic}' : {e}") from e
+        except BaseException:
+            self.loading_modules.discard(source_id)
+            raise
 
         # Budget de pas RESTANT de la VM parente, pas un nouveau budget
         # complet -- sinon un module (ou une chaîne de modules imbriqués)
@@ -2389,6 +2415,7 @@ class UVIVirtualMachine:
             max_array_size=self.max_array_size,
             max_string_length=self.max_string_length,
             max_steps=max(1, self.max_steps - getattr(self, "_current_steps_hint", 0)),
+            virtual_source_compiler=self._virtual_source_compiler,
         )
         # modules/loading_modules PARTAGÉS par référence (pas de copie)
         # entre parent et enfant : un module B chargé PAR un module A
@@ -2399,6 +2426,7 @@ class UVIVirtualMachine:
         # plusieurs niveaux d'imbrication, pas seulement au niveau direct.
         vm_enfant.modules = self.modules
         vm_enfant.loading_modules = self.loading_modules
+        vm_enfant._virtual_call_depth = self._virtual_call_depth
         # debugger PROPAGÉ (même instance, pas une copie) -- sans ça, un
         # point d'arrêt posé sur une ligne DU FICHIER MODULE lui-même ne
         # se déclencherait jamais lors de son chargement initial (la
@@ -2424,12 +2452,12 @@ class UVIVirtualMachine:
         try:
             result = vm_enfant.run(bytecode)
         finally:
-            self.loading_modules.discard(abs_path)
+            self.loading_modules.discard(source_id)
 
         if result.trapped:
             raise UVIRuntimeTrap(result.trapped, result.trap_message or f"Erreur dans le module '{nom_fic}'.")
 
-        module = VMModule(alias=alias, source_path=abs_path, vm=vm_enfant, bytecode=bytecode)
+        module = VMModule(alias=alias, source_path=source_id, vm=vm_enfant, bytecode=bytecode)
         module.exports = vm_enfant._pending_exports
         self.modules[alias] = module
         return module
@@ -2464,6 +2492,10 @@ class UVIVirtualMachine:
         instrs = module.bytecode["instructions"]
         sentinel_pc = len(instrs)  # hors bornes -> sort proprement de `while pc < len(instrs)`
 
+        depth = self._virtual_call_depth
+        if depth is not None and depth[0] >= min(self.max_call_depth, 32):
+            raise UVIRuntimeTrap("MAX_RECURSION", "Récursion entre modules VFS trop profonde.")
+
         # stack/frame_stack de vm_module DEVRAIENT déjà être à leur état
         # de repos après le chargement initial (pile vide, frame_stack
         # = [global_frame] seul) -- sauvegardés et restaurés ici par
@@ -2478,6 +2510,8 @@ class UVIVirtualMachine:
             new_frame.locals[p] = v
         vm_module.frame_stack = list(saved_frame_stack) + [new_frame]
 
+        if depth is not None:
+            depth[0] += 1
         try:
             result = vm_module.run(module.bytecode, start_pc=entry_idx, call_stack_pcs_init=[sentinel_pc])
             if result.trapped:
@@ -2489,6 +2523,8 @@ class UVIVirtualMachine:
         finally:
             vm_module.stack = saved_stack
             vm_module.frame_stack = saved_frame_stack
+            if depth is not None:
+                depth[0] -= 1
 
     # -- builtins ------------------------------------------------------
 
@@ -3093,7 +3129,7 @@ class UVIVirtualMachine:
                     # qui ne porte que 'name', jamais de cible d'affectation).
                     pc = call_stack_pcs.pop()
                     continue
-                elif op == "MODULE_LOAD":
+                elif op in ("MODULE_LOAD", "VFS_MODULE_LOAD"):
                     # MODULE fichier -> alias : node.filename a déjà été
                     # compilé/évalué (compile_expr) et poussé sur la
                     # pile par _compile_node(ModuleNode) -- on le dépile
@@ -3107,7 +3143,7 @@ class UVIVirtualMachine:
                     nom_fic = str(self.stack.pop()).strip()
                     alias = ops[0]
                     self._current_steps_hint = steps
-                    self._load_module(nom_fic, alias)
+                    self._load_module(nom_fic, alias, virtual=op == "VFS_MODULE_LOAD")
                 elif op == "EXPORT_NAME":
                     # EXPORT nom : nom (ops[0]) doit exister comme
                     # variable (current_frame.locals -- au niveau racine

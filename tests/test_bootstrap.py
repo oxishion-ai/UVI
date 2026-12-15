@@ -253,7 +253,7 @@ def test_line_endings_and_source_positions(images):
     (HEADER + "CALL f(1\n", "Ligne 3 : parenthèse fermante attendue"),
     (HEADER + "CALL f(1) ->\n", "Ligne 3 : CALL attend une destination unique"),
     (HEADER + "x = CALL f(1) -> y\n", "Ligne 3 : une affectation CALL"),
-    (HEADER + "CALL alias::f()\n", "Ligne 3 : identifiant attendu"),
+    (HEADER + "CALL alias::()\n", "Ligne 3 : identifiant attendu"),
     (HEADER + "CALL f(g(1))\n", "Ligne 3 :"),
 
 ])
