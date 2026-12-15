@@ -31,7 +31,7 @@ RACINE = os.path.dirname(ICI)
 #: inclus parce que uvi_engine l'importe (gestion du compte et du niveau
 #: d'abonnement pour SHION.ASK) ; uvi_core (IDE Tkinter) ne l'est PAS et ne
 #: doit jamais l'être : Tkinter n'existe pas sur mobile.
-MODULES = ("uvi_engine.py", "uvi_auth.py")
+MODULES = ("uvi_engine.py", "uvi_syntax.py", "uvi_auth.py")
 
 #: (source relative à la racine, nom dans mobile/). L'icône est copiée pour
 #: la même raison que les modules : buildozer résout icon.filename par

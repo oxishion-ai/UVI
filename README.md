@@ -31,6 +31,14 @@ sans serveur à configurer : Shion tourne en process, dans l'IDE lui-même
 (voir `docs/SHION_ARCHITECTURE.md` §8 pour les autres paliers de
 déploiement — serveur partagé, matériel obsolète).
 
+## Syntaxe indentée (optionnelle)
+
+Un fichier qui commence par `@UVI` puis `@SYNTAX INDENT` peut utiliser des
+blocs de quatre espaces sous les en-têtes finissant par `->`. Les fichiers
+sans directive gardent leur syntaxe historique. Voir le
+[script d'exemple](docs/examples/indent.uvi) et la
+[RFC de migration](docs/RFC_UVI_INDENT_MEM_BOOTSTRAP.md).
+
 ## Structure du dépôt
 
 | Dossier / fichier | Contenu |

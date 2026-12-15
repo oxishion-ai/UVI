@@ -1,0 +1,18 @@
+@UVI
+@SYNTAX INDENT
+# Une routine partage la mémoire ; une fonction renvoie une valeur.
+compteur = 0
+
+*avancer ->
+    compteur = compteur + 1
+
+DEF double(n) ->
+    _retour = n * 2
+
+% 3 ->
+    *avancer
+    CALL double(compteur) -> valeur
+    ~ valeur <= 4 ->
+        ! valeur
+    || ->
+        ! "terminé : {valeur}"

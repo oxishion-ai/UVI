@@ -42,6 +42,7 @@ import tempfile
 import urllib.request
 import urllib.error
 import uvi_auth
+import uvi_syntax
 from datetime import datetime
 from dataclasses import dataclass, field
 from enum import Enum
@@ -282,6 +283,17 @@ class BytecodeError(Exception):
     """Levée à la compilation si une construction n'est pas représentable
     en bytecode conforme (ex: expression non parseable par ast)."""
     pass
+
+
+class UVISyntaxError(BytecodeError):
+    """Diagnostic structurel avec position physique (ligne et colonne dès 1)."""
+
+    def __init__(self, message, line, column, source_name="<script>"):
+        self.message = message
+        self.line = line
+        self.column = column
+        self.source_name = source_name
+        super().__init__(f"{source_name}:{line}:{column} : {message}")
 
 
 @dataclass
@@ -2302,7 +2314,7 @@ class UVIVirtualMachine:
         try:
             lexer = UVILexer()
             parser = UVIParser(lexer)
-            ast_nodes = parser.parse_program(content.splitlines())
+            ast_nodes = parser.parse_program(content.splitlines(), source_name=nom_fic)
             compiler = UVIBytecodeCompilerV2()
             bytecode = compiler.compile_program(ast_nodes)
         except BytecodeError as e:
@@ -6538,10 +6550,134 @@ class UVIParser:
             return SnippetNode(line=line_num, pattern=rest_expr.strip('" '))
         return PrintNode(line=line_num, expr=rest_expr)
 
-    def parse_program(self, lines: List[str]) -> List[ASTNode]:
+    def _indented_call(self, tokens):
+        # Le lexer indenté a déjà séparé les parenthèses et les chaînes.
+        # Reconstruire puis relexer les arguments pourrait modifier le texte
+        # d'une chaîne (p. ex. une parenthèse dans un littéral).
+        head = tokens[0]
+
+        def error(message, token=head):
+            raise uvi_syntax.LayoutError(message, token.line, token.column + 1)
+
+        if len(tokens) < 4 or tokens[2].type != "LPAREN":
+            error("Écris CALL nom(arguments), puis éventuellement -> destination.")
+        name = tokens[1].value
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)?", name):
+            error("Nom de fonction invalide après CALL.", tokens[1])
+
+        groups, current, depth = [], [], 0
+        for index in range(3, len(tokens)):
+            token = tokens[index]
+            if token.type == "RPAREN" and depth == 0:
+                if current:
+                    groups.append(current)
+                elif groups:
+                    error("Il manque un argument après la virgule.", token)
+                break
+            if token.type == "COMMA" and depth == 0:
+                if not current:
+                    error("Il manque un argument avant la virgule.", token)
+                groups.append(current)
+                current = []
+                continue
+            if token.type == "LPAREN":
+                depth += 1
+            elif token.type == "RPAREN":
+                depth -= 1
+            current.append(token)
+        else:
+            error("Ferme la liste des arguments de CALL.")
+
+        suffix = tokens[index + 1:]
+        dest = None
+        if suffix:
+            if (len(suffix) != 2 or suffix[0].type != "ARROW"
+                    or suffix[1].type != "EXPR"
+                    or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", suffix[1].value)):
+                error("Après les arguments, écris -> suivi d’un nom de variable.", suffix[0])
+            dest = suffix[1].value
+        return CallNode(
+            line=head.line, name=name,
+            args=[self._reconstruct_expr(group) for group in groups], dest=dest,
+        )
+
+    def _from_indented(self, statement):
+        tokens = statement.tokens
+        head = tokens[0]
+        line = head.line
+
+        def error(message, token=head):
+            raise uvi_syntax.LayoutError(message, token.line, token.column + 1)
+
+        if statement.body is None:
+            if head.type == "SIGNATURE" or head.value == "@SYNTAX":
+                error("Les directives @UVI et @SYNTAX INDENT appartiennent à l’en-tête du fichier.")
+            if head.type == "STOP_CMD" and len(tokens) != 1:
+                error("@STOP ne prend aucun argument.", tokens[1])
+            if head.type == "CALL":
+                return self._indented_call(tokens)
+            if (len(tokens) >= 3 and head.type == "EXPR"
+                    and tokens[1].type == "ASSIGN" and tokens[2].type == "CALL"):
+                return AssignNode(
+                    line=line, var=head.value, is_call=True,
+                    call_node=self._indented_call(tokens[2:]),
+                )
+            node = self._parse_tokens(tokens, line)
+            if isinstance(node, UnknownNode):
+                error(f"Instruction UVI inconnue ou mal formée : {node.raw}.")
+            return node
+
+        text = self._reconstruct_expr(tokens[1:-1])
+        if head.type == "DEF":
+            match = re.fullmatch(
+                r"([A-Za-z_][A-Za-z0-9_]*)\s*\(\s*(.*?)\s*\)", text
+            )
+            if match is None:
+                error("Écris DEF nom(paramètres) ->.")
+            name, raw_params = match.groups()
+            params = [p.strip() for p in raw_params.split(",")] if raw_params else []
+            if any(not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", p) for p in params):
+                error("Sépare les noms de paramètres par des virgules.")
+            if len(params) != len(set(params)):
+                error("Un paramètre ne peut apparaître qu’une fois.")
+        elif head.type == "ROUTINE":
+            if text:
+                error("Écris *nom -> sans paramètre pour définir une routine.")
+        elif not text:
+            error("Il manque l’expression de l’en-tête.")
+
+        body = [self._from_indented(child) for child in statement.body]
+        if head.type == "IF":
+            otherwise = [self._from_indented(child) for child in statement.otherwise or []]
+            return IfNode(line=line, condition=text, then_block=body, else_block=otherwise)
+        if head.type == "FOR":
+            return ForNode(line=line, count_expr=text, body=body)
+        if head.type == "WHILE":
+            return WhileNode(line=line, condition=text, body=body)
+        if head.type == "ROUTINE":
+            return RoutineDefNode(line=line, name=head.value[1:], body=body)
+        return DefNode(line=line, name=name, params=params, body=body)
+
+    def parse_program(self, lines: List[str], *, source_name="<script>") -> List[ASTNode]:
+        lines = list(lines)
+        if uvi_syntax.has_syntax_directive(lines):
+            try:
+                if lines[0].rstrip("\r\n") != "@UVI":
+                    raise uvi_syntax.LayoutError("Écris @UVI seul en première ligne.", 1, 1)
+                if lines[1].rstrip("\r\n") != uvi_syntax.DIRECTIVE:
+                    raise uvi_syntax.LayoutError(
+                        "Écris @SYNTAX INDENT seul en deuxième ligne.", 2, 1
+                    )
+                statements = uvi_syntax.parse_layout(
+                    [line.rstrip("\r\n") for line in lines[2:]], self.lexer
+                )
+                return [self._from_indented(statement) for statement in statements]
+            except uvi_syntax.LayoutError as exc:
+                raise UVISyntaxError(exc.args[0], exc.line, exc.column, source_name) from None
+
         nodes = []
-        for i, line in enumerate(lines):
-            node = self.parse_line(line, i + 1)
+        for i, line in enumerate(lines, 1):
+            node = self.parse_line(line, i)
             if node is not None:
                 nodes.append(node)
         return nodes
@@ -7669,7 +7805,7 @@ class UVIEvaluator:
             self.imported_files.add(abs_path)
             with open(chemin_final, 'r', encoding='utf-8') as f:
                 content = f.read()
-            self.run_sequence(content.splitlines(), is_sub_sequence=True)
+            self.run_sequence(content.splitlines(), is_sub_sequence=True, source_name=nom_fic)
             self.ide.log(f"Module '{nom_fic}' chargé.", "sys")
         else:
             self._emit_error("FILE_NOT_FOUND", f"Module '{nom_fic}' introuvable.", node.line)
@@ -7774,7 +7910,7 @@ class UVIEvaluator:
             self.fonctions = nouveau_module.fonctions
             self.routines = nouveau_module.routines
             self._module_en_construction = nouveau_module
-            self.run_sequence(content.splitlines(), is_sub_sequence=True)
+            self.run_sequence(content.splitlines(), is_sub_sequence=True, source_name=nom_fic)
         finally:
             # nouveau_module.memoire/fonctions/routines sont les MÊMES
             # objets que self.memoire/fonctions/routines pendant le
@@ -8650,7 +8786,7 @@ class UVIEvaluator:
             args.append(self._reconstruct_expr(current))
         return args
 
-    def run_sequence(self, lines, is_sub_sequence=False):
+    def run_sequence(self, lines, is_sub_sequence=False, *, source_name="<script>"):
         if not is_sub_sequence:
             self.is_running = True
             self.call_depth = 0
@@ -8659,7 +8795,15 @@ class UVIEvaluator:
             self.last_errors = []
             self.imported_files.clear()
 
-        ast_nodes = self.parser.parse_program(lines)
+        try:
+            ast_nodes = self.parser.parse_program(lines, source_name=source_name)
+        except UVISyntaxError as exc:
+            if not is_sub_sequence:
+                self.is_running = False
+                self.current_run_line = 0
+            message = exc.message if source_name == "<script>" else f"{source_name} : {exc.message}"
+            self._emit_error("INDENT_SYNTAX", message, exc.line, exc.column)
+            return
 
         for node in ast_nodes:
             if self.error_flag:

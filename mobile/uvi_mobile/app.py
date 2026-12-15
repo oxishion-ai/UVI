@@ -31,6 +31,7 @@ from kivy.uix.textinput import TextInput
 from kivy.graphics import Color, Rectangle
 
 import uvi_engine as moteur_uvi
+from uvi_syntax import editor_script_lines
 
 from .host import UVIMobileHost
 from .theme import T, rgba
@@ -303,7 +304,7 @@ class UVIMobileApp(App):
         # détection que UVIIDE.run_script, faite sur l'AST AVANT de lancer le
         # thread, donc sans course avec _exec_draw.
         try:
-            noeuds = self.moteur.parser.parse_program(lignes[1:])
+            noeuds = self.moteur.parser.parse_program(editor_script_lines(lignes))
             dessine = any(isinstance(n, moteur_uvi.DrawNode) for n in noeuds)
         except Exception:
             dessine = False
@@ -315,7 +316,7 @@ class UVIMobileApp(App):
         self.hote.log("=== SÉQUENCE D'EXÉCUTION — %s ===" % horodatage, "sys")
         self.barre_etat.definir("Exécution en cours…")
 
-        corps = lignes[1:]
+        corps = editor_script_lines(lignes)
         if vm:
             threading.Thread(target=self._executer_vm, args=(corps,), daemon=True).start()
         else:

@@ -30,6 +30,7 @@ import urllib.request
 import urllib.error
 import uvi_auth
 import uvi_updater
+from uvi_syntax import editor_script_lines
 import tkinter as tk
 from tkinter import filedialog, messagebox
 from datetime import datetime
@@ -6390,7 +6391,7 @@ class UVIIDE:
         # bytecode à inspecter comme la VM) AVANT de lancer le thread
         # d'exécution, donc sans risque de course avec _exec_draw.
         try:
-            ast_nodes_preview = self.engine.parser.parse_program(lines[1:])
+            ast_nodes_preview = self.engine.parser.parse_program(editor_script_lines(lines))
             has_drawing = any(isinstance(n, DrawNode) for n in ast_nodes_preview)
         except Exception:
             has_drawing = False
@@ -6419,7 +6420,7 @@ class UVIIDE:
             self.shion_avatar.react("TASK_STARTED")
 
         def _run():
-            self.engine.run_sequence(lines[1:])
+            self.engine.run_sequence(editor_script_lines(lines))
             self._poster_ui(self._on_script_finished)
 
         threading.Thread(target=_run, daemon=True).start()
@@ -6479,7 +6480,7 @@ class UVIIDE:
             return
         ts = datetime.now().strftime("%H:%M:%S")
         try:
-            ast_nodes = self.engine.parser.parse_program(lines[1:])
+            ast_nodes = self.engine.parser.parse_program(editor_script_lines(lines))
             compiler = UVIBytecodeCompilerV2()
             bytecode = compiler.compile_program(ast_nodes)
         except BytecodeError as e:
