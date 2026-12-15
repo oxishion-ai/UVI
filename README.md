@@ -40,6 +40,7 @@ sans directive gardent leur syntaxe historique. Voir le
 [RFC de migration](docs/RFC_UVI_INDENT_MEM_BOOTSTRAP.md).
 Le [mode @admin](docs/ADMIN_MEMORY_V1.md) ajoute des tampons VM bornés, sur autorisation ponctuelle de l’hôte.
 Le [bootstrap UVI-B0](bootstrap/README.md) compile son propre source dans la VM UVI.
+Voir aussi le [contrôle de qualité](docs/QUALITE_UVI.md) et la [feuille de route](docs/FEUILLE_DE_ROUTE.md).
 
 ## Structure du dépôt
 
