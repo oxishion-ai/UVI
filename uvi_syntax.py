@@ -27,6 +27,19 @@ LAYOUT_MESSAGES = {
 }
 
 
+EXPRESSION_MESSAGES = {
+    "EXPR_EXPECTED": "Une expression est attendue à cet endroit.",
+    "EXPR_UNEXPECTED_TOKEN": "Opérateur attendu ou fin d’expression inattendue.",
+    "EXPR_INVALID": "Cette expression est mal formée.",
+    "EXPR_UNCLOSED_PAREN": "Parenthèse ouvrante non refermée.",
+    "EXPR_UNMATCHED_PAREN": "Parenthèse fermante sans parenthèse ouvrante.",
+    "EXPR_UNCLOSED_STRING": "Chaîne non fermée sur cette ligne.",
+    "EXPR_DEPTH": "Expression trop imbriquée (limite du bootstrap : 24).",
+    "EXPR_CHAIN_UNSUPPORTED": "Comparaisons chaînées non prises en charge par le bootstrap ; utilise AND ou des parenthèses.",
+}
+SOURCE_MESSAGES = {**LAYOUT_MESSAGES, **EXPRESSION_MESSAGES}
+
+
 @dataclass(frozen=True, slots=True)
 class SourceDiagnostic:
     code: str
@@ -44,9 +57,12 @@ class SourceDiagnostic:
         return f"{self.source_name}:{self.line}:{self.column} [{self.code}] : {self.message}"
 
 
-def layout_diagnostic(code, line, column, end_column=None, *, source_name="<script>"):
-    return SourceDiagnostic(code, LAYOUT_MESSAGES[code], source_name, line, column,
+def source_diagnostic(code, line, column, end_column=None, *, source_name="<script>"):
+    return SourceDiagnostic(code, SOURCE_MESSAGES[code], source_name, line, column,
                             line if end_column is not None else None, end_column)
+
+
+layout_diagnostic = source_diagnostic
 
 
 @dataclass(frozen=True)
@@ -86,8 +102,8 @@ class LayoutError(Exception):
                                 self.line if self.end_column is not None else None, self.end_column)
 
 
-def _layout_error(code, line, column, end_column=None):
-    return LayoutError(LAYOUT_MESSAGES[code], line, column, code=code, end_column=end_column)
+def source_error(code, line, column, end_column=None):
+    return LayoutError(SOURCE_MESSAGES[code], line, column, code=code, end_column=end_column)
 
 
 def has_syntax_directive(lines):
@@ -130,17 +146,17 @@ def layout_events(lines, lexer, *, first_line=3):
             prefix = line[:indent]
             if "\t" in prefix:
                 column = prefix.index("\t") + 1
-                raise _layout_error("INDENT_TAB", number, column, column + 1)
+                raise source_error("INDENT_TAB", number, column, column + 1)
             if indent > levels[-1]:
                 if indent != levels[-1] + INDENT_WIDTH:
-                    raise _layout_error("INDENT_WIDTH", number, indent + 1)
+                    raise source_error("INDENT_WIDTH", number, indent + 1)
                 if len(levels) > MAX_BLOCK_DEPTH:
-                    raise _layout_error("INDENT_DEPTH", number, indent + 1)
+                    raise source_error("INDENT_DEPTH", number, indent + 1)
                 levels.append(indent)
                 yield LayoutEvent("INDENT", number, indent + 1)
             elif indent < levels[-1]:
                 if indent not in levels:
-                    raise _layout_error("INDENT_DEDENT", number, indent + 1)
+                    raise source_error("INDENT_DEDENT", number, indent + 1)
                 while indent < levels[-1]:
                     levels.pop()
                     yield LayoutEvent("DEDENT", number, indent + 1)
@@ -149,9 +165,9 @@ def layout_events(lines, lexer, *, first_line=3):
         while pos < len(line):
             match = regex.match(line, pos)
             if not match:
-                message = ("Chaîne non fermée sur cette ligne."
-                           if line[pos] in "\"'" else f"Caractère inattendu : {line[pos]!r}.")
-                raise LayoutError(message, number, pos + 1)
+                if line[pos] in "\"'":
+                    raise source_error("EXPR_UNCLOSED_STRING", number, pos + 1, pos + 2)
+                raise LayoutError(f"Caractère inattendu : {line[pos]!r}.", number, pos + 1)
             kind = match.lastgroup
             raw = match.group()
             start = pos
@@ -164,8 +180,7 @@ def layout_events(lines, lexer, *, first_line=3):
                 parens.append((number, start + 1))
             elif kind == "RPAREN":
                 if not parens:
-                    raise LayoutError("Parenthèse fermante sans parenthèse ouvrante.",
-                                      number, start + 1)
+                    raise source_error("EXPR_UNMATCHED_PAREN", number, start + 1, start + 2)
                 parens.pop()
             value = raw[1:-1] if kind == "STRING" else raw
             pending.append(Lexeme(kind, value, number, start, pos + 1))
@@ -176,7 +191,7 @@ def layout_events(lines, lexer, *, first_line=3):
 
     if parens:
         line, column = parens[-1]
-        raise LayoutError("Parenthèse ouvrante non refermée.", line, column)
+        raise source_error("EXPR_UNCLOSED_PAREN", line, column, column + 1)
     end_line = first_line + len(lines)
     while len(levels) > 1:
         levels.pop()
@@ -198,7 +213,7 @@ def parse_layout(lines, lexer):
     def suite(header):
         if current.kind != "INDENT":
             arrow = header.tokens[-1]
-            raise _layout_error("BLOCK_BODY_EXPECTED", arrow.line, arrow.column + 1, arrow.end_column)
+            raise source_error("BLOCK_BODY_EXPECTED", arrow.line, arrow.column + 1, arrow.end_column)
         advance()
         statements = sequence()
         advance()  # DEDENT, y compris ceux émis à la fin du fichier
@@ -208,15 +223,15 @@ def parse_layout(lines, lexer):
         statements = []
         while current.kind not in {"DEDENT", "EOF"}:
             if current.kind == "INDENT":
-                raise _layout_error("INDENT_UNEXPECTED", current.line, current.column)
+                raise source_error("INDENT_UNEXPECTED", current.line, current.column)
             event = advance()
             tokens = event.tokens
             first, last = tokens[0], tokens[-1]
             if first.type == "ELSE_SEP":
-                raise _layout_error("BLOCK_ELSE_ORPHAN", first.line, first.column + 1, first.end_column)
+                raise source_error("BLOCK_ELSE_ORPHAN", first.line, first.column + 1, first.end_column)
             for token in tokens:
                 if token.type in {"PIPE", "ELSE_SEP"}:
-                    raise _layout_error("BLOCK_INLINE_SEPARATOR", token.line, token.column + 1, token.end_column)
+                    raise source_error("BLOCK_INLINE_SEPARATOR", token.line, token.column + 1, token.end_column)
             is_block = first.type in _BLOCK_HEADS or first.value == "@admin" or (
                 first.type == "ROUTINE" and len(tokens) > 1
             )
@@ -224,18 +239,18 @@ def parse_layout(lines, lexer):
             if not is_block and last.type == "ARROW":
                 # Seuls les en-têtes reconnus peuvent introduire une suite,
                 # jamais une instruction à laquelle il manque sa destination.
-                raise _layout_error("BLOCK_HEADER_UNKNOWN", first.line, first.column + 1, first.end_column)
+                raise source_error("BLOCK_HEADER_UNKNOWN", first.line, first.column + 1, first.end_column)
             if is_block:
                 if last.type != "ARROW":
                     arrow_index = next((i for i, t in enumerate(tokens) if t.type == "ARROW"), None)
                     at = tokens[arrow_index + 1] if arrow_index is not None else last
-                    raise _layout_error("BLOCK_HEADER_ARROW", at.line, at.column + 1, at.end_column)
+                    raise source_error("BLOCK_HEADER_ARROW", at.line, at.column + 1, at.end_column)
                 statement.body = suite(event)
                 if (first.type == "IF" and current.kind == "NEWLINE"
                         and current.tokens[0].type == "ELSE_SEP"):
                     alternate = advance()
                     if tuple(t.type for t in alternate.tokens) != ("ELSE_SEP", "ARROW"):
-                        raise _layout_error("BLOCK_ELSE_HEADER", alternate.line, alternate.column,
+                        raise source_error("BLOCK_ELSE_HEADER", alternate.line, alternate.column,
                                             alternate.tokens[0].end_column)
                     statement.otherwise = suite(alternate)
             statements.append(statement)

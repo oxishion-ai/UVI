@@ -91,7 +91,7 @@ def test_admin_traps_match_c0(images, body, error):
     ("@admin ->\n    MEM.FREE t", "primitive MEM"),
     ('@admin ->\n    MEM.ALLOC 1 -> "t"', "identifiant attendu"),
     ("@admin ->\n    MEM.READ_U8 t -> 0 ->", "variable de destination"),
-    ("@admin ->\n    MEM.WRITE_U8 t -> -> 1", "expression attendue"),
+    ("@admin ->\n    MEM.WRITE_U8 t -> -> 1", "EXPR_EXPECTED"),
     ("@admin ->\n", "BLOCK_BODY_EXPECTED"),
 ])
 def test_admin_source_restrictions(images, body, diagnostic):

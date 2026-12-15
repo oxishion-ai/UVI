@@ -623,7 +623,8 @@ class UVIBytecodeCompilerV2:
     # plutôt que de l'évaluer immédiatement.
     # -----------------------------------------------------------------
 
-    def _replace_bools_for_parsing(self, s: str) -> str:
+    @staticmethod
+    def _replace_bools_for_parsing(s: str) -> str:
         # Même logique texte que SafeEval._replace_bools (UVI utilise
         # AND/OR/NOT en majuscules, ast.parse attend and/or/not) — reproduite
         # ici plutôt qu'importée pour garder ce module sans dépendance sur
@@ -638,7 +639,8 @@ class UVIBytecodeCompilerV2:
                 parts[i] = parts[i].replace("NOT ", "not ", 1)
         return '"'.join(parts)
 
-    def _preprocess_nested_tab_access(self, expr_str: str) -> str:
+    @staticmethod
+    def _preprocess_nested_tab_access(expr_str: str) -> str:
         """
         STATUT : implémentation provisoirement validée par LECTURE de code
         (UVIEvaluator.evaluate, script source lignes 971-1001), PAS encore
@@ -716,15 +718,18 @@ class UVIBytecodeCompilerV2:
     # le tree-walker").
     _NUM_PREFIX_RE = re.compile(r'\b([ER])(-?\d+(?:\.\d+)?)\b')
 
+    @classmethod
+    def _prepare_expression(cls, source: str) -> str:
+        source = cls._preprocess_nested_tab_access(source)
+        return cls._NUM_PREFIX_RE.sub(r"\2", cls._replace_bools_for_parsing(source))
+
     def compile_expr(self, expr_str: str) -> List[Instr]:
         """Compile une expression UVI (déjà reconstruite en chaîne par le
         parser) en instructions qui, exécutées, laissent le résultat au
         sommet de la pile. Gère le désucrage booléen avec court-circuit —
         c'est la seule voie de génération de JUMP_IF_FALSE pour AND/OR,
         le noyau BINOP/CMP ne connaît pas la logique booléenne paresseuse."""
-        expr_str = self._preprocess_nested_tab_access(expr_str)
-        prepared = self._replace_bools_for_parsing(expr_str)
-        prepared = self._NUM_PREFIX_RE.sub(r'\2', prepared)
+        prepared = self._prepare_expression(expr_str)
         try:
             tree = pyast.parse(prepared, mode="eval")
         except Exception as e:
@@ -6773,6 +6778,45 @@ class UVIParser:
             return SnippetNode(line=line_num, pattern=rest_expr.strip('" '))
         return PrintNode(line=line_num, expr=rest_expr)
 
+    def _indented_expression(self, tokens, previous, *, following=None):
+        """Check syntax only; keep the exact historical expression lowering."""
+        if not tokens:
+            raise uvi_syntax.source_error("EXPR_EXPECTED", previous.line, previous.end_column)
+        source = self._reconstruct_expr(tokens)
+        prepared = UVIBytecodeCompilerV2._prepare_expression(source)
+        try:
+            pyast.parse(prepared, mode="eval")
+        except SyntaxError as exc:
+            last = tokens[-1]
+            if not exc.offset or (last.type == "EXPR" and last.value.endswith("::")):
+                if following is not None:
+                    raise uvi_syntax.source_error("EXPR_EXPECTED", following.line, following.column + 1,
+                                                  following.end_column) from None
+                raise uvi_syntax.source_error("EXPR_EXPECTED", last.line, last.end_column) from None
+
+            # Les normalisations sémantiques (TAB, aliases, E/R) peuvent
+            # modifier la longueur. Ne pas attribuer une colonne fausse.
+            bool_only = UVIBytecodeCompilerV2._replace_bools_for_parsing(source)
+            if prepared != bool_only:
+                first = tokens[0]
+                raise uvi_syntax.source_error("EXPR_INVALID", first.line, first.column + 1) from None
+
+            offset = exc.offset - 1
+            base = 0
+            for token in tokens:
+                width = token.end_column - token.column - 1
+                if base <= offset < base + width:
+                    column = token.column + 1 + offset - base
+                    # Ne surligne jamais les espaces ajoutés par la
+                    # reconstruction, ni un lexème de la ligne suivante.
+                    end = min(token.end_column, column + max(1, (exc.end_offset or 0) - exc.offset))
+                    operator = re.match(r"[+*/%<>=!]+|,|\)|\bnot\b", prepared[offset:])
+                    code = "EXPR_EXPECTED" if operator else "EXPR_UNEXPECTED_TOKEN"
+                    raise uvi_syntax.source_error(code, token.line, column, end) from None
+                base += width + 1
+            raise uvi_syntax.source_error("EXPR_INVALID", last.line, last.end_column) from None
+        return source
+
     def _indented_call(self, tokens):
         # Le lexer indenté a déjà séparé les parenthèses et les chaînes.
         # Reconstruire puis relexer les arguments pourrait modifier le texte
@@ -6793,14 +6837,16 @@ class UVIParser:
             token = tokens[index]
             if token.type == "RPAREN" and depth == 0:
                 if current:
-                    groups.append(current)
+                    groups.append((current, token))
                 elif groups:
-                    error("Il manque un argument après la virgule.", token)
+                    raise uvi_syntax.source_error("EXPR_EXPECTED", token.line,
+                                                  token.column + 1, token.end_column)
                 break
             if token.type == "COMMA" and depth == 0:
                 if not current:
-                    error("Il manque un argument avant la virgule.", token)
-                groups.append(current)
+                    raise uvi_syntax.source_error("EXPR_EXPECTED", token.line,
+                                                  token.column + 1, token.end_column)
+                groups.append((current, token))
                 current = []
                 continue
             if token.type == "LPAREN":
@@ -6821,7 +6867,8 @@ class UVIParser:
             dest = suffix[1].value
         return CallNode(
             line=head.line, name=name,
-            args=[self._reconstruct_expr(group) for group in groups], dest=dest,
+            args=[self._indented_expression(group, head, following=separator) for group, separator in groups],
+            dest=dest,
         )
 
     def _from_indented(self, statement, *, in_admin=False, in_callable=False):
@@ -6856,11 +6903,11 @@ class UVIParser:
             name = name_group[0].value
             if operation == "ALLOC":
                 return AdminMemoryNode(line=line, operation=operation, buffer_name=name,
-                                       expr=self._reconstruct_expr(groups[0]))
-            expr = self._reconstruct_expr(groups[1])
+                                       expr=self._indented_expression(groups[0], head))
+            expr = self._indented_expression(groups[1], head)
             if operation == "WRITE_U8":
                 return AdminMemoryNode(line=line, operation=operation, buffer_name=name,
-                                       expr=expr, value_expr=self._reconstruct_expr(groups[2]))
+                                       expr=expr, value_expr=self._indented_expression(groups[2], head))
             if (len(groups[2]) != 1 or groups[2][0].type != "EXPR"
                     or not uvi_memory.is_buffer_name(groups[2][0].value)):
                 error("La destination de MEM.READ_U8 doit être une variable.", groups[2][0])
@@ -6890,6 +6937,13 @@ class UVIParser:
                 error(f"Instruction UVI inconnue ou mal formée : {node.raw}.")
             if in_admin and not isinstance(node, (AssignNode, PrintNode, StopNode)):
                 error("Seules les affectations, l’affichage et @STOP sont admis ici, en plus de MEM.*.")
+            if isinstance(node, PrintNode):
+                self._indented_expression(tokens[1:], head)
+            elif isinstance(node, AssignNode):
+                parts = self._split_tokens_by_type(tokens, "ASSIGN")
+                self._indented_expression(parts[1], tokens[len(parts[0])])
+            elif isinstance(node, ModuleNode):
+                self._indented_expression(self._split_tokens_by_type(tokens[1:], "ARROW")[0], head)
             return node
 
         text = self._reconstruct_expr(tokens[1:-1])
@@ -6908,8 +6962,8 @@ class UVIParser:
         elif head.type == "ROUTINE":
             if text:
                 error("Écris *nom -> sans paramètre pour définir une routine.")
-        elif not text:
-            error("Il manque l’expression de l’en-tête.")
+        else:
+            text = self._indented_expression(tokens[1:-1], head)
 
         child_flags = {"in_admin": in_admin,
                        "in_callable": in_callable or head.type in {"DEF", "ROUTINE"}}

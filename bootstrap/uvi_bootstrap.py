@@ -1,4 +1,4 @@
-"""Non-privileged bytecode packaging and bootstrap driver for UVI-B5.
+"""Non-privileged bytecode packaging and bootstrap driver for UVI-B6.
 
 Only seed() uses the Python frontend. compile_with() hands the entire source
 to the UVI compiler in the VM. It only validates and packages its output.
@@ -203,7 +203,7 @@ def _source_size(source: str) -> int:
 
 def _compile_unit(compiler: dict, source: str, *, root=False, source_name="<script>") -> dict:
     if _source_size(source) > MAX_SOURCE:
-        raise BootstrapError("Source UVI-B5 trop grande (64 Kio maximum).")
+        raise BootstrapError("Source UVI-B6 trop grande (64 Kio maximum).")
     available = True
 
     def input_source(name):
@@ -228,13 +228,13 @@ def _compile_unit(compiler: dict, source: str, *, root=False, source_name="<scri
     if diagnostic:
         if len(diagnostic) == 4:
             code, line, column, end_column = diagnostic
-            if (not isinstance(code, str) or code not in uvi_syntax.LAYOUT_MESSAGES
+            if (not isinstance(code, str) or code not in uvi_syntax.SOURCE_MESSAGES
                     or not _bounded_int(line, MAX_SOURCE + 1) or line == 0
                     or not _bounded_int(column, MAX_SOURCE + 1) or column == 0
                     or not _bounded_int(end_column, MAX_SOURCE + 2)
                     or (end_column != 0 and end_column <= column)):
-                raise BootstrapError("Diagnostic de disposition invalide.")
-            raise BootstrapSyntaxError(uvi_syntax.layout_diagnostic(
+                raise BootstrapError("Diagnostic de source invalide.")
+            raise BootstrapSyntaxError(uvi_syntax.source_diagnostic(
                 code, line, column, end_column or None, source_name=source_name
             ))
         if (len(diagnostic) != 2 or type(diagnostic[0]) is not str
@@ -405,7 +405,7 @@ def main(argv=None):
     mode = cli.add_subparsers(dest="command", required=True)
     check = mode.add_parser("verify", help="Vérifier C0 → C1 → C2 → C3.")
     check.add_argument("--out", type=Path, help="Enregistrer le compilateur C2 vérifié.")
-    compile_cmd = mode.add_parser("compile", help="Compiler un source UVI-B5.")
+    compile_cmd = mode.add_parser("compile", help="Compiler un source UVI-B6.")
     compile_cmd.add_argument("source", type=Path)
     compile_cmd.add_argument("--out", type=Path, required=True)
     run_cmd = mode.add_parser("run", help="Exécuter le bytecode avec des modules VFS.")
@@ -440,7 +440,7 @@ def main(argv=None):
                 if result.trapped:
                     raise BootstrapError(f"{result.trapped} : {result.trap_message}")
     except (BootstrapError, ValueError, TypeError, KeyError, OSError) as exc:
-        cli.exit(1, f"UVI-B5 : {exc}\n")
+        cli.exit(1, f"UVI-B6 : {exc}\n")
     return 0
 
 

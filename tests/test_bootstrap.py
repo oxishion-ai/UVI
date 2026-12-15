@@ -227,34 +227,34 @@ def test_line_endings_and_source_positions(images):
     (HEADER + "~ True ->", "BLOCK_BODY_EXPECTED"),
     (HEADER + "|| ->\n    ! 1\n", "BLOCK_ELSE_ORPHAN"),
     (HEADER + '"||" ->\n    ! 1\n', "instruction attendue"),
-    (HEADER + '! "cassée\n', "chaîne non terminée"),
+    (HEADER + '! "cassée\n', "EXPR_UNCLOSED_STRING"),
     (HEADER + r'! "\z"', "échappement non pris en charge"),
     (HEADER + '! "{x}"', "interpolation non prise en charge"),
     (HEADER + "! 01", "zéro initial interdit"),
     (HEADER + "! 1234567890", "littéral entier hors du sous-ensemble"),
-    (HEADER + "! 1 +", "Ligne 3 : expression attendue"),
-    (HEADER + "! (1 + 2", "Ligne 3 : parenthèse fermante attendue"),
-    (HEADER + "! 1 + 2)", "Ligne 3 : opérateur attendu ou fin"),
-    (HEADER + "! 1 2", "Ligne 3 : opérateur attendu ou fin"),
-    (HEADER + "! 1 < 2 < 3", "Ligne 3 : comparaisons chaînées"),
-    (HEADER + "! " + "(" * 25 + "1" + ")" * 25, "Ligne 3 : expression trop imbriquée"),
-    (HEADER + "! " + "- " * 25 + "1", "Ligne 3 : expression trop imbriquée"),
-    (HEADER + "! 1 + NOT False", "Ligne 3 : NOT doit précéder"),
+    (HEADER + "! 1 +", "EXPR_EXPECTED"),
+    (HEADER + "! (1 + 2", "EXPR_UNCLOSED_PAREN"),
+    (HEADER + "! 1 + 2)", "EXPR_UNMATCHED_PAREN"),
+    (HEADER + "! 1 2", "EXPR_UNEXPECTED_TOKEN"),
+    (HEADER + "! 1 < 2 < 3", "EXPR_CHAIN_UNSUPPORTED"),
+    (HEADER + "! " + "(" * 25 + "1" + ")" * 25, "EXPR_DEPTH"),
+    (HEADER + "! " + "- " * 25 + "1", "EXPR_DEPTH"),
+    (HEADER + "! 1 + NOT False", "EXPR_EXPECTED"),
     (HEADER + "TAB.GET a 0 -> 1 -> x", "opérandes TAB invalides"),
     (HEADER + "MEM.ALLOC 1 -> t\n", r"MEM\.\* requiert un bloc @admin"),
     (HEADER + "DEF f(x,x) ->\n    ! x\n", "Ligne 3 : paramètre déclaré deux fois"),
-    (HEADER + "DEF f(x ->\n    ! x\n", "Ligne 3 : virgule ou parenthèse fermante"),
+    (HEADER + "DEF f(x ->\n    ! x\n", "EXPR_UNCLOSED_PAREN"),
     (HEADER + "DEF f(x,) ->\n    ! x\n", "Ligne 3 : élément attendu après la virgule"),
     (HEADER + "DEF f() -> ! 1\n", "BLOCK_HEADER_ARROW"),
     (HEADER + "DEF f() ->\n", "BLOCK_BODY_EXPECTED"),
     (HEADER + "~ True ->\n    DEF f() ->\n        ! 1\n", "Ligne 4 : DEF doit être au niveau principal"),
-    (HEADER + "CALL f(1,)\n", "Ligne 3 : élément attendu après la virgule"),
-    (HEADER + "CALL f(,1)\n", "Ligne 3 : expression attendue"),
-    (HEADER + "CALL f(1\n", "Ligne 3 : parenthèse fermante attendue"),
+    (HEADER + "CALL f(1,)\n", "EXPR_EXPECTED"),
+    (HEADER + "CALL f(,1)\n", "EXPR_EXPECTED"),
+    (HEADER + "CALL f(1\n", "EXPR_UNCLOSED_PAREN"),
     (HEADER + "CALL f(1) ->\n", "Ligne 3 : CALL attend une destination unique"),
     (HEADER + "x = CALL f(1) -> y\n", "Ligne 3 : une affectation CALL"),
     (HEADER + "CALL alias::()\n", "Ligne 3 : identifiant attendu"),
-    (HEADER + "CALL f(g(1))\n", "Ligne 3 :"),
+    (HEADER + "CALL f(g(1))\n", "EXPR_UNEXPECTED_TOKEN"),
 
 ])
 def test_errors_are_diagnostic_and_deterministic(images, source, message):
@@ -370,5 +370,5 @@ def test_flat_expression_is_not_limited_by_nesting_depth(images):
 def test_compiler_diagnostic_envelope(images):
     # L’erreur provient d’une fonction récursive, pas du scope global.
     c2 = B.validate_image(images[1])
-    with pytest.raises(B.BootstrapError, match="Ligne 4 : expression attendue"):
+    with pytest.raises(B.BootstrapError, match="EXPR_EXPECTED"):
         B.compile_with(c2, HEADER + "~ 1 ->\n    ! (2 + )\n")

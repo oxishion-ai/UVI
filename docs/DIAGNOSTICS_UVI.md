@@ -3,8 +3,9 @@
 Le dialecte indenté s’active toujours avec `@SYNTAX INDENT` en deuxième
 ligne, après `@UVI`. Le langage historique n’est pas modifié.
 
-Les erreurs de disposition sont partagées entre le parseur Python
-(interpréteur et compilateur VM) et le compilateur auto-hébergé B5.
+Les erreurs de disposition et les diagnostics d’expression courants
+sont partagés entre le parseur Python (interpréteur et compilateur VM)
+et le compilateur auto-hébergé B6.
 Exemple : si `~ 1 ->` ligne 3 n’est suivi d’aucun corps indenté :
 
     exemple.uvi:3:5 [BLOCK_BODY_EXPECTED] : Corps attendu après -> : ajoute quatre espaces avant l’instruction.
@@ -43,9 +44,29 @@ d’indentation, il vise la tabulation elle-même.
 | `BLOCK_ELSE_HEADER` | En-tête alternatif différent de `\|\| ->`. |
 | `BLOCK_INLINE_SEPARATOR` | Plusieurs instructions en ligne séparées par un pipe. |
 
-Les erreurs d’expression et le rendu des erreurs d’exécution restent
-hors de ce premier lot de l’axe 3. B5 conserve ses limites de syntaxe,
-notamment l’absence de continuation de ligne. Les images historiques
-du bootstrap gardent leur format de diagnostic précédent. Le
+## Expressions
+
+| Code | Repère |
+| --- | --- |
+| `EXPR_EXPECTED` | Le jeton qui ne peut pas commencer l’opérande, ou le point d’insertion à la fin de l’expression. |
+| `EXPR_UNEXPECTED_TOKEN` | Le jeton inattendu après une expression, par exemple `2` dans `! 1 2`. |
+| `EXPR_UNCLOSED_PAREN` | La parenthèse ouvrante restée sans fermeture. |
+| `EXPR_UNMATCHED_PAREN` | La parenthèse fermante de trop. |
+| `EXPR_UNCLOSED_STRING` | Le guillemet ouvrant. |
+
+La parité couvre les formes communes testées : affectations, affichages,
+conditions, arguments de `CALL`, noms de modules et opérandes mémoire
+de `@admin`. En mode indenté, ces erreurs sont détectées avant
+l’exécution du script. Le parseur Python conserve les positions
+physiques des expressions sur plusieurs lignes ; B6 continue de
+n’accepter que des expressions sur une ligne. Pour une expression
+normalisée dont la colonne exacte ne peut pas être retrouvée,
+`EXPR_INVALID` donne un repère sans intervalle. `EXPR_DEPTH` et
+`EXPR_CHAIN_UNSUPPORTED` signalent des limites propres à B6 : ce
+ne sont pas des restrictions ajoutées au compilateur de référence.
+
+Les autres commandes, l’interpolation, et les erreurs d’exécution
+gardent leur traitement antérieur. Les anciennes images du bootstrap
+conservent leurs diagnostics. L’indentation demeure facultative : le
 formateur/migrateur et les éditeurs devront passer le corpus de
-compatibilité avant toute proposition d’activer l’indentation par défaut.
+compatibilité avant toute proposition de changer le défaut.

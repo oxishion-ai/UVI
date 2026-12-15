@@ -1,4 +1,4 @@
-# UVI-B5 : compilateur UVI écrit en UVI
+# UVI-B6 : compilateur UVI écrit en UVI
 
 Le [source du compilateur](compiler.uvi) analyse le texte, reconnaît les
 blocs, émet les instructions et résout les cibles de sauts. Il s’exécute
@@ -29,7 +29,7 @@ l’API du projet :
 
 Résultat attendu : « Somme correcte », puis « 15 ».
 
-## Le sous-ensemble B5
+## Le sous-ensemble B6
 
 - Deux lignes d’en-tête exactes : @UVI et @SYNTAX INDENT. Blocs de quatre
   espaces et flèche terminale. LF/CRLF, commentaires # et lignes vides.
@@ -53,11 +53,11 @@ Résultat attendu : « Somme correcte », puis « 15 ».
   virgule finale, les définitions imbriquées et les expressions avec
   appels imbriqués ne sont pas pris en charge.
 - Les boucles comptées %, l’IA, le dessin et les accès disque restent
-  dans le compilateur UVI ordinaire. B5 conserve le chargement VFS de
-  B3 et les tampons bornés `@admin` de B4. Les images B0 à B4 restent
+  dans le compilateur UVI ordinaire. B6 conserve le chargement VFS de
+  B3 et les tampons bornés `@admin` de B4. Les images B0 à B5 restent
   utilisables pour leurs sous-ensembles respectifs avec `--compiler`.
-- B5 émet les [diagnostics de disposition structurés](../docs/DIAGNOSTICS_UVI.md)
-  aussi reconnus par le parseur de référence.
+- B6 émet les [diagnostics structurés de disposition et d’expression](../docs/DIAGNOSTICS_UVI.md)
+  dans les cas communs avec le parseur de référence.
 
 ### Priorité des expressions
 

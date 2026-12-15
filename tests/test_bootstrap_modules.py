@@ -144,9 +144,9 @@ def test_virtual_loading_failures(compiler, body, trap):
     ('IMPORT "unknown.uvi"', "introuvable"),
     ('IMPORT "a.uvi"\nIMPORT "a.uvi"', "import répété"),
     ('IMPORT "cycle.uvi"', "import circulaire"),
-    ('IMPORT "bad.uvi"', "bad.uvi : Ligne 3"),
+    ('IMPORT "bad.uvi"', r"bad.uvi:3:8 \[EXPR_EXPECTED"),
     ('MODULE "a.uvi" ->', "alias unique"),
-    ('! a::', "nom exporté attendu"),
+    ('! a::', "EXPR_EXPECTED"),
 ])
 def test_vfs_import_and_syntax_diagnostics(compiler, body, message):
     vfs = files(**{

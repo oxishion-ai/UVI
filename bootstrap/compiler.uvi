@@ -1,6 +1,6 @@
 @UVI
 @SYNTAX INDENT
-# UVI-B5. Le pilote lit les tableaux boot_* après HALT.
+# UVI-B6. Le pilote lit les tableaux boot_* après HALT.
 *fail ->
     # Les fonctions écrivent dans leur frame. Le tableau global permet
     # de restituer un diagnostic même depuis un parseur récursif.
@@ -66,8 +66,11 @@
     *take
     %% ch != "\"" ->
         ~ ch == "" ->
-            message = "chaîne non terminée"
-            *fail
+            diag_code = "EXPR_UNCLOSED_STRING"
+            diag_line = boot_line
+            diag_column = token_column
+            diag_end = token_column + 1
+            *layout_fail
         ~ ch == "\\" ->
             *take
             escape = ch
@@ -297,13 +300,29 @@ DEF valid_identifier(value) ->
                 || ->
                     op_index = op_index + 1
 
+*expr_error ->
+    diag_line = boot_line
+    ~ diag_token < diag_limit ->
+        *mark_token
+    || ->
+        # Point d’insertion à la fin du dernier lexème déjà consommé.
+        previous_token = diag_token - 1
+        TAB.GET token_ends -> previous_token -> diag_column
+        diag_end = 0
+    *layout_fail
+
+*expr_error_here ->
+    diag_token = pos
+    diag_limit = limit
+    *expr_error
+
 *expr_prefix ->
     ~ sym_kind == "W" AND sym == "(" ->
         CALL emit_expr(pos + 1, limit, 1, depth + 1) -> pos
         *expr_peek
         ~ sym_kind != "W" OR sym != ")" ->
-            message = "parenthèse fermante attendue dans l’expression"
-            *fail
+            diag_code = "EXPR_UNEXPECTED_TOKEN"
+            *expr_error_here
         pos = pos + 1
     || ->
         ~ sym_kind == "W" AND sym == "-" ->
@@ -315,15 +334,19 @@ DEF valid_identifier(value) ->
         || ->
             ~ sym_kind == "W" AND sym == "NOT" ->
                 ~ minimum > 3 ->
-                    message = "NOT doit précéder une comparaison ou être entre parenthèses"
-                    *fail
+                    diag_code = "EXPR_EXPECTED"
+                    *expr_error_here
                 CALL emit_expr(pos + 1, limit, 3, depth + 1) -> pos
                 e_op = "UNARY_NOT"
                 *emit
             || ->
                 ~ sym_kind == "" OR (sym_kind == "W" AND (sym == ")" OR sym == ",")) ->
-                    message = "expression attendue"
-                    *fail
+                    diag_code = "EXPR_EXPECTED"
+                    *expr_error_here
+                *expr_operator
+                ~ precedence > 2 ->
+                    diag_code = "EXPR_EXPECTED"
+                    *expr_error_here
                 *expr_atom
 
 *expr_atom ->
@@ -340,8 +363,9 @@ DEF valid_identifier(value) ->
         module_alias = name
         name_at = pos + 2
         ~ name_at >= limit ->
-            message = "nom exporté attendu après ::"
-            *fail
+            diag_code = "EXPR_EXPECTED"
+            pos = name_at
+            *expr_error_here
         *read_name
         e_op = "MODULE_GET"
         e_a = module_alias
@@ -391,8 +415,8 @@ DEF valid_identifier(value) ->
 
 DEF emit_expr(pos, limit, minimum, depth) ->
     ~ depth > 24 ->
-        message = "expression trop imbriquée (limite : 24)"
-        *fail
+        diag_code = "EXPR_DEPTH"
+        *expr_error_here
     e_a = ""
     e_b = ""
     e_c = ""
@@ -410,8 +434,8 @@ DEF emit_expr(pos, limit, minimum, depth) ->
             e_opcode = "BINOP"
             ~ precedence == 4 ->
                 ~ comparison_seen ->
-                    message = "comparaisons chaînées non prises en charge ; utiliser AND ou des parenthèses"
-                    *fail
+                    diag_code = "EXPR_CHAIN_UNSUPPORTED"
+                    *expr_error_here
                 comparison_seen = True
                 e_opcode = "CMP"
             ~ operation == "POW" ->
@@ -427,8 +451,10 @@ DEF emit_expr(pos, limit, minimum, depth) ->
 *expression ->
     CALL emit_expr(expr_at, expr_end, 1, 0) -> expr_after
     ~ expr_after != expr_end ->
-        message = "opérateur attendu ou fin d’expression inattendue"
-        *fail
+        diag_code = "EXPR_UNEXPECTED_TOKEN"
+        diag_token = expr_after
+        diag_limit = expr_end
+        *expr_error
 
 *arrow ->
     TAB.GET tokens -> arrow_at -> symbol
@@ -617,6 +643,11 @@ DEF emit_expr(pos, limit, minimum, depth) ->
 *function_item_end ->
     *function_done
     ~ fn_done == 0 ->
+        ~ head != "DEF" AND (fn_symbol != "," OR fn_kind != "W") ->
+            diag_code = "EXPR_UNEXPECTED_TOKEN"
+            diag_token = fn_pos
+            diag_limit = count
+            *expr_error
         ~ fn_symbol != "," ->
             message = "virgule ou parenthèse fermante attendue"
             *fail
@@ -627,6 +658,11 @@ DEF emit_expr(pos, limit, minimum, depth) ->
         *function_token
         *function_done
         ~ fn_done == 1 ->
+            ~ head != "DEF" ->
+                diag_code = "EXPR_EXPECTED"
+                diag_token = fn_pos
+                diag_limit = count
+                *expr_error
             message = "élément attendu après la virgule"
             *fail
 
@@ -848,7 +884,7 @@ DEF emit_expr(pos, limit, minimum, depth) ->
     *tab_statement
 
 *assignment ->
-    ~ count < 3 ->
+    ~ count < 2 ->
         message = "instruction hors du sous-ensemble"
         *fail
     TAB.GET tokens -> 1 -> equals
@@ -859,6 +895,11 @@ DEF emit_expr(pos, limit, minimum, depth) ->
     ~ equals_kind != "W" ->
         message = "signe égal attendu"
         *fail
+    ~ count == 2 ->
+        diag_code = "EXPR_EXPECTED"
+        diag_token = 2
+        diag_limit = count
+        *expr_error
     TAB.GET tokens -> 2 -> rhs_head
     TAB.GET kinds -> 2 -> rhs_kind
     assignment_handled = 0
@@ -1090,6 +1131,34 @@ DEF emit_expr(pos, limit, minimum, depth) ->
     ~ dispatched == 0 ->
         *assignment
 
+*check_parens ->
+    # B6 garde ses expressions sur une ligne physique. Les chaînes
+    # guillemetées ne contribuent jamais à la pile des parenthèses.
+    TAB parens_on_line
+    paren_depth = 0
+    p_at = 0
+    %% p_at < count ->
+        TAB.GET kinds -> p_at -> p_kind
+        TAB.GET tokens -> p_at -> p_value
+        ~ p_kind == "W" ->
+            ~ p_value == "(" ->
+                TAB.PUSH parens_on_line -> p_at
+                paren_depth = paren_depth + 1
+            ~ p_value == ")" ->
+                ~ paren_depth == 0 ->
+                    diag_code = "EXPR_UNMATCHED_PAREN"
+                    diag_token = p_at
+                    diag_limit = count
+                    *expr_error
+                TAB.POP parens_on_line -> last_open
+                paren_depth = paren_depth - 1
+        p_at = p_at + 1
+    ~ paren_depth > 0 ->
+        TAB.POP parens_on_line -> diag_token
+        diag_code = "EXPR_UNCLOSED_PAREN"
+        diag_limit = count
+        *expr_error
+
 *check_header ->
     is_header = False
     STR.SLICE head -> 0 -> 1 -> head_sigil
@@ -1149,6 +1218,7 @@ DEF emit_expr(pos, limit, minimum, depth) ->
     ~ depth > level ->
         diag_code = "INDENT_UNEXPECTED"
         *layout_fail
+    *check_parens
     TAB.GET tokens -> 0 -> head
     TAB.GET kinds -> 0 -> line_head_kind
     ~ line_head_kind != "W" ->
