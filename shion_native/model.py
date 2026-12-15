@@ -10,6 +10,8 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
+from .literals import MODE, bind, restore
+
 PAD, BOS, RESPONSE, EOS = range(4)
 BASE = 4
 PARTS = re.compile(rb" ?[A-Za-z0-9_\x80-\xff]+|[^A-Za-z0-9_\x80-\xff]")
@@ -136,14 +138,16 @@ class Decoder(nn.Module):
 
 
 class Shion:
-    def __init__(self, model, tokenizer, experimental=True):
+    def __init__(self, model, tokenizer, experimental=True, literal_mode=None):
         self.model, self.tokenizer = model.eval(), tokenizer
         self.experimental = experimental
+        self.literal_mode = literal_mode
 
     @torch.inference_mode()
     def generate(self, prompt: str, max_tokens: int = 160, temperature: float = 0.0) -> str:
         max_tokens = max(1, min(int(max_tokens), self.model.cfg.context // 2, 256))
         cap = self.model.cfg.context - max_tokens - 2
+        prompt, table = bind(prompt) if self.literal_mode == MODE else (prompt, {})
         tokens = self.tokenizer.encode(prompt)
         if len(tokens) > cap:
             # Preserve the task header and the most recent text in long conversations.
@@ -166,7 +170,8 @@ class Shion:
                 break
             answer.append(token)
             ids = torch.tensor([[token]], device=device)
-        return self.tokenizer.decode(answer).strip("\n ")
+        decoded = self.tokenizer.decode(answer).strip("\n ")
+        return restore(decoded, table) if table else decoded
 
 
 def load_model(path, device="cpu"):
@@ -179,4 +184,9 @@ def load_model(path, device="cpu"):
         raise ValueError("Le vocabulaire ne correspond pas au modèle de Shion")
     model = Decoder(config)
     model.load_state_dict(artifact["weights"], strict=True)
-    return Shion(model.to(device), tok, experimental=artifact.get("meta", {}).get("experimental") is not False)
+    meta = artifact.get("meta", {})
+    literal_mode = meta.get("literal_mode")
+    if literal_mode not in (None, MODE):
+        raise ValueError("Mode de liaison des littéraux inconnu")
+    return Shion(model.to(device), tok, experimental=meta.get("experimental") is not False,
+                 literal_mode=literal_mode)

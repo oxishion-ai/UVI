@@ -77,6 +77,7 @@ serveur. Le pipeline d’entraînement et ses mesures font partie de
 ## Documentation
 
 - `docs/ENTRAINEMENT_SHION.md` — architecture, entraînement et résultats de Shion.
+- `docs/SHION_CYCLE2.md` — protocole de continuation et tests gelés du Cycle 2.
 - `docs/SHION_ARCHITECTURE.md` — archive de l’ancien prototype NumPy.
 - `docs/SERVEUR_LOCAL_CPU.md` — installation et lancement du modèle local sur CPU.
 - `docs/DEPLOIEMENT_NETLIFY.md` — déployer le site vitrine sur Netlify depuis le dépôt privé.
