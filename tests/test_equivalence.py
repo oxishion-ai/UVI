@@ -198,23 +198,40 @@ def test_chained_comparison_now_agrees():
     assert_engines_agree('x = 5\n! 1 < x < 10')
 
 
-@pytest.mark.xfail(
-    reason="GENUINE FINDING (voir test_tree_walker.py sur evaluate() et "
-           "EXPR_EVAL_FAILED) : une division par zéro produit le MÊME "
-           "résultat observable vide dans les deux moteurs (donc "
-           "n'apparaît PAS dans la table principale ci-dessus, qui ne "
-           "compare QUE la sortie), mais le CODE d'erreur interne diffère "
-           ": EXPR_EVAL_FAILED côté tree-walker (SafeEval.eval_expr avale "
-           "TOUTE exception Python, y compris ZeroDivisionError, en "
-           "SafeEvalError générique -- uvi_core.py ~7163-7172) contre "
-           "DIVISION_BY_ZERO côté VM (BINOP dédié -- ~2768-2769). Un "
-           "humain qui débogue par code d'erreur verrait deux diagnostics "
-           "différents pour la même faute. Ce test compare explicitement "
-           "les CODES (pas seulement la sortie) pour documenter l'écart.",
-    strict=True,
-)
-def test_division_by_zero_error_code_matches_BUG():
-    hote, moteur = run_tw("x = 5 / 0")
-    r = run_vm("x = 5 / 0")
-    tw_code = next((e.split("]")[0].lstrip("[") for e in hote.erreurs), None)
-    assert tw_code == r.trapped
+@pytest.mark.parametrize("failing_statement", [
+    "x = 5 / 0",
+    "! 5 % 0",
+    "! 2 / (3 - 3)",
+    "! 5 / -0.0",
+    "! 0 ** (-1)",
+    '! "résultat : {5 / 0} puis {2 % 0}"',
+    'TAB t = 1\nTAB.GET t -> 1 / 0 -> x',
+    'TAB t = 1\nTAB.SET t -> 1 / 0 -> 2',
+    '% 5 / 0 -> ! "jamais"',
+])
+def test_division_by_zero_error_agrees(failing_statement):
+    source = f'! "avant"\n{failing_statement}\n! "après"'
+    host, walker = run_tw(source)
+    vm = run_vm(source)
+    assert host.sortie == vm_output_as_str(vm) == ["avant"]
+    error, = walker.last_errors
+    assert walker.error_flag
+    assert error.kind == vm.trapped == "DIVISION_BY_ZERO"
+    assert error.message == vm.trap_message == "Division par zéro."
+
+
+@pytest.mark.parametrize("source,expected", [
+    ('! "%s" % 0', ["0"]),
+    ('! False AND (5 / 0)\n! True OR (5 % 0)', ["False", "True"]),
+])
+def test_no_false_division_by_zero(source, expected):
+    host, walker, vm = assert_engines_agree(source)
+    assert host.sortie == expected and not walker.last_errors and vm.trapped is None
+
+
+def test_non_numeric_division_is_not_a_zero_division():
+    source = '! "texte" / 0'
+    host, walker, vm = assert_engines_agree(source)
+    assert host.sortie == []
+    assert [err.kind for err in walker.last_errors] == ["EXPR_EVAL_FAILED"]
+    assert vm.trapped == "INVALID_OPERATION"

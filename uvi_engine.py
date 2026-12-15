@@ -2036,6 +2036,10 @@ class UVIDisassembler:
         return f"  # {all_instrs[target].get('opcode', '?')}"
 
 
+_DIVISION_BY_ZERO_KIND = "DIVISION_BY_ZERO"
+_DIVISION_BY_ZERO_MESSAGE = "Division par zéro."
+
+
 class UVIRuntimeTrap(Exception):
     """Levée quand la VM rencontre une erreur runtime correspondant à un
     TRAP explicite du bytecode ou à une condition détectée par la VM
@@ -2936,8 +2940,6 @@ class UVIVirtualMachine:
                 elif op == "BINOP":
                     b = self.stack.pop(); a = self.stack.pop()
                     code = ops[0]
-                    if code in ("DIV", "MOD") and b == 0:
-                        raise UVIRuntimeTrap("DIVISION_BY_ZERO")
                     if code == "POW":
                         # Vérifié empiriquement avant ce correctif : POW
                         # avec un grand exposant ENTIER (pas flottant,
@@ -2977,11 +2979,16 @@ class UVIVirtualMachine:
                                 )
                     try:
                         self.stack.append(self._clamp_string(_BIN_OPS[code](a, b)))
+                    except ZeroDivisionError as exc:
+                        # Seule une vraie opération numérique en échec
+                        # compte : le modulo Python accepte aussi les
+                        # chaînes de format, notamment "%s" % 0.
+                        raise UVIRuntimeTrap(_DIVISION_BY_ZERO_KIND, _DIVISION_BY_ZERO_MESSAGE) from exc
                     except UVIRuntimeTrap:
                         raise
                     except (TypeError, OverflowError):
-                        # Les deux seules exceptions vérifiées possibles
-                        # ici, sur toute combinaison de types plausible en
+                        # Les erreurs de type ou de taille restent
+                        # distinctes, sur les combinaisons plausibles en
                         # UVI (typage dynamique : nombre, chaîne, liste,
                         # booléen, None) -- TypeError sur une combinaison
                         # incompatible ("5"+3, [1]+3, "5"**3...), OverflowError
@@ -5888,6 +5895,10 @@ class SafeEvalError(Exception):
     pass
 
 
+class SafeEvalZeroDivision(SafeEvalError):
+    """Une opération arithmétique a réellement divisé par zéro."""
+
+
 class SafeEval:
     def _replace_bools(self, s: str) -> str:
         parts = str(s).split('"')
@@ -5913,6 +5924,8 @@ class SafeEval:
         try:
             tree = ast.parse(expr_str, mode='eval')
             return self._eval(tree.body, variables)
+        except ZeroDivisionError as exc:
+            raise SafeEvalZeroDivision(_DIVISION_BY_ZERO_MESSAGE) from exc
         except Exception as e:
             # Avant : `return expr` -- avalait toute erreur d'évaluation en
             # renvoyant l'expression SOURCE comme si c'était sa valeur. Voir
@@ -7577,9 +7590,14 @@ class UVIEvaluator:
 
     def _interpolate_string(self, texte: str, line_num: int = 0) -> str:
         def _remplacer(m):
+            if self.error_flag:
+                return ""
             expr = m.group(1)
             try:
                 valeur = self._eval_expr_or_eris(expr, line_num)
+            except SafeEvalZeroDivision as e:
+                self._emit_error(_DIVISION_BY_ZERO_KIND, str(e), line_num or self.current_run_line)
+                return ""
             except Exception as e:
                 # Cohérent avec le reste du langage (cf. eval_expr lui-
                 # même) : une expression invalide devient une erreur
@@ -7657,6 +7675,8 @@ class UVIEvaluator:
                         if 0 <= idx < len(arr):
                             return arr[idx]
                         self._emit_error("INDEX_OUT_OF_BOUNDS", f"Index {idx} hors limites.")
+                    except SafeEvalZeroDivision as e:
+                        self._emit_error(_DIVISION_BY_ZERO_KIND, str(e), self.current_run_line)
                     except Exception:
                         self._emit_error("INVALID_INDEX", f"Index invalide : '{idx_str}'.")
                 else:
@@ -7671,6 +7691,9 @@ class UVIEvaluator:
             return self.memoire[value]
         try:
             return self._eval_expr_or_eris(value)
+        except SafeEvalZeroDivision as e:
+            self._emit_error(_DIVISION_BY_ZERO_KIND, str(e), self.current_run_line)
+            return ""
         except SafeEvalError as e:
             # Seul point d'appel de eval_expr qui n'était protégé par aucun
             # try/except (contrairement à idx = ...eval_expr(idx_str,...)
@@ -7855,11 +7878,14 @@ class UVIEvaluator:
                 val = self.exec_node(node.call_node)
             else:
                 val = self.evaluate(node.expr)
-            self._safe_store(node.var, val)
+            if not self.error_flag:
+                self._safe_store(node.var, val)
             return ""
 
         if isinstance(node, PrintNode):
-            self.ide.log(str(self.evaluate(node.expr)))
+            val = self.evaluate(node.expr)
+            if not self.error_flag:
+                self.ide.log(str(val))
             return ""
 
         if isinstance(node, IfNode):
@@ -7897,7 +7923,10 @@ class UVIEvaluator:
 
         if isinstance(node, ForNode):
             try:
-                count = int(float(self.evaluate(node.count_expr)))
+                value = self.evaluate(node.count_expr)
+                if self.error_flag:
+                    return ""
+                count = int(float(value))
             except Exception:
                 self._emit_error("INVALID_COUNT", "Compteur invalide.", node.line)
                 return ""
@@ -8416,7 +8445,10 @@ class UVIEvaluator:
             var_dest = ops[2].strip() if len(ops) > 2 else ""
             if nom in self.memoire and isinstance(self.memoire[nom], list):
                 try:
-                    idx = int(float(self.evaluate(idx_str)))
+                    value = self.evaluate(idx_str)
+                    if self.error_flag:
+                        return ""
+                    idx = int(float(value))
                     arr = self.memoire[nom]
                     if 0 <= idx < len(arr):
                         self._safe_store(var_dest, arr[idx])
@@ -8434,10 +8466,15 @@ class UVIEvaluator:
             val_str = ops[2] if len(ops) > 2 else ""
             if nom in self.memoire and isinstance(self.memoire[nom], list):
                 try:
-                    idx = int(float(self.evaluate(idx_str)))
+                    value = self.evaluate(idx_str)
+                    if self.error_flag:
+                        return ""
+                    idx = int(float(value))
                     arr = self.memoire[nom]
                     if 0 <= idx < len(arr):
                         val = self.evaluate(val_str)
+                        if self.error_flag:
+                            return ""
                         if isinstance(val, str) and len(val) > MAX_STRING_LENGTH:
                             val = val[:MAX_STRING_LENGTH]
                         old_val = arr[idx]
@@ -8460,7 +8497,10 @@ class UVIEvaluator:
             idx_str = ops[1] if len(ops) > 1 else "0"
             if nom in self.memoire and isinstance(self.memoire[nom], list):
                 try:
-                    idx = int(float(self.evaluate(idx_str)))
+                    value = self.evaluate(idx_str)
+                    if self.error_flag:
+                        return ""
+                    idx = int(float(value))
                     arr = self.memoire[nom]
                     if 0 <= idx < len(arr):
                         val = self.memoire[nom].pop(idx)

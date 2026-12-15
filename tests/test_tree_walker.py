@@ -188,12 +188,6 @@ def test_disk_load_missing_emits_error():
 
 
 # ---------------------------------------------------------------------
-# Divisions par zéro et erreurs d'expression -- code EXPR_EVAL_FAILED
-# (voir la note dans test_equivalence.py sur la divergence de code avec
-# la VM, qui utilise DIVISION_BY_ZERO).
-# ---------------------------------------------------------------------
-
-# ---------------------------------------------------------------------
 # BUG CORRIGÉ (était RÉEL, SÉVÈRE) : concaténation de deux littéraux
 # chaîne donnait un résultat FAUX côté tree-walker (silencieusement,
 # aucune erreur), alors que la VM donnait le bon résultat pour le MÊME
@@ -219,10 +213,11 @@ def test_string_literal_concatenation_gives_correct_result():
     assert hote.sortie == ["ab"]
 
 
-def test_division_by_zero_emits_expr_eval_failed():
-    hote, moteur = run_tw("x = 5 / 0")
+def test_division_by_zero_does_not_replace_assignment():
+    hote, moteur = run_tw("x = 1\nx = 5 / 0")
     assert moteur.error_flag is True
-    assert any("EXPR_EVAL_FAILED" in e for e in hote.erreurs)
+    assert [(e.kind, e.line) for e in moteur.last_errors] == [("DIVISION_BY_ZERO", 2)]
+    assert moteur.memoire["x"] == 1
     assert hote.sortie == []
 
 

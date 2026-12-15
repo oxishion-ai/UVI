@@ -7,8 +7,8 @@ nouvel hôte doit pouvoir les intégrer sans copier l’IDE.
 ## Ordre des prochains lots
 
 1. **Qualité et parité.** Le [contrôle](QUALITE_UVI.md) garde visibles
-   les quatre écarts historiques. Corriger le diagnostic de division
-   par zéro puis introduire une configuration commune des limites.
+   les trois écarts de limites encore ouverts. Le diagnostic de division
+   par zéro est aligné ; introduire une configuration commune des limites.
    Conserver les comportements historiques derrière un profil explicite
    si l’harmonisation change un contrat public.
 2. **Compilateur UVI écrit en UVI.** B1 couvre DEF/CALL ; B2 ajoute

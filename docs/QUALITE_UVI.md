@@ -24,11 +24,18 @@ Le contrôle :
    machine sont indicatifs. Pour valider une optimisation, comparer
    deux versions sur la même machine avec le banc apparié, hors CI.
 
-## Les quatre écarts à résorber
+## Diagnostics alignés
+
+Les deux moteurs signalent la division ou le modulo numérique par zéro
+avec `DIVISION_BY_ZERO` et le message « Division par zéro. ». Cela couvre
+aussi une puissance de zéro avec un exposant négatif. Une erreur de type
+ou une expression court-circuitée n’est pas classée comme division par
+zéro.
+
+## Les trois écarts à résorber
 
 | Écart | Tree-walker | VM autonome | Sortie du registre |
 | --- | --- | --- | --- |
-| Division par zéro | EXPR_EVAL_FAILED | DIVISION_BY_ZERO | Même code stable dans le profil commun ; test du diagnostic, pas seulement de la sortie. |
 | Taille maximale d’un tableau | 1 000 | 10 000 | Même limite dans le profil commun pour chaque point d’entrée. |
 | Longueur maximale d’une chaîne | 10 000 | 1 000 000 | Même limite et même comportement au dépassement. |
 | Profondeur maximale d’appel | 50 | 100 | Même limites et résultat sur la récursion bornée et au dépassement. |
