@@ -1,10 +1,7 @@
 """UVIMobileHost — implémentation Kivy du contrat « hôte » du moteur UVI.
 
-Le moteur (uvi_engine.py) ne connaît son environnement qu'à travers un objet
-`self.ide` dont il n'utilise que neuf membres. HeadlessHost en est la version
-minimale (tests), UVIIDE la version Tkinter (bureau), cette classe la version
-Kivy (Android/iOS). Aucune ligne d'interpréteur n'est dupliquée : c'est le
-MÊME uvi_engine qui tourne sur les trois.
+Le contrat portable est défini dans uvi_host.py. Le même moteur tourne
+sans interface, sous Tkinter (bureau) et sous Kivy (Android/iOS).
 
 DEUX RÈGLES DE THREAD, non négociables (mêmes que côté bureau, pour les mêmes
 raisons) :

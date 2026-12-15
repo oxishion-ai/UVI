@@ -7,23 +7,10 @@ parce que Tkinter n'existe NI sur Android NI sur iOS : l'application mobile
 Kivy, au lieu de dupliquer 9000 lignes d'interpréteur qui divergeraient
 aussitôt.
 
-Le moteur ne connaît son environnement qu'à travers un objet « hôte »
-(self.ide) dont il n'utilise que 9 membres — c'est le contrat complet à
-implémenter pour porter UVI sur une nouvelle plateforme :
-
-    log(message, kind)        écrit une ligne dans la console
-    request_input(...)        demande une saisie à l'utilisateur (?nom)
-    canvas_draw(...)          dessine sur le canevas (DRAW.*)
-    key_is_down(touche)       état clavier instantané (KEY.DOWN)
-    key_was_pressed(touche)   front montant clavier (KEY.PRESSED)
-    update_vfs_list()         rafraîchit l'explorateur de fichiers
-    _set_status(...)          met à jour la barre d'état
-    _empiler_toast(msg, niv)  notification éphémère
-    pump_events()             rend la main à l'interface pendant une boucle
-
-HeadlessHost (dans ce fichier) en est l'implémentation minimale de référence,
-utilisée par la suite de tests ; UVIIDE (uvi_core.py) l'implémentation bureau ;
-UVIMobileHost (mobile/uvi_mobile/host.py) l'implémentation Kivy.
+Le contrat portable de l'hôte (self.ide) et du VFS est décrit dans
+uvi_host.py et docs/CONTRAT_HOTE.md. L'IDE de bureau (uvi_core.py), l'hôte
+mobile (mobile/uvi_mobile/host.py) et HeadlessHost l'utilisent sans que
+le moteur importe Tkinter ou Kivy.
 """
 import ast
 import ast as pyast
@@ -44,6 +31,7 @@ import urllib.error
 import uvi_auth
 import uvi_syntax
 import uvi_memory
+from uvi_host import UVIHost, UVIStopSignal, UVIVFS, optional_host_method
 from datetime import datetime
 from dataclasses import dataclass, field
 from enum import Enum
@@ -2146,7 +2134,7 @@ def is_virtual_source_name(name):
 class UVIVirtualMachine:
     def __init__(
         self,
-        vfs=None,
+        vfs: Optional[UVIVFS] = None,
         shion_ask_fn: Optional[Callable[[str], str]] = None,
         input_fn: Optional[Callable[[str], str]] = None,
         print_fn: Optional[Callable[[Any], None]] = None,
@@ -2164,7 +2152,9 @@ class UVIVirtualMachine:
         admin_memory_authorized: bool = False,
         admin_memory_bytes: int = uvi_memory.DEFAULT_ADMIN_BYTES,
         virtual_source_compiler: Optional[Callable[[str, str], dict]] = None,
+        stop_signal: Optional[UVIStopSignal] = None,
     ):
+        self._stop_signal = stop_signal
         self._virtual_source_compiler = virtual_source_compiler
         self._virtual_call_depth = [0] if virtual_source_compiler is not None else None
         self.vfs = vfs if vfs is not None else InMemoryVFS()
@@ -2462,6 +2452,7 @@ class UVIVirtualMachine:
             max_string_length=self.max_string_length,
             max_steps=max(1, self.max_steps - getattr(self, "_current_steps_hint", 0)),
             virtual_source_compiler=self._virtual_source_compiler,
+            stop_signal=self._stop_signal,
         )
         # modules/loading_modules PARTAGÉS par référence (pas de copie)
         # entre parent et enfant : un module B chargé PAR un module A
@@ -2906,6 +2897,7 @@ class UVIVirtualMachine:
         # que la toute première ligne rencontrée déclenche bien un
         # premier appel à check_line.
         last_debug_line = -1
+        stop_signal = self._stop_signal
         admin = None
         admin_grant = getattr(self, "_admin_memory_grant", None)
         if admin_grant is not None:
@@ -2924,6 +2916,8 @@ class UVIVirtualMachine:
                     )
                 admin = uvi_memory.AdminMemory(admin_grant)
             while pc < len(instrs):
+                if stop_signal is not None and stop_signal.stop_requested:
+                    raise UVIRuntimeTrap("HOST_CANCELLED", "Exécution interrompue par l’utilisateur.")
                 steps += 1
                 if steps > self.max_steps:
                     raise UVIRuntimeTrap("RUNAWAY", "Trop d'instructions exécutées.")
@@ -7441,7 +7435,7 @@ class VMModule:
 
 
 class UVIEvaluator:
-    def __init__(self, ide, vfs, *, limits: UVIResourceLimits = DEFAULT_RESOURCE_LIMITS):
+    def __init__(self, ide: UVIHost, vfs: UVIVFS, *, limits: UVIResourceLimits = DEFAULT_RESOURCE_LIMITS):
         self.ide = ide
         self.vfs = vfs
         self.limits = limits
@@ -7617,8 +7611,8 @@ class UVIEvaluator:
         Aucun changement quand ide=UVIIDE réel : UVIIDE.pump_events()
         appelle exactement self.root.update(), donc la boucle de jeu
         continue de pomper aux mêmes instants qu'avant."""
-        pump = getattr(self.ide, "pump_events", None)
-        if callable(pump):
+        pump = optional_host_method(self.ide, "pump_events")
+        if pump is not None:
             pump()
 
     def _emit_error(self, kind: str, message: str, line: int = 0, column: int = 0, *, diagnostic=None):
@@ -8055,6 +8049,8 @@ class UVIEvaluator:
 
         if isinstance(node, InputNode):
             user_input = self.ide.request_input(node.var)
+            if self.stop_requested:
+                return ""
             if node.type_hint == "E":
                 try:
                     valeur = int(user_input)
@@ -8820,13 +8816,18 @@ class UVIEvaluator:
         self.shion_is_busy = True
         self._safe_store(var_dest, SHION_PENDING)
         self.ide.log(f"SHION.ASK envoyé (en attente de réponse pour '{var_dest}')…", "sys")
-        self.ide._set_status(f"⏳ Shion réfléchit… (résultat -> {var_dest})")
+        self._notify_host("_set_status", f"⏳ Shion réfléchit… (résultat -> {var_dest})")
 
         thread = threading.Thread(
             target=self._shion_worker, args=(prompt, var_dest, node.line, client), daemon=True,
         )
         thread.start()
         return ""
+
+    def _notify_host(self, name, *args):
+        method = optional_host_method(self.ide, name)
+        if method is not None:
+            method(*args)
 
     def _poster_ide(self, travail):
         """Fait exécuter `travail` sur le thread d'interface de l'hôte.
@@ -8841,8 +8842,8 @@ class UVIEvaluator:
         un appel Tcl depuis un thread secondaire. Le commentaire d'origine
         de cette méthode disait déjà passer par root.after « pour la
         sécurité » -- l'intention était juste, le moyen ne l'était pas."""
-        poster = getattr(self.ide, "_poster_ui", None)
-        if callable(poster):
+        poster = optional_host_method(self.ide, "_poster_ui")
+        if poster is not None:
             poster(travail)
         else:
             travail()
@@ -8888,13 +8889,12 @@ class UVIEvaluator:
                 self._emit_error(
                     "SHION_REQUEST_FAILED", f"Échec requête Shion : {error_message}", line,
                 )
-                self.ide._set_status("Prêt.")
+                self._notify_host("_set_status", "Prêt.")
                 # Notification flottante EN PLUS du log console : la réponse
                 # arrive en différé (jusqu'à DEEPSEEK_REQUEST_TIMEOUT_S), le
                 # temps que l'utilisateur ait pu changer d'onglet -- un log
                 # ajouté à une console qu'on ne regarde plus passe inaperçu.
-                if hasattr(self.ide, "_empiler_toast"):
-                    self.ide._empiler_toast("SHION.ASK a échoué — voir la console.", "err")
+                self._notify_host("_empiler_toast", "SHION.ASK a échoué — voir la console.", "err")
             self._poster_ide(_on_error)
             return
 
@@ -8902,9 +8902,8 @@ class UVIEvaluator:
             self.shion_is_busy = False
             self._safe_store(var_dest, result)
             self.ide.log(f"SHION.ASK terminé, résultat stocké dans '{var_dest}'.", "ok")
-            self.ide._set_status("Prêt.")
-            if hasattr(self.ide, "_empiler_toast"):
-                self.ide._empiler_toast("SHION a répondu → %s" % var_dest, "ok")
+            self._notify_host("_set_status", "Prêt.")
+            self._notify_host("_empiler_toast", "SHION a répondu → %s" % var_dest, "ok")
         self._poster_ide(_on_success)
 
     def _exec_disk(self, node: DiskNode):
@@ -8916,7 +8915,7 @@ class UVIEvaluator:
             if nom_fic:
                 self.vfs.write_file(nom_fic, contenu)
                 self.ide.log(f"Fichier '{nom_fic}' écrit.", "ok")
-                self.ide.update_vfs_list()
+                self._notify_host("update_vfs_list")
             else:
                 self._emit_error("MISSING_FILENAME", "Nom de fichier manquant.", node.line)
         elif cmd == '&load' and len(ops) >= 2:
@@ -8938,7 +8937,7 @@ class UVIEvaluator:
             if nom_fic:
                 if self.vfs.delete_file(nom_fic):
                     self.ide.log(f"Fichier '{nom_fic}' effacé.", "ok")
-                    self.ide.update_vfs_list()
+                    self._notify_host("update_vfs_list")
                 else:
                     self._emit_error("FILE_NOT_FOUND", "Fichier introuvable.", node.line)
             else:
@@ -8960,15 +8959,16 @@ class UVIEvaluator:
         def ev(i, default=0):
             return self.evaluate(ops[i]) if i < len(ops) and str(ops[i]).strip() != "" else default
 
-        if not hasattr(self.ide, "canvas_draw"):
+        draw = optional_host_method(self.ide, "canvas_draw")
+        if draw is None:
             self._emit_error("DRAW_UNAVAILABLE", "Le canevas graphique n'est pas disponible ici.", node.line)
             return ""
 
         if cmd == "DRAW.CLEAR":
-            self.ide.canvas_draw("clear")
+            draw("clear")
         elif cmd == "DRAW.COLOR" and len(ops) >= 1:
             # DRAW.COLOR "#RRGGBB" -> couleur de fond du canevas.
-            self.ide.canvas_draw("bgcolor", str(ev(0, "")))
+            draw("bgcolor", str(ev(0, "")))
         elif cmd == "DRAW.RECT" and len(ops) >= 4:
             x, y, w, h = ev(0), ev(1), ev(2), ev(3)
             couleur = str(ev(4, "#00FF00")) if len(ops) >= 5 else "#00FF00"
@@ -8981,7 +8981,7 @@ class UVIEvaluator:
             # (vérifié dans la doc officielle, pas supposé) -- absente,
             # le rendu est donc identique au comportement historique.
             epaisseur = int(self._draw_num(ev(6, 1))) if len(ops) >= 7 else 1
-            self.ide.canvas_draw("rect", self._draw_num(x), self._draw_num(y),
+            draw("rect", self._draw_num(x), self._draw_num(y),
                                   self._draw_num(w), self._draw_num(h), couleur,
                                   remplissage, epaisseur)
         elif cmd == "DRAW.CIRCLE" and len(ops) >= 3:
@@ -8989,7 +8989,7 @@ class UVIEvaluator:
             couleur = str(ev(3, "#00FF00")) if len(ops) >= 4 else "#00FF00"
             remplissage = str(ev(4, "")) if len(ops) >= 5 else ""
             epaisseur = int(self._draw_num(ev(5, 1))) if len(ops) >= 6 else 1
-            self.ide.canvas_draw("circle", self._draw_num(x), self._draw_num(y),
+            draw("circle", self._draw_num(x), self._draw_num(y),
                                   self._draw_num(r), couleur, remplissage, epaisseur)
         elif cmd == "DRAW.LINE" and len(ops) >= 4:
             x1, y1, x2, y2 = ev(0), ev(1), ev(2), ev(3)
@@ -8998,7 +8998,7 @@ class UVIEvaluator:
             # comportement historique exact si absente (voir même
             # justification que DRAW.RECT ci-dessus).
             epaisseur = int(self._draw_num(ev(5, 1))) if len(ops) >= 6 else 1
-            self.ide.canvas_draw("line", self._draw_num(x1), self._draw_num(y1),
+            draw("line", self._draw_num(x1), self._draw_num(y1),
                                   self._draw_num(x2), self._draw_num(y2), couleur, epaisseur)
         elif cmd == "DRAW.TEXT" and len(ops) >= 3:
             x, y = ev(0), ev(1)
@@ -9007,7 +9007,7 @@ class UVIEvaluator:
             # 5e opérande optionnelle = taille de police ; défaut 10,
             # comportement historique exact si absente.
             taille_police = int(self._draw_num(ev(4, 10))) if len(ops) >= 5 else 10
-            self.ide.canvas_draw("text", self._draw_num(x), self._draw_num(y), texte, couleur,
+            draw("text", self._draw_num(x), self._draw_num(y), texte, couleur,
                                   taille_police)
         elif cmd == "DRAW.SPRITE" and len(ops) >= 3:
             # DRAW.SPRITE nom_tab -> x -> y -> taille : nom_tab est un NOM
@@ -9020,7 +9020,7 @@ class UVIEvaluator:
             taille = ev(3, 16) if len(ops) >= 4 else 16
             if nom_tab in self.memoire and isinstance(self.memoire[nom_tab], list):
                 pixels = self.memoire[nom_tab]
-                self.ide.canvas_draw("sprite", self._draw_num(x), self._draw_num(y),
+                draw("sprite", self._draw_num(x), self._draw_num(y),
                                       self._draw_num(taille), list(pixels))
             else:
                 self._emit_error("NOT_A_ARRAY", f"'{nom_tab}' n'est pas un tableau.", node.line)
@@ -9045,7 +9045,7 @@ class UVIEvaluator:
                                       node.line)
                 else:
                     points = [self._draw_num(v) for v in coords]
-                    self.ide.canvas_draw("poly", points, couleur, remplissage, epaisseur)
+                    draw("poly", points, couleur, remplissage, epaisseur)
             else:
                 self._emit_error("NOT_A_ARRAY", f"'{nom_tab}' n'est pas un tableau.", node.line)
         else:
@@ -9106,14 +9106,16 @@ class UVIEvaluator:
         touche = self.evaluate(ops[0])
         dest = ops[1].strip()
 
-        if not hasattr(self.ide, "key_is_down") or not hasattr(self.ide, "key_was_pressed"):
+        down = optional_host_method(self.ide, "key_is_down")
+        pressed = optional_host_method(self.ide, "key_was_pressed")
+        if down is None or pressed is None:
             self._emit_error("KEY_UNAVAILABLE", "La lecture clavier n'est pas disponible ici.", node.line)
             return ""
 
         if cmd == "KEY.DOWN":
-            valeur = 1 if self.ide.key_is_down(touche) else 0
+            valeur = 1 if down(touche) else 0
         elif cmd == "KEY.PRESSED":
-            valeur = 1 if self.ide.key_was_pressed(touche) else 0
+            valeur = 1 if pressed(touche) else 0
         else:
             self._emit_error("UNKNOWN_KEY_COMMAND", f"Commande KEY inconnue : {cmd}", node.line)
             return ""
@@ -9222,46 +9224,11 @@ class UVIEngine(UVIEvaluator):
 
 
 class HeadlessHost:
-    """Hôte minimal pour faire tourner UVIEvaluator/UVIEngine SANS Tkinter :
-    CLI, tests automatisés, intégration continue, exécution serveur.
+    """Hôte de référence sans interface : capture logs et sortie script.
 
-    POURQUOI CETTE CLASSE EXISTE (constat mesuré, pas anticipation).
-    L'étape 2 a remplacé les self.ide.root.update() par _pump_ui_events, ce
-    qui a supprimé le plantage des boucles. Mais un inventaire des
-    dépendances de UVIEvaluator à self.ide a montré que ça ne SUFFISAIT
-    PAS :
-
-        18×  self.ide.log              <- AUCUNE garde
-         9×  self.ide.canvas_draw      <- gardé (hasattr, _exec_draw)
-         4×  self.ide.root             <- 2 corrigés, 2 restants (_shion_worker)
-         3×  self.ide._set_status      <- AUCUNE garde
-         2×  self.ide.update_vfs_list  <- AUCUNE garde
-         2×  self.ide.request_input    <- AUCUNE garde
-         2×  self.ide.key_is_down / key_was_pressed  <- gardés (_exec_key)
-
-    Autrement dit : le premier !"bonjour" d'un script headless plantait sur
-    AttributeError: 'X' object has no attribute 'log'.
-
-    Deux façons de fermer ça : semer dix-huit hasattr dans l'évaluateur, ou
-    écrire l'hôte que ces dix-huit appels attendent. La seconde est plus
-    courte, ne touche à AUCUN code existant, et donne en prime un endroit où
-    la sortie est CAPTURÉE (self.sortie) -- ce dont les tests d'équivalence
-    tree-walker/VM ont besoin de toute façon pour comparer deux exécutions.
-
-    CE QUI EST VOLONTAIREMENT ABSENT, et c'est le cœur du dispositif :
-    pump_events, canvas_draw, key_is_down, key_was_pressed ne sont PAS
-    définis ici. Les gardes existantes (_exec_draw, _exec_key,
-    _pump_ui_events) détectent leur absence et dégradent proprement -- un
-    script qui dessine ne plante pas, il émet DRAW_UNAVAILABLE. Ajouter des
-    versions factices de ces méthodes ferait CROIRE à l'évaluateur qu'un
-    canevas existe, et transformerait une erreur claire en dessin silencieux
-    dans le vide.
-
-    LIMITE ASSUMÉE : request_input rend toujours la même valeur (par défaut
-    la chaîne vide). Un script qui lit une saisie utilisateur n'est pas
-    testable tel quel -- passez input_fn pour scénariser les réponses. Il
-    n'y a pas de « bonne » valeur par défaut ici, seulement un choix qui ne
-    bloque pas."""
+    Sans input_fn, la saisie renvoie "". Sans canevas ni clavier, les
+    commandes DRAW.* et KEY.* signalent que la capacité est indisponible.
+    """
 
     def __init__(self, input_fn=None, echo: bool = False):
         #: Toutes les lignes passées à log(), dans l'ordre, avec leur niveau.

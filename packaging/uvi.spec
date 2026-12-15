@@ -38,7 +38,7 @@ a = Analysis(
     # partagé avec l'application mobile (voir mobile/README.md). uvi_core
     # l'importe via `from uvi_engine import *` -- une forme que l'analyse
     # statique de PyInstaller suit mal, d'où la mention explicite ici.
-    hiddenimports=["numpy", "uvi_auth", "uvi_updater", "uvi_engine", "uvi_syntax", "uvi_memory"],
+    hiddenimports=["numpy", "uvi_auth", "uvi_updater", "uvi_engine", "uvi_syntax", "uvi_memory", "uvi_host"],
     hookspath=[],
     runtime_hooks=[],
     excludes=[],

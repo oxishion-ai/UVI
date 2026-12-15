@@ -32,6 +32,7 @@ from kivy.graphics import Color, Rectangle
 
 import uvi_engine as moteur_uvi
 from uvi_syntax import editor_script_lines
+from uvi_host import vm_host_callbacks
 
 from .host import UVIMobileHost
 from .theme import T, rgba
@@ -363,15 +364,13 @@ class UVIMobileApp(App):
                 admin_memory_authorized=admin_granted,
                 limits=self.moteur.limits,
                 vfs=self.vfs,
-                print_fn=lambda v: self.hote.log(str(v), "info"),
-                draw_fn=self.hote.canvas_draw,
-                input_fn=self.hote.request_input,
-                key_down_fn=self.hote.key_is_down,
-                key_pressed_fn=self.hote.key_was_pressed,
+                stop_signal=self.moteur,
+                **vm_host_callbacks(self.moteur.ide),
             )
-            if getattr(resultat, "trapped", None):
-                self.hote.log("[%s] %s" % (resultat.trapped,
-                                           getattr(resultat, "trap_message", "")), "err")
+            if resultat.trapped == "HOST_CANCELLED":
+                self.hote.log("⏹ Exécution VM interrompue par l’utilisateur.", "sys")
+            elif resultat.trapped:
+                self.hote.log("[%s] %s" % (resultat.trapped, resultat.trap_message), "err")
         except Exception as e:
             self.hote.log("Erreur VM : %s" % e, "err")
         finally:

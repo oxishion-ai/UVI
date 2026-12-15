@@ -31,6 +31,7 @@ import urllib.error
 import uvi_auth
 import uvi_updater
 from uvi_syntax import editor_script_lines
+from uvi_host import vm_host_callbacks
 import tkinter as tk
 from tkinter import filedialog, messagebox
 from datetime import datetime
@@ -6532,11 +6533,9 @@ class UVIIDE:
             admin_memory_authorized=admin_granted,
             vfs=self.vfs,
             shion_ask_fn=shion_ask_fn if HAS_SHION else None,
-            input_fn=lambda var: self.request_input(var),
-            draw_fn=self.canvas_draw,
-            key_down_fn=self.key_is_down,
-            key_pressed_fn=self.key_was_pressed,
             limits=self.engine.limits,
+            stop_signal=self.engine,
+            **vm_host_callbacks(self.engine.ide, stream_output=False),
         )
 
         # BUGFIX (gel de l'IDE, + deadlock sur ?INPUT) : vm.run() était
@@ -6561,14 +6560,8 @@ class UVIIDE:
         # passent déjà par _poster_ui en interne -- ce sont eux qui
         # deviennent enfin SÛRS une fois appelés depuis un vrai thread
         # secondaire, comme ils étaient conçus pour l'être.
-        #
-        # LIMITE ASSUMÉE (non traitée ici) : UVIVirtualMachine.run() ne lit
-        # stop_requested nulle part dans sa boucle -- le bouton ARRÊTER
-        # reste donc sans effet sur un script VM en cours, contrairement au
-        # tree-walker. C'était déjà vrai avant ce correctif (juste invisible,
-        # l'IDE entière étant gelée) ; le rendre coopératif demande de
-        # toucher la boucle interne de la VM, hors périmètre de ce correctif
-        # de thread.
+        self.engine.stop_requested = False
+        self.engine._stop_line = 0
         self.engine.is_running = True
         self._mode_execution(True)
         self.cmd_input.config(state=tk.DISABLED)
@@ -6606,7 +6599,9 @@ class UVIIDE:
         else:
             for line in result.output:
                 self.log(str(line))
-            if result.trapped:
+            if result.trapped == "HOST_CANCELLED":
+                self.log("⏹ Exécution VM interrompue par l’utilisateur.", "sys")
+            elif result.trapped:
                 self.log(f"Erreur VM [{result.trapped}] : {result.trap_message}", "err")
                 self._empiler_toast("Erreur VM : %s" % result.trapped, "err")
             elif duree > 1.5:
@@ -6615,7 +6610,9 @@ class UVIIDE:
                 # entre-temps -- pas de bruit sur un script instantané.
                 self._empiler_toast("Script terminé (VM, %.1f s)." % duree, "ok")
         self.log("=== FIN D'EXÉCUTION VM — %.2f s ===" % duree, "sys")
-        self._set_status("Terminé (VM, %.2f s)." % duree)
+        interrompu = result is not None and result.trapped == "HOST_CANCELLED"
+        statut = "Interrompu" if interrompu else "Terminé"
+        self._set_status(f"{statut} (VM, {duree:.2f} s).")
         self._rafraichir_panneaux()
 
     def run_command(self, event=None):
