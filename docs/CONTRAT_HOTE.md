@@ -56,6 +56,6 @@ script conserve sa sémantique : ce n’est pas un arrêt demandé par l’hôte
 Les commandes historiques `IMPORT`/`MODULE` de C0 et leur résolution
 sur disque restent inchangées ; injecter un VFS mémoire dans C0 ne rend
 donc pas l’ensemble du moteur isolé du système. La voie VFS stricte du
-bootstrap reste distincte. L’API des futurs modules standard portables
-n’utilisera ni chemins natifs ni widgets par défaut. Les premiers modules
-de données et de chaînes sont le lot suivant.
+bootstrap reste distincte. Les [modules standard](BIBLIOTHEQUE_STANDARD.md)
+fournis peuvent se charger en mémoire sans registre et ne proposent pas
+d’accès au système. Les E/S portables injectées restent un lot séparé.

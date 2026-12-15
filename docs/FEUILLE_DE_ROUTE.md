@@ -29,10 +29,11 @@ nouvel hôte doit pouvoir les intégrer sans copier l’IDE.
    réservée à une version majeure.
 4. **Contrat hôte et bibliothèque standard.** Le [contrat V1](CONTRAT_HOTE.md)
    sépare console/saisie, VFS, interruption et autorisations de l’éditeur ;
-   bureau et mobile partagent l’adaptateur VM. Bâtir ensuite std sur les
-   structures et chaînes déterministes, puis des E/S portables injectées
-   par l’hôte et des erreurs documentées. Pas de dépendance Tkinter/Kivy
-   dans le moteur ni d’accès au système par défaut dans la bibliothèque.
+   bureau et mobile partagent l’adaptateur VM. Les premiers [modules
+   standard](BIBLIOTHEQUE_STANDARD.md) couvrent les chaînes et tableaux
+   déterministes. Poursuivre avec les E/S portables injectées par l’hôte
+   et des erreurs documentées. Pas de dépendance Tkinter/Kivy dans le
+   moteur ni d’accès au système par défaut dans la bibliothèque.
 5. **Mémoire et vitesse.** Mesurer avant de modifier la représentation.
    Comparer les slots contigus aux dictionnaires de frames sur appels,
    boucles et tableaux, débogueur compris. Ne spécialiser des valeurs

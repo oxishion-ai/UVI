@@ -2131,6 +2131,13 @@ def is_virtual_source_name(name):
     return isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}", name) is not None
 
 
+def _embedded_stdlib_source(vfs, name: str) -> Optional[str]:
+    """Use bundled text only when the host has not selected a package registry."""
+    if name.startswith("std:") and getattr(vfs, "package_registry", None) is None:
+        return STDLIB_SOURCES.get(name[4:])
+    return None
+
+
 class UVIVirtualMachine:
     def __init__(
         self,
@@ -2391,6 +2398,8 @@ class UVIVirtualMachine:
         alias = alias.strip() if alias else self._default_module_alias(nom_fic)
         if not alias:
             raise UVIRuntimeTrap("INVALID_MODULE", "Alias de module invalide.")
+        embedded_source = None
+        chemin_final = None
         if virtual:
             if self._virtual_source_compiler is None:
                 raise UVIRuntimeTrap("VFS_MODULE_REQUIRED", "Aucun compilateur de sources VFS autorisé.")
@@ -2400,10 +2409,14 @@ class UVIVirtualMachine:
         else:
             if self._virtual_source_compiler is not None:
                 raise UVIRuntimeTrap("VFS_MODULE_REQUIRED", "Le chargement historique sur disque est désactivé.")
-            chemin_final = self._resolve_module_path(nom_fic)
-            if not chemin_final:
-                raise UVIRuntimeTrap("FILE_NOT_FOUND", f"Module '{nom_fic}' introuvable.")
-            source_id = os.path.abspath(chemin_final)
+            embedded_source = _embedded_stdlib_source(self.vfs, nom_fic)
+            if embedded_source is not None:
+                source_id = nom_fic
+            else:
+                chemin_final = self._resolve_module_path(nom_fic)
+                if not chemin_final:
+                    raise UVIRuntimeTrap("FILE_NOT_FOUND", f"Module '{nom_fic}' introuvable.")
+                source_id = os.path.abspath(chemin_final)
         if source_id in self.loading_modules:
             raise UVIRuntimeTrap("CIRCULAR_MODULE", f"Chargement de module circulaire bloqué : '{nom_fic}'.")
         if alias in self.modules and self.modules[alias].source_path == source_id:
@@ -2419,8 +2432,11 @@ class UVIVirtualMachine:
                     raise UVIRuntimeTrap("FILE_NOT_FOUND", f"Module VFS '{nom_fic}' introuvable.")
                 bytecode = self._virtual_source_compiler(nom_fic, content)
             else:
-                with open(chemin_final, 'r', encoding='utf-8') as f:
-                    content = f.read()
+                if embedded_source is None:
+                    with open(chemin_final, 'r', encoding='utf-8') as f:
+                        content = f.read()
+                else:
+                    content = embedded_source
                 parser = UVIParser(UVILexer())
                 ast_nodes = parser.parse_program(content.splitlines(), source_name=nom_fic)
                 bytecode = UVIBytecodeCompilerV2().compile_program(ast_nodes)
@@ -8205,28 +8221,27 @@ class UVIEvaluator:
         if not alias:
             self._emit_error("INVALID_MODULE", "Alias de module invalide.", node.line)
             return ""
-        chemin_final = self._resolve_module_path(nom_fic)
-        if not chemin_final:
-            self._emit_error("FILE_NOT_FOUND", f"Module '{nom_fic}' introuvable.", node.line)
-            return ""
-        abs_path = os.path.abspath(chemin_final)
-        if abs_path in self.loading_modules:
+        content = _embedded_stdlib_source(self.vfs, nom_fic)
+        chemin_final = None
+        if content is not None:
+            source_id = nom_fic
+        else:
+            chemin_final = self._resolve_module_path(nom_fic)
+            if not chemin_final:
+                self._emit_error("FILE_NOT_FOUND", f"Module '{nom_fic}' introuvable.", node.line)
+                return ""
+            source_id = os.path.abspath(chemin_final)
+        if source_id in self.loading_modules:
             self._emit_error("CIRCULAR_MODULE", f"Chargement de module circulaire bloqué : '{nom_fic}'.", node.line)
             return ""
-        # Rechargement du MÊME fichier sous un alias DÉJÀ pris : no-op
-        # silencieux plutôt qu'erreur -- un script qui fait deux fois
-        # MODULE "x.uvi" -> m par accident (ex. dans deux branches d'un
-        # IF) ne doit pas planter, le module est simplement déjà là.
-        # Un alias différent pour le même fichier physique est en
-        # revanche parfaitement légal (voir _exec_module, deux entrées
-        # self.modules distinctes, chacune ré-exécute le fichier dans
-        # sa propre mémoire -- pas de partage entre alias).
-        if alias in self.modules and self.modules[alias].source_path == abs_path:
+        # Même module sous le même alias : ne pas réexécuter son corps.
+        if alias in self.modules and self.modules[alias].source_path == source_id:
             return ""
-        with open(chemin_final, 'r', encoding='utf-8') as f:
-            content = f.read()
-        nouveau_module = UVIModule(alias=alias, source_path=abs_path)
-        self.loading_modules.add(abs_path)
+        if content is None:
+            with open(chemin_final, 'r', encoding='utf-8') as f:
+                content = f.read()
+        nouveau_module = UVIModule(alias=alias, source_path=source_id)
+        self.loading_modules.add(source_id)
         # Isolation réelle : self.memoire/fonctions/routines sont
         # temporairement remplacés par ceux du nouveau module pendant
         # l'exécution de son corps, puis restaurés -- même schéma que
@@ -8263,7 +8278,7 @@ class UVIEvaluator:
             self.fonctions = saved_fonctions
             self.routines = saved_routines
             self._module_en_construction = saved_module_en_construction
-            self.loading_modules.discard(abs_path)
+            self.loading_modules.discard(source_id)
         if not self.error_flag:
             self.modules[alias] = nouveau_module
             self.ide.log(f"Module '{nom_fic}' chargé sous l'alias '{alias}'.", "sys")
@@ -9703,8 +9718,8 @@ if HAS_VM:
 # (parsée ET exécutée avec les résultats numériques attendus contrôlés
 # un par un, dans les deux moteurs -- même méthode que pour le reste de
 # ce fichier, jamais de code écrit "de mémoire"). Installée au disque
-# via UVIPackageRegistry.ensure_stdlib_installed (voir UVIIDE.__init__),
-# résolue par MODULE "std:<nom>" -> alias.
+# via UVIPackageRegistry.ensure_stdlib_installed si l’hôte a un registre,
+# sinon résolue en mémoire par MODULE "std:<nom>" -> alias.
 STDLIB_SOURCES: Dict[str, str] = {
     "math": (
         "PI = 3.14159265\n"
@@ -9720,5 +9735,62 @@ STDLIB_SOURCES: Dict[str, str] = {
         "EXPORT MAX\n"
         "EXPORT MIN\n"
     ),
+    "text": """@UVI
+@SYNTAX INDENT
+DEF LOWER_TRIM(texte) ->
+    STR.TRIM texte -> propre
+    STR.LOWER propre -> _retour
+DEF UPPER_TRIM(texte) ->
+    STR.TRIM texte -> propre
+    STR.UPPER propre -> _retour
+DEF SPLIT(texte, separateur) ->
+    STR.SPLIT texte -> separateur -> _retour
+DEF JOIN(elements, separateur) ->
+    STR.JOIN elements -> separateur -> _retour
+EXPORT LOWER_TRIM
+EXPORT UPPER_TRIM
+EXPORT SPLIT
+EXPORT JOIN
+""",
+    "array": """@UVI
+@SYNTAX INDENT
+DEF COPY(elements) ->
+    TAB.LEN elements -> taille
+    TAB _retour
+    indice = 0
+    % taille ->
+        TAB.GET elements -> indice -> valeur
+        TAB.PUSH _retour -> valeur
+        indice = indice + 1
+DEF REVERSE(elements) ->
+    TAB.LEN elements -> taille
+    TAB _retour
+    indice = taille - 1
+    % taille ->
+        TAB.GET elements -> indice -> valeur
+        TAB.PUSH _retour -> valeur
+        indice = indice - 1
+DEF FIND(elements, cible) ->
+    TAB.LEN elements -> taille
+    _retour = -1
+    indice = 0
+    %% indice < taille AND _retour < 0 ->
+        TAB.GET elements -> indice -> valeur
+        ~ valeur == cible ->
+            _retour = indice
+        indice = indice + 1
+DEF COUNT(elements, cible) ->
+    TAB.LEN elements -> taille
+    _retour = 0
+    indice = 0
+    % taille ->
+        TAB.GET elements -> indice -> valeur
+        ~ valeur == cible ->
+            _retour = _retour + 1
+        indice = indice + 1
+EXPORT COPY
+EXPORT REVERSE
+EXPORT FIND
+EXPORT COUNT
+""",
 }
-
