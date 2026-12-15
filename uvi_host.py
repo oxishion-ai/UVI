@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Any, Protocol
+from dataclasses import dataclass
+from typing import Any, Callable, Protocol
 
 
 class UVIHost(Protocol):
@@ -17,6 +18,19 @@ class UVIStopSignal(Protocol):
     """Drapeau coopératif partagé, lu sans rappel Python à chaque opcode."""
 
     stop_requested: bool
+
+
+@dataclass(frozen=True)
+class UVITextPort:
+    """Capacité injectée par l’hôte ; lecture et écriture sont indépendantes."""
+
+    read: Callable[[], str | None] | None = None
+    write: Callable[[str], None] | None = None
+
+    def __post_init__(self):
+        if any(callback is not None and not callable(callback)
+               for callback in (self.read, self.write)):
+            raise TypeError("Un port texte UVI attend des callbacks appelables.")
 
 
 class UVIVFS(Protocol):

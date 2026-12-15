@@ -31,8 +31,9 @@ nouvel hôte doit pouvoir les intégrer sans copier l’IDE.
    sépare console/saisie, VFS, interruption et autorisations de l’éditeur ;
    bureau et mobile partagent l’adaptateur VM. Les premiers [modules
    standard](BIBLIOTHEQUE_STANDARD.md) couvrent les chaînes et tableaux
-   déterministes. Poursuivre avec les E/S portables injectées par l’hôte
-   et des erreurs documentées. Pas de dépendance Tkinter/Kivy dans le
+   déterministes. Les [ports texte](PORTS_TEXTE.md) injectent les E/S
+   portables avec des droits indépendants et des diagnostics stables.
+   Pas de dépendance Tkinter/Kivy dans le
    moteur ni d’accès au système par défaut dans la bibliothèque.
 5. **Mémoire et vitesse.** Mesurer avant de modifier la représentation.
    Comparer les slots contigus aux dictionnaires de frames sur appels,

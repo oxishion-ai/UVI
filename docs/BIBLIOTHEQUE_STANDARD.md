@@ -53,5 +53,5 @@ locales. Les préfixes et la résolution de `pkg:`, `IMPORT` et des
 modules ordinaires ne changent pas.
 
 Le compilateur auto-hébergé B6 garde son chargeur VFS strict. Il ne
-résout pas le préfixe `std:` de C0. Ce lot n’introduit pas encore d’E/S
-portables dans la bibliothèque.
+résout pas le préfixe `std:` de C0. Les [ports texte portables](PORTS_TEXTE.md)
+sont des primitives distinctes de ces modules sans effets.

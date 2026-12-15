@@ -31,11 +31,11 @@ import urllib.error
 import uvi_auth
 import uvi_syntax
 import uvi_memory
-from uvi_host import UVIHost, UVIStopSignal, UVIVFS, optional_host_method
+from uvi_host import UVIHost, UVIStopSignal, UVITextPort, UVIVFS, optional_host_method
 from datetime import datetime
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any, List, Optional, Dict, Callable, Union
+from typing import Any, List, Optional, Dict, Callable, Union, Mapping
 
 # Source UNIQUE du numéro de version -- badge topbar (_build_topbar), titre
 # de fenêtre (_retraduire_cas_speciaux) et uvi_updater.check_for_update()
@@ -1102,6 +1102,16 @@ class UVIBytecodeCompilerV2:
         if cls == "StrNode":
             return self._compile_str_node(node)
 
+        if cls == "TextIONode":
+            instructions = self.compile_expr(node.port_expr)
+            if node.operation == "READ":
+                instructions.append(Instr(OpcodeV1.CALL_BUILTIN, ["IO_READ", 1]))
+                instructions.append(Instr(OpcodeV1.STORE, [node.operand]))
+            else:
+                instructions.extend(self.compile_expr(node.operand))
+                instructions.append(Instr(OpcodeV1.CALL_BUILTIN, ["IO_WRITE", 2]))
+            return instructions
+
         if cls == "DiskNode":
             return self._compile_disk_node(node)
 
@@ -2063,6 +2073,56 @@ class UVIRuntimeTrap(Exception):
         super().__init__(f"[{code}] {self.message}")
 
 
+_TEXT_PORT_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,63}")
+
+
+def _valid_text_port_name(name):
+    return type(name) is str and _TEXT_PORT_NAME.fullmatch(name) is not None
+
+
+def _text_port_grants(ports):
+    if ports is None:
+        return None
+    grants = dict(ports)
+    for name, port in grants.items():
+        if not _valid_text_port_name(name) or not isinstance(port, UVITextPort):
+            raise ValueError("Un port texte UVI doit avoir un nom valide et une capacité UVITextPort.")
+    return grants or None
+
+
+def _resolve_text_port(ports, name, write):
+    if not _valid_text_port_name(name):
+        raise UVIRuntimeTrap("IO_INVALID_PORT", "Un port texte attend un nom logique de 1 à 64 caractères.")
+    port = ports.get(name) if ports is not None else None
+    callback = (port.write if write else port.read) if port is not None else None
+    if callback is None:
+        raise UVIRuntimeTrap("IO_PERMISSION", "Cette opération sur le port texte n’est pas autorisée par l’hôte.")
+    return callback
+
+
+def _invoke_text_port(callback, *, write, max_chars, text=None):
+    if write:
+        if type(text) is not str:
+            raise UVIRuntimeTrap("IO_INVALID_TEXT", "Le port attend du texte, sans conversion implicite.")
+        if len(text) > max_chars:
+            raise UVIRuntimeTrap("IO_LIMIT", "Le texte dépasse la limite de cette exécution.")
+    try:
+        if write:
+            callback(text)
+            return None
+        result = callback()
+    except Exception:
+        # Ne pas renvoyer les détails Python de l’hôte au script.
+        raise UVIRuntimeTrap("IO_HOST_ERROR", "L’hôte n’a pas pu terminer l’opération texte.") from None
+    if result is None:
+        raise UVIRuntimeTrap("IO_NO_DATA", "Le port n’a pas de texte disponible.")
+    if type(result) is not str:
+        raise UVIRuntimeTrap("IO_INVALID_TEXT", "L’hôte n’a pas renvoyé du texte.")
+    if len(result) > max_chars:
+        raise UVIRuntimeTrap("IO_LIMIT", "Le texte reçu dépasse la limite de cette exécution.")
+    return result
+
+
 def _bounded_split(text, separator, max_size):
     # Limiter Python à un seul élément au-delà du budget et refuser le
     # résultat entier, plutôt que d’allouer puis tronquer un grand tableau.
@@ -2139,6 +2199,8 @@ def _embedded_stdlib_source(vfs, name: str) -> Optional[str]:
 
 
 class UVIVirtualMachine:
+    _text_ports: Optional[Dict[str, UVITextPort]] = None
+
     def __init__(
         self,
         vfs: Optional[UVIVFS] = None,
@@ -2160,6 +2222,7 @@ class UVIVirtualMachine:
         admin_memory_bytes: int = uvi_memory.DEFAULT_ADMIN_BYTES,
         virtual_source_compiler: Optional[Callable[[str, str], dict]] = None,
         stop_signal: Optional[UVIStopSignal] = None,
+        text_ports: Optional[Mapping[str, UVITextPort]] = None,
     ):
         self._stop_signal = stop_signal
         self._virtual_source_compiler = virtual_source_compiler
@@ -2231,6 +2294,8 @@ class UVIVirtualMachine:
         # persistante, debug_call_stack (property plus bas) la dérive
         # directement à la demande, sans rien maintenir en parallèle.
         self.debugger: Optional["UVIDebugger"] = None
+        if text_ports is not None:
+            self._text_ports = _text_port_grants(text_ports)
 
     @property
     def debug_call_stack(self) -> List[UVIDebugFrame]:
@@ -2872,6 +2937,15 @@ class UVIVirtualMachine:
                         "KEY_UNAVAILABLE", "La lecture clavier n'est pas disponible ici."
                     )
                 return 1 if self._key_pressed_fn(touche) else 0
+
+        if name == "IO_READ":
+            callback = _resolve_text_port(self._text_ports, args[0], write=False)
+            return _invoke_text_port(callback, write=False, max_chars=self.max_string_length)
+        if name == "IO_WRITE":
+            callback = _resolve_text_port(self._text_ports, args[0], write=True)
+            _invoke_text_port(callback, write=True, max_chars=self.max_string_length, text=args[1])
+            return _NO_PUSH
+
 
         raise UVIRuntimeTrap("UNKNOWN_BUILTIN", name)
 
@@ -5656,6 +5730,12 @@ class StrNode(ASTNode):
     operands: List[str] = field(default_factory=list)
 
 @dataclass
+class TextIONode(ASTNode):
+    operation: str = ""
+    port_expr: str = ""
+    operand: str = ""  # Variable destination (READ) ou expression texte (WRITE).
+
+@dataclass
 class DiskNode(ASTNode):
     cmd: str = ""
     operands: List[str] = field(default_factory=list)
@@ -5834,6 +5914,7 @@ class Opcode:
     TAB_LEN    = "TAB_LEN"
     TAB_PRINT  = "TAB_PRINT"
     STR_OP     = "STR_OP"
+    TEXT_IO    = "TEXT_IO"
     SHION_ASK  = "SHION_ASK"
     DISK_SAVE  = "DISK_SAVE"
     DISK_LOAD  = "DISK_LOAD"
@@ -5881,6 +5962,7 @@ class UVILexer:
         ('DEF',       r'\bDEF\b'),
         ('CALL',      r'\bCALL\b'),
         ('TAB_CMD',   r'\bTAB\.(PUSH|POP|GET|SET|DEL|LEN|PRINT|CREATE)\b|\bTAB\b'),
+        ('IO_CMD',    r'\bIO\.(READ|WRITE)\b'),
         ('STR_CMD',   r'\bSTR\.(LEN|UPPER|LOWER|TRIM|SPLIT|JOIN|REPLACE|CONTAINS|STARTS|ENDS|SLICE|INDEX|NUM)\b'),
         ('DISK_CMD',  r'&(save|load|list|delete)\b'),
         ('SHION_CMD', r'\bSHION\.(ASK)\b'),
@@ -6481,6 +6563,16 @@ class UVIParser:
         if first.type == 'STR_CMD':
             return self._parse_str(tokens, line_num)
 
+        if first.type == 'IO_CMD':
+            groups = self._split_tokens_by_type(tokens[1:], 'ARROW')
+            if len(groups) != 2 or not all(groups):
+                return UnknownNode(line=line_num, raw="Écris IO.READ port -> variable ou IO.WRITE port -> texte")
+            port, operand = (self._reconstruct_expr(group) for group in groups)
+            operation = first.value[3:]
+            if operation == "READ" and not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", operand):
+                return UnknownNode(line=line_num, raw="La destination de IO.READ doit être une variable")
+            return TextIONode(line=line_num, operation=operation, port_expr=port, operand=operand)
+
         if first.type == 'SHION_CMD':
             return self._parse_shion(tokens, line_num)
 
@@ -6952,6 +7044,11 @@ class UVIParser:
             elif isinstance(node, AssignNode):
                 parts = self._split_tokens_by_type(tokens, "ASSIGN")
                 self._indented_expression(parts[1], tokens[len(parts[0])])
+            elif isinstance(node, TextIONode):
+                groups = self._split_tokens_by_type(tokens[1:], "ARROW")
+                self._indented_expression(groups[0], head)
+                if node.operation == "WRITE":
+                    self._indented_expression(groups[1], head)
             elif isinstance(node, ModuleNode):
                 self._indented_expression(self._split_tokens_by_type(tokens[1:], "ARROW")[0], head)
             return node
@@ -7053,6 +7150,8 @@ class UVIParser:
             d.update({"cmd": node.cmd, "operands": node.operands})
         elif isinstance(node, StrNode):
             d.update({"cmd": node.cmd, "operands": node.operands})
+        elif isinstance(node, TextIONode):
+            d.update(operation=node.operation, port_expr=node.port_expr, operand=node.operand)
         elif isinstance(node, DiskNode):
             d.update({"cmd": node.cmd, "operands": node.operands})
         elif isinstance(node, ShionNode):
@@ -7196,6 +7295,8 @@ class UVIBytecodeCompiler:
             return [Instruction(op, node.operands)]
         if isinstance(node, StrNode):
             return [Instruction(Opcode.STR_OP, [node.cmd] + node.operands)]
+        if isinstance(node, TextIONode):
+            return [Instruction(Opcode.TEXT_IO, [node.operation, node.port_expr, node.operand])]
         if isinstance(node, ShionNode):
             return [Instruction(Opcode.SHION_ASK, [node.cmd] + node.operands)]
         if isinstance(node, DiskNode):
@@ -7451,9 +7552,11 @@ class VMModule:
 
 
 class UVIEvaluator:
-    def __init__(self, ide: UVIHost, vfs: UVIVFS, *, limits: UVIResourceLimits = DEFAULT_RESOURCE_LIMITS):
+    def __init__(self, ide: UVIHost, vfs: UVIVFS, *, limits: UVIResourceLimits = DEFAULT_RESOURCE_LIMITS,
+                 text_ports: Optional[Mapping[str, UVITextPort]] = None):
         self.ide = ide
         self.vfs = vfs
+        self._text_ports = _text_port_grants(text_ports)
         self.limits = limits
         self.agent = None
         self.lexer = UVILexer()
@@ -8098,6 +8201,9 @@ class UVIEvaluator:
         if isinstance(node, TabNode):
             return self._exec_tab(node)
 
+        if isinstance(node, TextIONode):
+            return self._exec_text_io(node)
+
         if isinstance(node, StrNode):
             return self._exec_str(node)
 
@@ -8143,6 +8249,13 @@ class UVIEvaluator:
         return ""
 
     def _exec_import(self, node: ImportNode):
+        if self._text_ports is not None:
+            # IMPORT injecte ses DEF et routines dans la portée racine.
+            # Une suspension limitée au chargement ne suffirait pas.
+            self._emit_error("IO_IMPORT_UNSUPPORTED",
+                             "IMPORT historique est indisponible dans une portée dotée de ports texte ; utilise MODULE.",
+                             node.line)
+            return ""
         nom_fic = str(self.evaluate(node.filename)).strip()
         if not nom_fic:
             self._emit_error("INVALID_IMPORT", "Nom de fichier/module invalide.", node.line)
@@ -8253,6 +8366,7 @@ class UVIEvaluator:
         # swappés : une erreur dans un module doit remonter comme une
         # vraie erreur du script appelant, pas être avalée en silence.
         saved_memoire = self.memoire
+        saved_text_ports = self._text_ports
         saved_fonctions = self.fonctions
         saved_routines = self.routines
         # Sauvegarde de l'ANCIENNE valeur (pas None) : si ce module en
@@ -8263,6 +8377,7 @@ class UVIEvaluator:
         # EXPORT_OUTSIDE_MODULE.
         saved_module_en_construction = self._module_en_construction
         try:
+            self._text_ports = None  # Les modules isolés n’héritent pas des ports racine.
             self.memoire = nouveau_module.memoire
             self.fonctions = nouveau_module.fonctions
             self.routines = nouveau_module.routines
@@ -8274,6 +8389,7 @@ class UVIEvaluator:
             # bloc try (pas des copies) -- donc tout ce que le corps du
             # module a écrit est déjà dedans, restaurer self.* ci-dessous
             # ne perd rien.
+            self._text_ports = saved_text_ports
             self.memoire = saved_memoire
             self.fonctions = saved_fonctions
             self.routines = saved_routines
@@ -8457,9 +8573,11 @@ class UVIEvaluator:
         # traverse la frontière du module, avant que le scope ne bascule.
         arg_values = [self.evaluate(a) for a in node.args]
         saved_memoire = self.memoire
+        saved_text_ports = self._text_ports
         saved_memory_usage = self.current_memory_usage
         retour_val = ""
         try:
+            self._text_ports = None  # Les modules isolés n’héritent pas des ports racine.
             local_scope = module.memoire.copy()
             for param, val in zip(params, arg_values):
                 local_scope[param] = val
@@ -8476,6 +8594,7 @@ class UVIEvaluator:
             self._emit_error("RUNTIME_ERROR", f"Erreur dans la fonction '{alias}::{nom_func}' : {e}", node.line)
             retour_val = ""
         finally:
+            self._text_ports = saved_text_ports
             self.memoire = saved_memoire
             self.current_memory_usage = saved_memory_usage
             self.call_depth -= 1
@@ -8653,6 +8772,22 @@ class UVIEvaluator:
                 self._emit_error("NOT_A_ARRAY", f"'{nom}' n'est pas un tableau.", node.line)
             return ""
 
+        return ""
+
+    def _exec_text_io(self, node: TextIONode):
+        write = node.operation == "WRITE"
+        name = self.evaluate(node.port_expr)
+        text = self.evaluate(node.operand) if write and not self.error_flag else None
+        if self.error_flag or self.stop_requested:
+            return ""
+        try:
+            callback = _resolve_text_port(self._text_ports, name, write)
+            result = _invoke_text_port(callback, write=write, max_chars=self.limits.max_string_length, text=text)
+        except UVIRuntimeTrap as error:
+            self._emit_error(error.code, error.message, node.line)
+            return ""
+        if not write and not self.stop_requested:
+            self._safe_store(node.operand, result)
         return ""
 
     def _exec_str(self, node: StrNode):

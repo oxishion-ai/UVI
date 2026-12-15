@@ -10,6 +10,7 @@ Le contrat minimal est structurel : pas de classe de base obligatoire.
 | Saisie | `request_input(var_name) -> str`. L’hôte fournit le texte brut ; UVI convertit les entrées typées. Sur desktop et mobile, l’attente se fait hors du thread d’interface. |
 | VFS | Objet injecté séparément : `list_files`, `read_file` (texte ou `None` si absent), `write_file`, `delete_file` (booléen) et `exists`. `InMemoryVFS` ne persiste rien. |
 | Interruption | L’interpréteur lit `stop_requested`. La VM accepte `stop_signal` (objet portant le drapeau `stop_requested`) et renvoie `HOST_CANCELLED` sans exécuter l’instruction suivante. L’hôte qui débloque la saisie pose d’abord son drapeau d’arrêt. |
+| Ports texte | Le moteur accepte une carte facultative de capacités de lecture et d’écriture, documentées dans les [ports texte V1](PORTS_TEXTE.md). Aucun port n’est accordé par défaut. |
 | Autorisation `@admin` | L’hôte décide avant d’exécuter et ne transmet `admin_memory_authorized=True` que pour l’exécution approuvée. Le contrat de console/saisie ne peut pas octroyer ce droit. |
 
 `canvas_draw` et la paire `key_is_down`/`key_was_pressed` sont facultatifs.
@@ -53,9 +54,10 @@ script conserve sa sémantique : ce n’est pas un arrêt demandé par l’hôte
 
 ## Limites du lot
 
-Les commandes historiques `IMPORT`/`MODULE` de C0 et leur résolution
-sur disque restent inchangées ; injecter un VFS mémoire dans C0 ne rend
+Hors des exécutions qui accordent des ports texte, les commandes historiques
+`IMPORT`/`MODULE` de C0 et leur résolution sur disque restent inchangées ; injecter un VFS mémoire dans C0 ne rend
 donc pas l’ensemble du moteur isolé du système. La voie VFS stricte du
 bootstrap reste distincte. Les [modules standard](BIBLIOTHEQUE_STANDARD.md)
 fournis peuvent se charger en mémoire sans registre et ne proposent pas
-d’accès au système. Les E/S portables injectées restent un lot séparé.
+d’accès au système. Les ports texte injectés sont indépendants du VFS et
+ne modifient pas le périmètre historique du moteur.
