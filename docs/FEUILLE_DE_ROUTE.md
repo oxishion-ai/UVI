@@ -18,10 +18,10 @@ nouvel hôte doit pouvoir les intégrer sans copier l’IDE.
    sans confondre module isolé et inclusion dans la portée. B4 compile
    @admin sans accorder de droit, en excluant les dépendances VFS.
    Conserver ce cloisonnement lorsque le sous-ensemble s’élargit.
-3. **Diagnostics et syntaxe.** Partager un diagnostic structuré avec
-   code stable, fichier, ligne, colonne et, quand connu, intervalle.
-   Partir des erreurs d’indentation et des fins de bloc avant d’unifier
-   les erreurs d’expression. Garder @SYNTAX INDENT facultatif tant
+3. **Diagnostics et syntaxe.** Le parseur Python et B5 partagent
+   les [diagnostics de disposition](DIAGNOSTICS_UVI.md), avec code
+   stable, fichier, ligne, colonne et intervalle quand il est connu.
+   Unifier ensuite les erreurs d’expression. Garder @SYNTAX INDENT facultatif tant
    que le formateur/migrateur et les éditeurs ne passent pas le corpus
    existant. Un changement de défaut relève d’une version majeure.
 4. **Contrat hôte et bibliothèque standard.** Séparer console/saisie,
@@ -39,4 +39,4 @@ nouvel hôte doit pouvoir les intégrer sans copier l’IDE.
    autorisation ponctuelle, pas d’adresse ni d’appel système natif.
 
 La [RFC de départ](RFC_UVI_INDENT_MEM_BOOTSTRAP.md) et le
-[bootstrap B4](../bootstrap/README.md) décrivent ce qui est déjà livré.
+[bootstrap B5](../bootstrap/README.md) décrivent ce qui est déjà livré.

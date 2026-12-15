@@ -1,12 +1,39 @@
 @UVI
 @SYNTAX INDENT
-# UVI-B4. Le pilote lit les tableaux boot_* après HALT.
+# UVI-B5. Le pilote lit les tableaux boot_* après HALT.
 *fail ->
     # Les fonctions écrivent dans leur frame. Le tableau global permet
     # de restituer un diagnostic même depuis un parseur récursif.
     TAB.PUSH boot_diagnostic -> message
     TAB.PUSH boot_diagnostic -> boot_line
     @STOP
+
+*layout_fail ->
+    # Enveloppe indépendante des textes et consommée par le pilote.
+    TAB.PUSH boot_diagnostic -> diag_code
+    TAB.PUSH boot_diagnostic -> diag_line
+    TAB.PUSH boot_diagnostic -> diag_column
+    TAB.PUSH boot_diagnostic -> diag_end
+    @STOP
+
+*mark_token ->
+    TAB.GET token_columns -> diag_token -> diag_column
+    TAB.GET token_ends -> diag_token -> diag_end
+
+*mark_body ->
+    diag_token = count - 1
+    *mark_token
+    body_line = boot_line
+    body_column = diag_column
+    body_end = diag_end
+    need_body = 1
+
+*missing_body ->
+    diag_code = "BLOCK_BODY_EXPECTED"
+    diag_line = body_line
+    diag_column = body_column
+    diag_end = body_end
+    *layout_fail
 
 *emit ->
     TAB.PUSH boot_ops -> e_op
@@ -129,12 +156,23 @@
 *lex_line ->
     TAB tokens
     TAB kinds
+    TAB token_columns
+    TAB token_ends
     spaces = 0
     li = 0
+    first_tab = 0
     *take
-    %% ch == " " ->
+    %% ch == " " OR ch == "\t" ->
+        ~ ch == "\t" AND first_tab == 0 ->
+            first_tab = li
         spaces = spaces + 1
         *take
+    ~ first_tab > 0 AND ch != "" AND ch != "#" ->
+        diag_code = "INDENT_TAB"
+        diag_line = boot_line
+        diag_column = first_tab
+        diag_end = first_tab + 1
+        *layout_fail
     %% ch != "" ->
         ~ ch == "#" ->
             ch = ""
@@ -142,6 +180,7 @@
             ~ ch == " " ->
                 *take
             || ->
+                token_column = li
                 ~ ch == "\"" ->
                     *lex_string
                 || ->
@@ -150,6 +189,8 @@
                         *lex_punct
                     || ->
                         *lex_word
+                TAB.PUSH token_columns -> token_column
+                TAB.PUSH token_ends -> li
     TAB.LEN tokens -> count
 
 DEF valid_identifier(value) ->
@@ -413,7 +454,7 @@ DEF emit_expr(pos, limit, minimum, depth) ->
     ~ block == "routine" OR block == "def" ->
         callable_blocks = callable_blocks + 1
     level = level + 1
-    need_body = 1
+    *mark_body
 
 *close ->
     TAB.POP block_kinds -> block
@@ -1049,20 +1090,65 @@ DEF emit_expr(pos, limit, minimum, depth) ->
     ~ dispatched == 0 ->
         *assignment
 
+*check_header ->
+    is_header = False
+    STR.SLICE head -> 0 -> 1 -> head_sigil
+    ~ head == "~" OR head == "%%" OR head == "%" OR head == "DEF" OR head == "@admin" ->
+        is_header = True
+    ~ head_sigil == "*" AND count > 1 ->
+        is_header = True
+    header_scan = 1
+    first_header_arrow = -1
+    %% header_scan < count ->
+        TAB.GET kinds -> header_scan -> layout_kind
+        TAB.GET tokens -> header_scan -> layout_token
+        ~ layout_kind == "W" ->
+            ~ layout_token == "|" OR layout_token == "||" ->
+                diag_code = "BLOCK_INLINE_SEPARATOR"
+                diag_token = header_scan
+                *mark_token
+                *layout_fail
+            ~ layout_token == "->" AND first_header_arrow < 0 ->
+                first_header_arrow = header_scan
+        header_scan = header_scan + 1
+    ~ is_header ->
+        diag_token = count - 1
+        TAB.GET tokens -> diag_token -> last_layout_token
+        TAB.GET kinds -> diag_token -> last_layout_kind
+        ~ last_layout_token != "->" OR last_layout_kind != "W" ->
+            ~ first_header_arrow >= 0 ->
+                diag_token = first_header_arrow + 1
+            diag_code = "BLOCK_HEADER_ARROW"
+            *mark_token
+            *layout_fail
+
 *compile_line ->
+    diag_line = boot_line
+    diag_column = spaces + 1
+    diag_end = 0
+    previous_depth = level - need_body
+    previous_indent = previous_depth * 4
     rem = spaces % 4
     ~ rem != 0 ->
-        message = "le retrait doit être un multiple de quatre espaces"
-        *fail
+        diag_code = "INDENT_DEDENT"
+        ~ spaces > previous_indent ->
+            diag_code = "INDENT_WIDTH"
+        *layout_fail
     depth = spaces / 4
+    next_depth = previous_depth + 1
+    ~ depth > next_depth ->
+        diag_code = "INDENT_WIDTH"
+        *layout_fail
+    ~ depth > 64 ->
+        diag_code = "INDENT_DEPTH"
+        *layout_fail
     ~ need_body == 1 ->
         ~ depth != level ->
-            message = "bloc indenté attendu"
-            *fail
+            *missing_body
         need_body = 0
     ~ depth > level ->
-        message = "retrait inattendu"
-        *fail
+        diag_code = "INDENT_UNEXPECTED"
+        *layout_fail
     TAB.GET tokens -> 0 -> head
     TAB.GET kinds -> 0 -> line_head_kind
     ~ line_head_kind != "W" ->
@@ -1082,11 +1168,17 @@ DEF emit_expr(pos, limit, minimum, depth) ->
             *close
     ~ alt == 1 ->
         level = saved_level
-        ~ count != 2 ->
-            message = "écrire seulement || ->"
-            *fail
-        arrow_at = 1
-        *arrow
+        alternate_valid = False
+        ~ count == 2 ->
+            TAB.GET tokens -> 1 -> alternate_token
+            TAB.GET kinds -> 1 -> alternate_kind
+            ~ alternate_token == "->" AND alternate_kind == "W" ->
+                alternate_valid = True
+        ~ alternate_valid == False ->
+            diag_token = 0
+            diag_code = "BLOCK_ELSE_HEADER"
+            *mark_token
+            *layout_fail
         TAB.GET block_patches -> top -> patch_pc
         TAB.LEN boot_ops -> alternate_jump
         e_op = "JUMP_ABS"
@@ -1095,11 +1187,14 @@ DEF emit_expr(pos, limit, minimum, depth) ->
         *patch_here
         TAB.SET block_kinds -> top -> "else"
         TAB.SET block_patches -> top -> alternate_jump
-        need_body = 1
+        *mark_body
     || ->
         ~ head == "||" ->
-            message = "branche alternative sans condition"
-            *fail
+            diag_token = 0
+            diag_code = "BLOCK_ELSE_ORPHAN"
+            *mark_token
+            *layout_fail
+        *check_header
         *statement
 
 TAB boot_ops
@@ -1160,8 +1255,7 @@ line_index = 2
         *compile_line
     line_index = line_index + 1
 ~ need_body == 1 ->
-    message = "bloc indenté attendu avant la fin"
-    *fail
+    *missing_body
 %% level > 0 ->
     *close
 boot_line = 0

@@ -78,7 +78,7 @@ def test_admin_traps_match_c0(images, body, error):
 
 
 @pytest.mark.parametrize(("body", "diagnostic"), [
-    ("@admin\n    ! 1", "écrire seulement"),
+    ("@admin\n    ! 1", "BLOCK_HEADER_ARROW"),
     ("@admin ->\n    @admin ->\n        ! 1", "interdit dans un bloc"),
     ("DEF f() ->\n    ~ True ->\n        @admin ->\n            ! 1", "interdit dans un bloc"),
     ("*r ->\n    @admin ->\n        ! 1", "interdit dans un bloc"),
@@ -92,7 +92,7 @@ def test_admin_traps_match_c0(images, body, error):
     ('@admin ->\n    MEM.ALLOC 1 -> "t"', "identifiant attendu"),
     ("@admin ->\n    MEM.READ_U8 t -> 0 ->", "variable de destination"),
     ("@admin ->\n    MEM.WRITE_U8 t -> -> 1", "expression attendue"),
-    ("@admin ->\n", "bloc indenté attendu"),
+    ("@admin ->\n", "BLOCK_BODY_EXPECTED"),
 ])
 def test_admin_source_restrictions(images, body, diagnostic):
     with pytest.raises(B.BootstrapError, match=diagnostic):

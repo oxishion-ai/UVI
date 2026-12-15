@@ -1,5 +1,5 @@
 """Disposition du dialecte indenté UVI, indépendante de l'AST et des hôtes."""
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 import re
 from typing import Optional
 
@@ -11,12 +11,51 @@ _DIRECTIVE_PREFIX = re.compile(r"@SYNTAX\b")
 _BLOCK_HEADS = {"DEF", "IF", "FOR", "WHILE"}
 
 
+# Les codes et les positions sont le contrat. Le texte peut être traduit.
+LAYOUT_MESSAGES = {
+    "INDENT_TAB": "Utilise des espaces pour l’indentation, pas de tabulation.",
+    "INDENT_WIDTH": "Un nouveau bloc doit ajouter exactement quatre espaces.",
+    "INDENT_DEPTH": "Trop de blocs imbriqués (maximum : 64).",
+    "INDENT_DEDENT": "Ce retrait ne correspond à aucun niveau d’indentation ouvert.",
+    "INDENT_UNEXPECTED": "Indentation inattendue : aucun en-tête n’ouvre ce bloc.",
+    "BLOCK_BODY_EXPECTED": "Corps attendu après -> : ajoute quatre espaces avant l’instruction.",
+    "BLOCK_HEADER_ARROW": "Termine l’en-tête par -> puis écris le corps sur les lignes indentées.",
+    "BLOCK_ELSE_ORPHAN": "Place || -> au même niveau que le ~ correspondant.",
+    "BLOCK_ELSE_HEADER": "Écris seulement || -> sur l’en-tête de la branche alternative.",
+    "BLOCK_INLINE_SEPARATOR": "Mets chaque instruction sur sa propre ligne ; utilise || -> pour la branche alternative.",
+    "BLOCK_HEADER_UNKNOWN": "En-tête de bloc inconnu ou opérande manquant après ->.",
+}
+
+
+@dataclass(frozen=True, slots=True)
+class SourceDiagnostic:
+    code: str
+    message: str
+    source_name: str
+    line: int
+    column: int
+    end_line: Optional[int] = None
+    end_column: Optional[int] = None
+
+    def to_dict(self):
+        return asdict(self)
+
+    def __str__(self):
+        return f"{self.source_name}:{self.line}:{self.column} [{self.code}] : {self.message}"
+
+
+def layout_diagnostic(code, line, column, end_column=None, *, source_name="<script>"):
+    return SourceDiagnostic(code, LAYOUT_MESSAGES[code], source_name, line, column,
+                            line if end_column is not None else None, end_column)
+
+
 @dataclass(frozen=True)
 class Lexeme:
     type: str
     value: str
     line: int
     column: int  # base zéro, comme Token dans le lexer historique
+    end_column: int  # base un, exclusive
 
 
 @dataclass(frozen=True)
@@ -35,10 +74,20 @@ class Statement:
 
 
 class LayoutError(Exception):
-    def __init__(self, message, line, column):
+    def __init__(self, message, line, column, *, code="INDENT_SYNTAX", end_column=None):
         super().__init__(message)
         self.line = line
         self.column = column
+        self.code = code
+        self.end_column = end_column
+
+    def diagnostic(self, source_name):
+        return SourceDiagnostic(self.code, self.args[0], source_name, self.line, self.column,
+                                self.line if self.end_column is not None else None, self.end_column)
+
+
+def _layout_error(code, line, column, end_column=None):
+    return LayoutError(LAYOUT_MESSAGES[code], line, column, code=code, end_column=end_column)
 
 
 def has_syntax_directive(lines):
@@ -80,21 +129,18 @@ def layout_events(lines, lexer, *, first_line=3):
         if not parens:
             prefix = line[:indent]
             if "\t" in prefix:
-                raise LayoutError("Utilise des espaces pour l’indentation, pas de tabulation.",
-                                  number, prefix.index("\t") + 1)
+                column = prefix.index("\t") + 1
+                raise _layout_error("INDENT_TAB", number, column, column + 1)
             if indent > levels[-1]:
                 if indent != levels[-1] + INDENT_WIDTH:
-                    raise LayoutError("Un nouveau bloc doit ajouter exactement quatre espaces.",
-                                      number, indent + 1)
+                    raise _layout_error("INDENT_WIDTH", number, indent + 1)
                 if len(levels) > MAX_BLOCK_DEPTH:
-                    raise LayoutError("Trop de blocs imbriqués (maximum : 64).",
-                                      number, indent + 1)
+                    raise _layout_error("INDENT_DEPTH", number, indent + 1)
                 levels.append(indent)
                 yield LayoutEvent("INDENT", number, indent + 1)
             elif indent < levels[-1]:
                 if indent not in levels:
-                    raise LayoutError("Ce retrait ne correspond à aucun niveau d’indentation ouvert.",
-                                      number, indent + 1)
+                    raise _layout_error("INDENT_DEDENT", number, indent + 1)
                 while indent < levels[-1]:
                     levels.pop()
                     yield LayoutEvent("DEDENT", number, indent + 1)
@@ -122,7 +168,7 @@ def layout_events(lines, lexer, *, first_line=3):
                                       number, start + 1)
                 parens.pop()
             value = raw[1:-1] if kind == "STRING" else raw
-            pending.append(Lexeme(kind, value, number, start))
+            pending.append(Lexeme(kind, value, number, start, pos + 1))
         if pending and not parens:
             first = pending[0]
             yield LayoutEvent("NEWLINE", first.line, first.column + 1, tuple(pending))
@@ -152,8 +198,7 @@ def parse_layout(lines, lexer):
     def suite(header):
         if current.kind != "INDENT":
             arrow = header.tokens[-1]
-            raise LayoutError("Corps attendu après -> : ajoute quatre espaces avant l’instruction.",
-                              arrow.line, arrow.column + 1)
+            raise _layout_error("BLOCK_BODY_EXPECTED", arrow.line, arrow.column + 1, arrow.end_column)
         advance()
         statements = sequence()
         advance()  # DEDENT, y compris ceux émis à la fin du fichier
@@ -163,18 +208,15 @@ def parse_layout(lines, lexer):
         statements = []
         while current.kind not in {"DEDENT", "EOF"}:
             if current.kind == "INDENT":
-                raise LayoutError("Indentation inattendue : aucun en-tête n’ouvre ce bloc.",
-                                  current.line, current.column)
+                raise _layout_error("INDENT_UNEXPECTED", current.line, current.column)
             event = advance()
             tokens = event.tokens
             first, last = tokens[0], tokens[-1]
             if first.type == "ELSE_SEP":
-                raise LayoutError("Place || -> au même niveau que le ~ correspondant.",
-                                  first.line, first.column + 1)
+                raise _layout_error("BLOCK_ELSE_ORPHAN", first.line, first.column + 1, first.end_column)
             for token in tokens:
                 if token.type in {"PIPE", "ELSE_SEP"}:
-                    raise LayoutError("Mets chaque instruction sur sa propre ligne ; utilise || -> pour la branche alternative.",
-                                      token.line, token.column + 1)
+                    raise _layout_error("BLOCK_INLINE_SEPARATOR", token.line, token.column + 1, token.end_column)
             is_block = first.type in _BLOCK_HEADS or first.value == "@admin" or (
                 first.type == "ROUTINE" and len(tokens) > 1
             )
@@ -182,21 +224,19 @@ def parse_layout(lines, lexer):
             if not is_block and last.type == "ARROW":
                 # Seuls les en-têtes reconnus peuvent introduire une suite,
                 # jamais une instruction à laquelle il manque sa destination.
-                raise LayoutError("En-tête de bloc inconnu ou opérande manquant après ->.",
-                                  first.line, first.column + 1)
+                raise _layout_error("BLOCK_HEADER_UNKNOWN", first.line, first.column + 1, first.end_column)
             if is_block:
                 if last.type != "ARROW":
                     arrow_index = next((i for i, t in enumerate(tokens) if t.type == "ARROW"), None)
                     at = tokens[arrow_index + 1] if arrow_index is not None else last
-                    raise LayoutError("Termine l’en-tête par -> puis écris le corps sur les lignes indentées.",
-                                      at.line, at.column + 1)
+                    raise _layout_error("BLOCK_HEADER_ARROW", at.line, at.column + 1, at.end_column)
                 statement.body = suite(event)
                 if (first.type == "IF" and current.kind == "NEWLINE"
                         and current.tokens[0].type == "ELSE_SEP"):
                     alternate = advance()
                     if tuple(t.type for t in alternate.tokens) != ("ELSE_SEP", "ARROW"):
-                        raise LayoutError("Écris seulement || -> sur l’en-tête de la branche alternative.",
-                                          alternate.line, alternate.column)
+                        raise _layout_error("BLOCK_ELSE_HEADER", alternate.line, alternate.column,
+                                            alternate.tokens[0].end_column)
                     statement.otherwise = suite(alternate)
             statements.append(statement)
         return statements

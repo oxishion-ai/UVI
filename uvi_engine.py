@@ -290,12 +290,16 @@ class BytecodeError(Exception):
 class UVISyntaxError(BytecodeError):
     """Diagnostic structurel avec position physique (ligne et colonne dès 1)."""
 
-    def __init__(self, message, line, column, source_name="<script>"):
-        self.message = message
-        self.line = line
-        self.column = column
-        self.source_name = source_name
-        super().__init__(f"{source_name}:{line}:{column} : {message}")
+    def __init__(self, message, line, column, source_name="<script>", *, diagnostic=None):
+        self.diagnostic = diagnostic or uvi_syntax.SourceDiagnostic(
+            "INDENT_SYNTAX", message, source_name, line, column
+        )
+        self.message = self.diagnostic.message
+        self.line = self.diagnostic.line
+        self.column = self.diagnostic.column
+        self.source_name = self.diagnostic.source_name
+        super().__init__(str(self.diagnostic))
+
 
 
 @dataclass
@@ -5499,8 +5503,11 @@ class UVIError:
     column: int
     kind: str
     message: str
+    diagnostic: Optional[uvi_syntax.SourceDiagnostic] = None
 
     def __str__(self):
+        if self.diagnostic is not None:
+            return f"[{self.kind}] {self.diagnostic}"
         return f"[{self.kind}] ligne {self.line}, col {self.column} : {self.message}"
 
 
@@ -6933,7 +6940,8 @@ class UVIParser:
                 )
                 return [self._from_indented(statement) for statement in statements]
             except uvi_syntax.LayoutError as exc:
-                raise UVISyntaxError(exc.args[0], exc.line, exc.column, source_name) from None
+                raise UVISyntaxError(exc.args[0], exc.line, exc.column, source_name,
+                                     diagnostic=exc.diagnostic(source_name)) from None
 
         nodes = []
         for i, line in enumerate(lines, 1):
@@ -7559,8 +7567,8 @@ class UVIEvaluator:
         if callable(pump):
             pump()
 
-    def _emit_error(self, kind: str, message: str, line: int = 0, column: int = 0):
-        err = UVIError(line=line, column=column, kind=kind, message=message)
+    def _emit_error(self, kind: str, message: str, line: int = 0, column: int = 0, *, diagnostic=None):
+        err = UVIError(line=line, column=column, kind=kind, message=message, diagnostic=diagnostic)
         self.last_errors.append(err)
         self.ide.log(str(err), "err")
         self.error_flag = True
@@ -9106,7 +9114,7 @@ class UVIEvaluator:
                 self.is_running = False
                 self.current_run_line = 0
             message = exc.message if source_name == "<script>" else f"{source_name} : {exc.message}"
-            self._emit_error("INDENT_SYNTAX", message, exc.line, exc.column)
+            self._emit_error("INDENT_SYNTAX", message, exc.line, exc.column, diagnostic=exc.diagnostic)
             return
 
         admin_node = first_admin_block(ast_nodes)
