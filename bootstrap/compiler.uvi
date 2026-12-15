@@ -1,6 +1,6 @@
 @UVI
 @SYNTAX INDENT
-# UVI-B0. Le pilote lit les tableaux boot_* après HALT.
+# UVI-B1. Le pilote lit les tableaux boot_* après HALT.
 *fail ->
     boot_error = message
     @STOP
@@ -9,9 +9,13 @@
     TAB.PUSH boot_ops -> e_op
     TAB.PUSH boot_a -> e_a
     TAB.PUSH boot_b -> e_b
+    TAB.PUSH boot_c -> e_c
+    TAB.PUSH boot_d -> e_d
     TAB.PUSH boot_lines -> boot_line
     e_a = ""
     e_b = ""
+    e_c = ""
+    e_d = ""
 
 *patch_here ->
     TAB.LEN boot_ops -> target
@@ -21,6 +25,11 @@
     next_char = li + 1
     STR.SLICE ln -> li -> next_char -> ch
     li = next_char
+
+*punctuation ->
+    is_punct = False
+    ~ ch != "" ->
+        STR.CONTAINS "()," -> ch -> is_punct
 
 *lex_string ->
     word = ""
@@ -56,26 +65,30 @@
     TAB.PUSH tokens -> word
     TAB.PUSH kinds -> "S"
     *take
-    ~ ch != "" ->
-        ~ ch != " " ->
-            ~ ch != "#" ->
-                message = "espace attendu après la chaîne"
-                *fail
+    *punctuation
+    ~ is_punct == False ->
+        ~ ch != "" ->
+            ~ ch != " " ->
+                ~ ch != "#" ->
+                    message = "espace attendu après la chaîne"
+                    *fail
 
 *lex_word ->
     start_word = li - 1
+    *punctuation
     keep = 1
     %% keep == 1 ->
         ~ ch == "" ->
             keep = 0
-        || ->
-            ~ ch == " " ->
-                keep = 0
-            || ->
-                ~ ch == "#" ->
-                    keep = 0
-                || ->
-                    *take
+        ~ ch == " " ->
+            keep = 0
+        ~ ch == "#" ->
+            keep = 0
+        ~ is_punct == True ->
+            keep = 0
+        ~ keep == 1 ->
+            *take
+            *punctuation
     end_word = li - 1
     STR.SLICE ln -> start_word -> end_word -> word
     TAB.PUSH tokens -> word
@@ -100,31 +113,37 @@
                 ~ ch == "\"" ->
                     *lex_string
                 || ->
-                    *lex_word
+                    *punctuation
+                    ~ is_punct == True ->
+                        TAB.PUSH tokens -> ch
+                        TAB.PUSH kinds -> "W"
+                        *take
+                    || ->
+                        *lex_word
     TAB.LEN tokens -> count
 
-*identifier ->
-    good = 1
-    STR.LEN name -> name_len
+DEF valid_identifier(value) ->
+    _retour = 1
+    STR.LEN value -> name_len
     ~ name_len == 0 ->
-        good = 0
-    STR.SLICE name -> 0 -> 1 -> first_char
+        _retour = 0
+    STR.SLICE value -> 0 -> 1 -> first_char
     STR.CONTAINS letters -> first_char -> part_ok
     ~ part_ok == False ->
-        good = 0
+        _retour = 0
     name_pos = 1
     %% name_pos < name_len ->
         next_name_pos = name_pos + 1
-        STR.SLICE name -> name_pos -> next_name_pos -> name_char
+        STR.SLICE value -> name_pos -> next_name_pos -> name_char
         STR.CONTAINS alnum -> name_char -> part_ok
         ~ part_ok == False ->
-            good = 0
+            _retour = 0
         name_pos = next_name_pos
 
 *read_name ->
     TAB.GET kinds -> name_at -> name_kind
     TAB.GET tokens -> name_at -> name
-    *identifier
+    CALL valid_identifier(name) -> good
     ~ name_kind != "W" ->
         good = 0
     ~ good == 0 ->
@@ -244,6 +263,15 @@
     ~ block == "routine" ->
         e_op = "RET_ROUTINE"
         *emit
+    ~ block == "def" ->
+        e_op = "RET"
+        *emit
+        # Les routines partagent la frame de l’appelant. Les slots de
+        # boucles restent uniques pour éviter toute collision de compteurs.
+        def_slots = 0
+        ~ loop_slots > def_first_slot ->
+            def_slots = loop_slots
+        TAB.SET boot_d -> start_pc -> def_slots
     *patch_here
     level = level - 1
 
@@ -304,7 +332,7 @@
 *routine ->
     STR.LEN head -> head_len
     STR.SLICE head -> 1 -> head_len -> name
-    *identifier
+    CALL valid_identifier(name) -> good
     ~ good == 0 ->
         message = "nom de routine invalide"
         *fail
@@ -330,6 +358,154 @@
         block = "routine"
         start_pc = 0
         *open
+
+# Lit le prochain jeton de la signature sans dépasser la fin de ligne.
+*function_token ->
+    fn_symbol = ""
+    fn_kind = ""
+    ~ fn_pos < count ->
+        TAB.GET tokens -> fn_pos -> fn_symbol
+        TAB.GET kinds -> fn_pos -> fn_kind
+
+*function_head ->
+    ~ fn_pos >= count ->
+        message = "nom de fonction attendu"
+        *fail
+    name_at = fn_pos
+    *read_name
+    fn_name = name
+    fn_pos = fn_pos + 1
+    *function_token
+    ~ fn_symbol != "(" ->
+        message = "parenthèse ouvrante attendue après le nom de fonction"
+        *fail
+    ~ fn_kind != "W" ->
+        message = "parenthèse ouvrante attendue après le nom de fonction"
+        *fail
+    fn_pos = fn_pos + 1
+    *function_token
+
+*function_done ->
+    fn_done = 0
+    ~ fn_symbol == ")" ->
+        ~ fn_kind == "W" ->
+            fn_done = 1
+
+*function_item_end ->
+    *function_done
+    ~ fn_done == 0 ->
+        ~ fn_symbol != "," ->
+            message = "virgule ou parenthèse fermante attendue"
+            *fail
+        ~ fn_kind != "W" ->
+            message = "virgule ou parenthèse fermante attendue"
+            *fail
+        fn_pos = fn_pos + 1
+        *function_token
+        *function_done
+        ~ fn_done == 1 ->
+            message = "élément attendu après la virgule"
+            *fail
+
+*def_statement ->
+    ~ level != 0 ->
+        message = "DEF doit être au niveau principal"
+        *fail
+    fn_pos = 1
+    *function_head
+    TAB fn_params
+    *function_done
+    %% fn_done == 0 ->
+        ~ fn_pos >= count ->
+            message = "paramètre ou parenthèse fermante attendu"
+            *fail
+        name_at = fn_pos
+        *read_name
+        TAB.LEN fn_params -> param_count
+        i_param = 0
+        %% i_param < param_count ->
+            TAB.GET fn_params -> i_param -> old_param
+            ~ old_param == name ->
+                message = "paramètre déclaré deux fois : " + name
+                *fail
+            i_param = i_param + 1
+        TAB.PUSH fn_params -> name
+        fn_pos = fn_pos + 1
+        *function_token
+        *function_item_end
+    arrow_at = fn_pos + 1
+    fn_end = arrow_at + 1
+    ~ fn_end != count ->
+        message = "DEF attend une flèche finale et un bloc indenté"
+        *fail
+    *arrow
+    TAB.LEN boot_ops -> start_pc
+    e_op = "DEF_REG"
+    e_a = fn_name
+    e_b = fn_params
+    e_c = start_pc + 2
+    e_d = 0
+    *emit
+    TAB.LEN boot_ops -> patch_pc
+    e_op = "JUMP_ABS"
+    e_a = 0
+    *emit
+    e_op = "PUSH_CONST"
+    *emit
+    e_op = "STORE"
+    e_a = "_retour"
+    *emit
+    def_first_slot = loop_slots
+    block = "def"
+    *open
+
+*call_statement ->
+    *function_head
+    fn_argc = 0
+    *function_done
+    %% fn_done == 0 ->
+        expr_at = fn_pos
+        scanning = 1
+        %% scanning == 1 ->
+            ~ fn_pos >= count ->
+                message = "parenthèse fermante attendue pour CALL"
+                *fail
+            ~ fn_kind == "W" ->
+                ~ fn_symbol == "," ->
+                    scanning = 0
+                ~ fn_symbol == ")" ->
+                    scanning = 0
+            ~ scanning == 1 ->
+                fn_pos = fn_pos + 1
+                *function_token
+        expr_end = fn_pos
+        *expression
+        fn_argc = fn_argc + 1
+        *function_item_end
+    e_op = "CALL_FUNC"
+    e_a = fn_name
+    e_b = fn_argc
+    *emit
+    fn_pos = fn_pos + 1
+    ~ call_assignment == 1 ->
+        ~ fn_pos != count ->
+            message = "une affectation CALL ne prend pas de deuxième destination"
+            *fail
+        dest_at = 0
+        *store
+    || ->
+        ~ fn_pos == count ->
+            e_op = "POP"
+            *emit
+        || ->
+            arrow_at = fn_pos
+            dest_at = fn_pos + 1
+            fn_end = dest_at + 1
+            ~ fn_end != count ->
+                message = "CALL attend une destination unique après la flèche"
+                *fail
+            *arrow
+            *store
 
 *tab_statement ->
     needed = 4
@@ -465,11 +641,21 @@
     ~ equals_kind != "W" ->
         message = "signe égal attendu"
         *fail
-    expr_at = 2
-    expr_end = count
-    *expression
-    dest_at = 0
-    *store
+    TAB.GET tokens -> 2 -> rhs_head
+    TAB.GET kinds -> 2 -> rhs_kind
+    assignment_handled = 0
+    ~ rhs_head == "CALL" ->
+        ~ rhs_kind == "W" ->
+            call_assignment = 1
+            fn_pos = 3
+            *call_statement
+            assignment_handled = 1
+    ~ assignment_handled == 0 ->
+        expr_at = 2
+        expr_end = count
+        *expression
+        dest_at = 0
+        *store
 
 *statement ->
     # Choix d’un seul cas avant émission, sans enchaîner des retours de routine.
@@ -499,6 +685,14 @@
             *fail
         e_op = "HALT"
         *emit
+        dispatched = 1
+    ~ head == "DEF" ->
+        *def_statement
+        dispatched = 1
+    ~ head == "CALL" ->
+        call_assignment = 0
+        fn_pos = 1
+        *call_statement
         dispatched = 1
     ~ head == "?" ->
         *input_statement
@@ -571,6 +765,8 @@
 TAB boot_ops
 TAB boot_a
 TAB boot_b
+TAB boot_c
+TAB boot_d
 TAB boot_lines
 TAB block_kinds
 TAB block_patches
@@ -582,6 +778,8 @@ need_body = 0
 loop_slots = 0
 e_a = ""
 e_b = ""
+e_c = ""
+e_d = ""
 letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_"
 digits = "0123456789"
 alnum = letters + digits

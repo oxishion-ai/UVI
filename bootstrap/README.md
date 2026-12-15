@@ -1,4 +1,4 @@
-# UVI-B0 : premier compilateur UVI écrit en UVI
+# UVI-B1 : compilateur UVI écrit en UVI
 
 Le [source du compilateur](compiler.uvi) analyse le texte, reconnaît les
 blocs, émet les instructions et résout les cibles de sauts. Il s’exécute
@@ -29,7 +29,7 @@ l’API du projet :
 
 Résultat attendu : « Somme correcte », puis « 15 ».
 
-## Le sous-ensemble B0
+## Le sous-ensemble B1
 
 - Deux lignes d’en-tête exactes : @UVI et @SYNTAX INDENT. Blocs de quatre
   espaces et flèche terminale. LF/CRLF, commentaires # et lignes vides.
@@ -45,10 +45,46 @@ Résultat attendu : « Somme correcte », puis « 15 ».
 - TAB, TAB.PUSH, TAB.POP (avec destination), TAB.GET, TAB.SET et TAB.LEN ;
   STR.LEN, STR.NUM, STR.SPLIT, STR.CONTAINS, STR.SLICE et STR.REPLACE.
   Les commandes prennent des atomes comme opérandes.
-- DEF/CALL, les boucles comptées %, l’IA, les modules, le dessin, les
-  accès disque et @admin ne font pas partie de B0. Ils restent
-  disponibles dans le compilateur UVI ordinaire. Le bootstrap ne change
-  ni celui-ci, ni le format de la VM, ni les IDE.
+- B1 ajoute les définitions de fonction au niveau principal et les appels
+  dans les blocs. Les parenthèses et virgules de signature n’exigent pas
+  d’espaces. Chaque argument accepte les mêmes expressions simples que
+  B0. Les paramètres dupliqués, la virgule finale, les définitions
+  imbriquées et les expressions avec appels imbriqués ne sont pas pris
+  en charge.
+- Les boucles comptées %, l’IA, les modules, le dessin, les accès disque
+  et @admin restent dans le compilateur UVI ordinaire. B1 ne change ni
+  celui-ci, ni le format de la VM, ni les IDE. Les anciennes images B0
+  restent utilisables pour les sources B0 avec `--compiler`.
+
+### Fonctions
+
+```uvi
+@UVI
+@SYNTAX INDENT
+DEF difference(a, b) ->
+    _retour = a - b
+
+CALL difference(9, 2) -> resultat
+autre = CALL difference(8, 3)
+CALL difference(7, 4)
+! resultat
+! autre
+```
+
+Le dernier appel ne conserve pas sa valeur de retour. Un appel de
+fonction crée une portée locale : les écritures sont locales, les
+lectures peuvent remonter aux globales, mais jamais aux variables
+locales de l’appelant. La VM évalue les arguments dans la portée de
+l’appelant, puis vérifie la présence de la fonction et son arité avant
+d’entrer dans son corps. La déclaration doit déjà avoir été exécutée.
+La limite de récursion de la VM s’applique sans changement. `_retour`
+vaut `""` par défaut et n’interrompt pas la fonction quand on l’affecte.
+
+La parité visée ici est avec le bytecode produit par le compilateur
+Python (C0). L’ancien interpréteur vérifie l’arité avant d’évaluer
+les arguments, alors que la VM les évalue d’abord : ce lot ne change
+pas cet ordre. Il ne rend pas les images JSON tierces dignes de confiance ;
+la validation du pilote vérifie leur format et sa liste d’opcodes.
 
 Le pilote peut refuser un source au-delà de 64 Kio, au-delà de 20 000
 instructions émises ou après dépassement du budget de pas. La VM de

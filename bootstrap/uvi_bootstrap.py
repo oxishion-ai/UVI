@@ -1,4 +1,4 @@
-"""Non-privileged bytecode packaging and bootstrap driver for UVI-B0.
+"""Non-privileged bytecode packaging and bootstrap driver for UVI-B1.
 
 Only seed() uses the Python frontend. compile_with() hands the entire source
 to the UVI compiler in the VM. It only validates and packages its output.
@@ -17,7 +17,7 @@ MAX_SOURCE = 64 * 1024
 MAX_INSTRUCTIONS = 20_000
 RUN_ARGS = dict(max_steps=6_000_000, max_array_size=MAX_INSTRUCTIONS, max_string_length=MAX_SOURCE)
 NO_ARGS = frozenset({"APPEND", "POP_ARRAY", "INDEX", "INDEX_SET", "LEN",
-                     "POP", "PRINT", "HALT", "RET_ROUTINE"})
+                     "POP", "PRINT", "HALT", "RET_ROUTINE", "RET"})
 NAME_ARGS = frozenset({"LOAD", "STORE", "CALL_ROUTINE"})
 INTEGER_ARGS = frozenset({"LOCAL_LOAD", "LOCAL_STORE", "MAKE_ARRAY"})
 JUMP_ARGS = frozenset({"JUMP_ABS", "JUMP_IF_FALSE"})
@@ -51,7 +51,17 @@ def _bounded_int(value, limit):
     return type(value) is int and 0 <= value < limit
 
 
-def _operands(op, a, b, count):
+def _operands(op, a, b, c, d, count):
+    if op == "DEF_REG":
+        if (_name(a) and type(b) is list and len(b) < MAX_INSTRUCTIONS
+                and all(_name(param) for param in b) and len(set(b)) == len(b)
+                and _bounded_int(c, count) and _bounded_int(d, MAX_INSTRUCTIONS)):
+            return [a, b.copy(), c, {"n_params": len(b), "n_locals": d}]
+        raise BootstrapError("Instruction émise invalide : DEF_REG.")
+    if c != "" or d != "":
+        raise BootstrapError(f"Instruction émise invalide : {op!r}.")
+    if op == "CALL_FUNC" and _name(a) and _bounded_int(b, MAX_INSTRUCTIONS):
+        return [a, b]
     if op in NO_ARGS and a == "" and b == "":
         return []
     if op == "PUSH_CONST" and b == "" and type(a) in {int, bool, str}:
@@ -77,18 +87,23 @@ def _operands(op, a, b, count):
 
 def package(variables: dict) -> dict:
     """The UVI compiler determines opcodes, values, resolved PC targets and lines."""
-    names = ("boot_ops", "boot_a", "boot_b", "boot_lines")
+    names = ("boot_ops", "boot_a", "boot_b", "boot_c", "boot_d", "boot_lines")
     columns = [variables.get(name) for name in names]
+    # Les images B0 déjà publiées n’émettent que deux colonnes d’opérandes.
+    if "boot_c" not in variables and "boot_d" not in variables and type(columns[0]) is list:
+        old_count = len(columns[0])
+        if 1 <= old_count <= MAX_INSTRUCTIONS:
+            columns[3:5] = [[""] * old_count, [""] * old_count]
     if any(type(column) is not list for column in columns):
         raise BootstrapError("Il manque les tableaux d’instructions du compilateur.")
     count = len(columns[0])
     if not 1 <= count <= MAX_INSTRUCTIONS or any(len(column) != count for column in columns):
         raise BootstrapError("Les tableaux d’instructions n’ont pas la même taille.")
     instructions = []
-    for op, a, b, line in zip(*columns):
+    for op, a, b, c, d, line in zip(*columns):
         if type(op) is not str or type(line) is not int or not 0 <= line <= MAX_SOURCE:
             raise BootstrapError("Opcode ou position source émis invalide.")
-        instructions.append({"opcode": op, "operands": _operands(op, a, b, count), "line": line})
+        instructions.append({"opcode": op, "operands": _operands(op, a, b, c, d, count), "line": line})
     if instructions[-1]["opcode"] != "HALT":
         raise BootstrapError("HALT final manquant.")
     return {"bytecode_version": "1.0", "instructions": instructions}
@@ -100,17 +115,30 @@ def validate_image(image):
     instructions = image.get("instructions")
     if type(instructions) is not list or not 1 <= len(instructions) <= MAX_INSTRUCTIONS:
         raise BootstrapError("Image de compilateur invalide.")
-    table = {"boot_ops": [], "boot_a": [], "boot_b": [], "boot_lines": []}
+    if image.get("bytecode_version") != "1.0":
+        raise BootstrapError("Version de l’image de compilateur invalide.")
+    table = {key: [] for key in ("boot_ops", "boot_a", "boot_b", "boot_c", "boot_d", "boot_lines")}
     for instruction in instructions:
         if type(instruction) is not dict:
             raise BootstrapError("Instruction d’image invalide.")
         data = instruction.get("operands")
-        if type(data) is not list or len(data) > 2:
+        op = instruction.get("opcode")
+        if type(data) is not list:
             raise BootstrapError("Opérandes d’image invalides.")
-        padded = data + [""] * (2 - len(data))
-        table["boot_ops"].append(instruction.get("opcode"))
-        table["boot_a"].append(padded[0])
-        table["boot_b"].append(padded[1])
+        if op == "DEF_REG":
+            if len(data) != 4 or type(data[1]) is not list or type(data[3]) is not dict:
+                raise BootstrapError("Opérandes DEF_REG d’image invalides.")
+            meta = data[3]
+            if (set(meta) != {"n_params", "n_locals"} or type(meta["n_params"]) is not int
+                    or meta["n_params"] != len(data[1])):
+                raise BootstrapError("Métadonnées DEF_REG d’image invalides.")
+            data = [*data[:3], meta["n_locals"]]
+        elif len(data) > 2:
+            raise BootstrapError("Opérandes d’image invalides.")
+        padded = data + [""] * (4 - len(data))
+        table["boot_ops"].append(op)
+        for key, value in zip(("boot_a", "boot_b", "boot_c", "boot_d"), padded):
+            table[key].append(value)
         table["boot_lines"].append(instruction.get("line"))
     validated = package(table)
     if validated != image:
@@ -120,7 +148,7 @@ def validate_image(image):
 
 def compile_with(compiler: dict, source: str) -> dict:
     if len(source.encode("utf-8")) > MAX_SOURCE:
-        raise BootstrapError("Source UVI-B0 trop grande (64 Kio maximum).")
+        raise BootstrapError("Source UVI-B1 trop grande (64 Kio maximum).")
     available = True
 
     def input_source(name):
@@ -158,7 +186,7 @@ def main(argv=None):
     mode = cli.add_subparsers(dest="command", required=True)
     check = mode.add_parser("verify", help="Vérifier C0 → C1 → C2 → C3.")
     check.add_argument("--out", type=Path, help="Enregistrer le compilateur C2 vérifié.")
-    compile_cmd = mode.add_parser("compile", help="Compiler un source UVI-B0.")
+    compile_cmd = mode.add_parser("compile", help="Compiler un source UVI-B1.")
     compile_cmd.add_argument("source", type=Path)
     compile_cmd.add_argument("--out", type=Path, required=True)
     compile_cmd.add_argument("--compiler", type=Path, help="Image C2 issue de verify (sans C0).")
@@ -178,7 +206,7 @@ def main(argv=None):
             result = compile_with(compiler, options.source.read_text(encoding="utf-8"))
             options.out.write_bytes(canonical(result))
     except (BootstrapError, ValueError, TypeError, KeyError, OSError) as exc:
-        cli.exit(1, f"UVI-B0 : {exc}\n")
+        cli.exit(1, f"UVI-B1 : {exc}\n")
     return 0
 
 
