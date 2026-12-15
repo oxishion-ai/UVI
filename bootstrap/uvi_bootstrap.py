@@ -1,4 +1,4 @@
-"""Non-privileged bytecode packaging and bootstrap driver for UVI-B1.
+"""Non-privileged bytecode packaging and bootstrap driver for UVI-B2.
 
 Only seed() uses the Python frontend. compile_with() hands the entire source
 to the UVI compiler in the VM. It only validates and packages its output.
@@ -17,10 +17,10 @@ MAX_SOURCE = 64 * 1024
 MAX_INSTRUCTIONS = 20_000
 RUN_ARGS = dict(max_steps=6_000_000, max_array_size=MAX_INSTRUCTIONS, max_string_length=MAX_SOURCE)
 NO_ARGS = frozenset({"APPEND", "POP_ARRAY", "INDEX", "INDEX_SET", "LEN",
-                     "POP", "PRINT", "HALT", "RET_ROUTINE", "RET"})
+                     "POP", "PRINT", "HALT", "RET_ROUTINE", "RET", "UNARY_NEG", "UNARY_NOT"})
 NAME_ARGS = frozenset({"LOAD", "STORE", "CALL_ROUTINE"})
 INTEGER_ARGS = frozenset({"LOCAL_LOAD", "LOCAL_STORE", "MAKE_ARRAY"})
-JUMP_ARGS = frozenset({"JUMP_ABS", "JUMP_IF_FALSE"})
+JUMP_ARGS = frozenset({"JUMP_ABS", "JUMP_IF_FALSE", "JUMP_IF_TRUE"})
 COMPARISONS = frozenset({"EQ", "NEQ", "LT", "LTE", "GT", "GTE"})
 ARITHMETIC = frozenset({"ADD", "SUB", "MUL", "DIV", "MOD", "POW"})
 BUILTINS = {
@@ -148,7 +148,7 @@ def validate_image(image):
 
 def compile_with(compiler: dict, source: str) -> dict:
     if len(source.encode("utf-8")) > MAX_SOURCE:
-        raise BootstrapError("Source UVI-B1 trop grande (64 Kio maximum).")
+        raise BootstrapError("Source UVI-B2 trop grande (64 Kio maximum).")
     available = True
 
     def input_source(name):
@@ -165,6 +165,14 @@ def compile_with(compiler: dict, source: str) -> dict:
         raise BootstrapError("État invalide pendant l’exécution du compilateur.") from exc
     if result.trapped is not None:
         raise BootstrapError(f"VM du compilateur : {result.trapped} ({result.trap_message}).")
+    diagnostic = result.variables.get("boot_diagnostic", [])
+    if type(diagnostic) is not list:
+        raise BootstrapError("Diagnostic de compilation invalide.")
+    if diagnostic:
+        if (len(diagnostic) != 2 or type(diagnostic[0]) is not str
+                or not _bounded_int(diagnostic[1], MAX_SOURCE + 1)):
+            raise BootstrapError("Diagnostic de compilation invalide.")
+        raise BootstrapError(f"Ligne {diagnostic[1]} : {diagnostic[0]}.")
     if result.variables.get("boot_error"):
         raise BootstrapError(f"Ligne {result.variables.get('boot_line')} : {result.variables['boot_error']}.")
     if available or result.variables.get("boot_error") != "" or result.variables.get("boot_line") != 0:
@@ -186,7 +194,7 @@ def main(argv=None):
     mode = cli.add_subparsers(dest="command", required=True)
     check = mode.add_parser("verify", help="Vérifier C0 → C1 → C2 → C3.")
     check.add_argument("--out", type=Path, help="Enregistrer le compilateur C2 vérifié.")
-    compile_cmd = mode.add_parser("compile", help="Compiler un source UVI-B1.")
+    compile_cmd = mode.add_parser("compile", help="Compiler un source UVI-B2.")
     compile_cmd.add_argument("source", type=Path)
     compile_cmd.add_argument("--out", type=Path, required=True)
     compile_cmd.add_argument("--compiler", type=Path, help="Image C2 issue de verify (sans C0).")
@@ -206,7 +214,7 @@ def main(argv=None):
             result = compile_with(compiler, options.source.read_text(encoding="utf-8"))
             options.out.write_bytes(canonical(result))
     except (BootstrapError, ValueError, TypeError, KeyError, OSError) as exc:
-        cli.exit(1, f"UVI-B1 : {exc}\n")
+        cli.exit(1, f"UVI-B2 : {exc}\n")
     return 0
 
 

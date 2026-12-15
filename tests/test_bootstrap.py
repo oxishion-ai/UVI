@@ -151,6 +151,44 @@ CALL compter(1) -> second
 ! premier
 ! second
 ''', [2, 2]),
+    ('''x=2+3*4
+!x
+! (2+3)*4
+! 20-6-4
+! 24/3/2
+! 9 % 4 + 2
+! 2**3**2
+! -2**2
+! (-2)**2
+! 2**-2
+''', [14, 20, 10, 4.0, 3, 512, -4, 4, 0.25]),
+    ('''! False AND (1 / 0)
+! True OR (1 / 0)
+! True OR False AND (1 / 0)
+! NOT 2 < 3
+! NOT False AND 2 >= 1
+! False OR True AND True OR False
+! "False" OR False
+! NOT NOT True
+''', [False, True, True, False, True, True, False, True]),
+    ('''DEF calculate(x, y) ->
+    _retour = x + y * (3 - 1)
+CALL calculate((1+2)*3, (20-2)/2) -> v
+! v
+n = 0
+%% n + 1 <= (2 + 1) ->
+    n = n+1
+~ NOT (n != 3 OR v < 27) ->
+    ! n
+|| ->
+    ! "erreur"
+''', [27.0, 3]),
+    ('''DEF merge(a, b) ->
+    _retour = a + b
+CALL merge(("(" + ")"), ",") -> value
+! value
+! "a*b" + ", (> >= <= **)"
+''', ["(),", "a*b, (> >= <= **)"]),
     ("# commentaire\n", []),
 ])
 def test_differential_independent_programs(images, body, expected):
@@ -194,7 +232,14 @@ def test_line_endings_and_source_positions(images):
     (HEADER + '! "{x}"', "interpolation non prise en charge"),
     (HEADER + "! 01", "zéro initial interdit"),
     (HEADER + "! 1234567890", "littéral entier hors du sous-ensemble"),
-    (HEADER + "! 1 + 2 * 3", "expression attendue"),
+    (HEADER + "! 1 +", "Ligne 3 : expression attendue"),
+    (HEADER + "! (1 + 2", "Ligne 3 : parenthèse fermante attendue"),
+    (HEADER + "! 1 + 2)", "Ligne 3 : opérateur attendu ou fin"),
+    (HEADER + "! 1 2", "Ligne 3 : opérateur attendu ou fin"),
+    (HEADER + "! 1 < 2 < 3", "Ligne 3 : comparaisons chaînées"),
+    (HEADER + "! " + "(" * 25 + "1" + ")" * 25, "Ligne 3 : expression trop imbriquée"),
+    (HEADER + "! " + "- " * 25 + "1", "Ligne 3 : expression trop imbriquée"),
+    (HEADER + "! 1 + NOT False", "Ligne 3 : NOT doit précéder"),
     (HEADER + "TAB.GET a 0 -> 1 -> x", "opérandes TAB invalides"),
     (HEADER + "@admin ->\n    MEM.ALLOC 1 -> t\n", "instruction hors du sous-ensemble"),
     (HEADER + "DEF f(x,x) ->\n    ! x\n", "Ligne 3 : paramètre déclaré deux fois"),
@@ -303,3 +348,27 @@ def test_legacy_b0_envelope_still_supported():
     image = B.package(legacy)
     assert B.validate_image(image) == image
     assert UVIVirtualMachine().run(image).output == ["B0"]
+
+
+@pytest.mark.parametrize("expression", ["True AND (3 / 0)", "False OR (3 / 0)"])
+def test_logic_does_not_skip_required_rhs(images, expression):
+    source = HEADER + "! " + expression
+    expected = UVIVirtualMachine().run(B.seed(source))
+    got = UVIVirtualMachine().run(B.compile_with(images[2], source))
+    assert got.trapped == expected.trapped == "DIVISION_BY_ZERO"
+
+
+def test_flat_expression_is_not_limited_by_nesting_depth(images):
+    source = HEADER + "! " + "+".join(["1"] * 100)
+    expected = UVIVirtualMachine().run(B.seed(source))
+    vm = UVIVirtualMachine()
+    result = vm.run(B.compile_with(images[2], source))
+    assert result.output == expected.output == [100]
+    assert not vm.stack
+
+
+def test_compiler_diagnostic_envelope(images):
+    # L’erreur provient d’une fonction récursive, pas du scope global.
+    c2 = B.validate_image(images[1])
+    with pytest.raises(B.BootstrapError, match="Ligne 4 : expression attendue"):
+        B.compile_with(c2, HEADER + "~ 1 ->\n    ! (2 + )\n")

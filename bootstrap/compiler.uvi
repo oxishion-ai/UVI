@@ -1,8 +1,11 @@
 @UVI
 @SYNTAX INDENT
-# UVI-B1. Le pilote lit les tableaux boot_* après HALT.
+# UVI-B2. Le pilote lit les tableaux boot_* après HALT.
 *fail ->
-    boot_error = message
+    # Les fonctions écrivent dans leur frame. Le tableau global permet
+    # de restituer un diagnostic même depuis un parseur récursif.
+    TAB.PUSH boot_diagnostic -> message
+    TAB.PUSH boot_diagnostic -> boot_line
     @STOP
 
 *emit ->
@@ -29,7 +32,7 @@
 *punctuation ->
     is_punct = False
     ~ ch != "" ->
-        STR.CONTAINS "()," -> ch -> is_punct
+        STR.CONTAINS "(),+-*/%<>=!|~?" -> ch -> is_punct
 
 *lex_string ->
     word = ""
@@ -75,6 +78,9 @@
 
 *lex_word ->
     start_word = li - 1
+    *scan_word
+
+*scan_word ->
     *punctuation
     keep = 1
     %% keep == 1 ->
@@ -84,6 +90,8 @@
             keep = 0
         ~ ch == "#" ->
             keep = 0
+        ~ ch == "\"" ->
+            keep = 0
         ~ is_punct == True ->
             keep = 0
         ~ keep == 1 ->
@@ -92,6 +100,30 @@
     end_word = li - 1
     STR.SLICE ln -> start_word -> end_word -> word
     TAB.PUSH tokens -> word
+    TAB.PUSH kinds -> "W"
+
+*lex_punct ->
+    start_word = li - 1
+    punct = ch
+    *take
+    TAB.LEN tokens -> lex_count
+    ~ lex_count == 0 AND punct == "*" AND ch != "" ->
+        STR.CONTAINS letters -> ch -> is_routine
+        ~ is_routine ->
+            *scan_word
+        || ->
+            *lex_symbol
+    || ->
+        *lex_symbol
+
+*lex_symbol ->
+    pair = punct + ch
+    framed = " " + pair + " "
+    STR.CONTAINS " -> ** != == <= >= %% || " -> framed -> compound
+    ~ compound ->
+        punct = pair
+        *take
+    TAB.PUSH tokens -> punct
     TAB.PUSH kinds -> "W"
 
 *lex_line ->
@@ -115,9 +147,7 @@
                 || ->
                     *punctuation
                     ~ is_punct == True ->
-                        TAB.PUSH tokens -> ch
-                        TAB.PUSH kinds -> "W"
-                        *take
+                        *lex_punct
                     || ->
                         *lex_word
     TAB.LEN tokens -> count
@@ -195,38 +225,144 @@ DEF valid_identifier(value) ->
                     e_a = name
                     *emit
 
-*expression ->
-    width = expr_end - expr_at
-    ~ width != 1 ->
-        ~ width != 3 ->
-            message = "expression attendue : atome ou atome opérateur atome"
+# Lecture bornée : une virgule ou une parenthèse non consommée appartient
+# à l’appelant. Les opérateurs cités sont des chaînes, jamais des jetons.
+*expr_peek ->
+    sym = ""
+    sym_kind = ""
+    ~ pos < limit ->
+        TAB.GET tokens -> pos -> sym
+        TAB.GET kinds -> pos -> sym_kind
+
+*expr_operator ->
+    precedence = 0
+    operation = ""
+    ~ sym_kind == "W" ->
+        ~ sym == "OR" ->
+            precedence = 1
+            operation = "OR"
+        ~ sym == "AND" ->
+            precedence = 2
+            operation = "AND"
+        ~ precedence == 0 ->
+            op_index = 0
+            %% op_index < op_count ->
+                TAB.GET operators -> op_index -> candidate
+                ~ sym == candidate ->
+                    TAB.GET opcodes -> op_index -> operation
+                    TAB.GET priorities -> op_index -> priority
+                    STR.NUM priority -> precedence
+                    op_index = op_count
+                || ->
+                    op_index = op_index + 1
+
+*expr_prefix ->
+    ~ sym_kind == "W" AND sym == "(" ->
+        CALL emit_expr(pos + 1, limit, 1, depth + 1) -> pos
+        *expr_peek
+        ~ sym_kind != "W" OR sym != ")" ->
+            message = "parenthèse fermante attendue dans l’expression"
             *fail
-    at = expr_at
-    *atom
-    ~ width == 3 ->
-        at = expr_at + 2
-        *atom
-        op_at = expr_at + 1
-        TAB.GET kinds -> op_at -> op_kind
-        TAB.GET tokens -> op_at -> oper
-        ~ op_kind != "W" ->
-            message = "opérateur attendu"
-            *fail
-        op_index = 0
-        found = 0
-        %% op_index < op_count ->
-            TAB.GET operators -> op_index -> expected_operator
-            ~ oper == expected_operator ->
-                TAB.GET opcodes -> op_index -> e_a
-                e_op = "BINOP"
-                ~ op_index >= 6 ->
-                    e_op = "CMP"
+        pos = pos + 1
+    || ->
+        ~ sym_kind == "W" AND sym == "-" ->
+            # La puissance lie plus fort que le signe, mais autorise
+            # aussi un exposant négatif : -2**2 et 2**-2.
+            CALL emit_expr(pos + 1, limit, 7, depth + 1) -> pos
+            e_op = "UNARY_NEG"
+            *emit
+        || ->
+            ~ sym_kind == "W" AND sym == "NOT" ->
+                ~ minimum > 3 ->
+                    message = "NOT doit précéder une comparaison ou être entre parenthèses"
+                    *fail
+                CALL emit_expr(pos + 1, limit, 3, depth + 1) -> pos
+                e_op = "UNARY_NOT"
                 *emit
-                found = 1
-            op_index = op_index + 1
-        ~ found == 0 ->
-            message = "opérateur hors du sous-ensemble"
-            *fail
+            || ->
+                ~ sym_kind == "" OR (sym_kind == "W" AND (sym == ")" OR sym == ",")) ->
+                    message = "expression attendue"
+                    *fail
+                at = pos
+                *atom
+                pos = pos + 1
+
+*expr_bool ->
+    # Comme C0, tester les deux côtés avec la vérité UVI de la VM,
+    # non avec la conversion Python implicite de UNARY_NOT.
+    branch = "JUMP_IF_FALSE"
+    normal = True
+    short_value = False
+    ~ operation == "OR" ->
+        branch = "JUMP_IF_TRUE"
+        normal = False
+        short_value = True
+    TAB.LEN boot_ops -> jump_lhs
+    e_op = branch
+    e_a = 0
+    *emit
+    CALL emit_expr(pos + 1, limit, precedence + 1, depth + 1) -> pos
+    TAB.LEN boot_ops -> jump_rhs
+    e_op = branch
+    e_a = 0
+    *emit
+    e_op = "PUSH_CONST"
+    e_a = normal
+    *emit
+    TAB.LEN boot_ops -> jump_end
+    e_op = "JUMP_ABS"
+    e_a = 0
+    *emit
+    patch_pc = jump_lhs
+    *patch_here
+    patch_pc = jump_rhs
+    *patch_here
+    e_op = "PUSH_CONST"
+    e_a = short_value
+    *emit
+    patch_pc = jump_end
+    *patch_here
+
+DEF emit_expr(pos, limit, minimum, depth) ->
+    ~ depth > 24 ->
+        message = "expression trop imbriquée (limite : 24)"
+        *fail
+    e_a = ""
+    e_b = ""
+    e_c = ""
+    e_d = ""
+    comparison_seen = False
+    *expr_peek
+    *expr_prefix
+    *expr_peek
+    *expr_operator
+    %% precedence >= minimum ->
+        ~ precedence <= 2 ->
+            *expr_bool
+        || ->
+            rhs_minimum = precedence + 1
+            e_opcode = "BINOP"
+            ~ precedence == 4 ->
+                ~ comparison_seen ->
+                    message = "comparaisons chaînées non prises en charge ; utiliser AND ou des parenthèses"
+                    *fail
+                comparison_seen = True
+                e_opcode = "CMP"
+            ~ operation == "POW" ->
+                rhs_minimum = precedence
+            CALL emit_expr(pos + 1, limit, rhs_minimum, depth + 1) -> pos
+            e_op = e_opcode
+            e_a = operation
+            *emit
+        *expr_peek
+        *expr_operator
+    _retour = pos
+
+*expression ->
+    CALL emit_expr(expr_at, expr_end, 1, 0) -> expr_after
+    ~ expr_after != expr_end ->
+        message = "opérateur attendu ou fin d’expression inattendue"
+        *fail
 
 *arrow ->
     TAB.GET tokens -> arrow_at -> symbol
@@ -464,22 +600,11 @@ DEF valid_identifier(value) ->
     fn_argc = 0
     *function_done
     %% fn_done == 0 ->
-        expr_at = fn_pos
-        scanning = 1
-        %% scanning == 1 ->
-            ~ fn_pos >= count ->
-                message = "parenthèse fermante attendue pour CALL"
-                *fail
-            ~ fn_kind == "W" ->
-                ~ fn_symbol == "," ->
-                    scanning = 0
-                ~ fn_symbol == ")" ->
-                    scanning = 0
-            ~ scanning == 1 ->
-                fn_pos = fn_pos + 1
-                *function_token
-        expr_end = fn_pos
-        *expression
+        CALL emit_expr(fn_pos, count, 1, 0) -> fn_pos
+        *function_token
+        ~ fn_pos == count ->
+            message = "parenthèse fermante attendue pour CALL"
+            *fail
         fn_argc = fn_argc + 1
         *function_item_end
     e_op = "CALL_FUNC"
@@ -768,6 +893,7 @@ TAB boot_b
 TAB boot_c
 TAB boot_d
 TAB boot_lines
+TAB boot_diagnostic
 TAB block_kinds
 TAB block_patches
 TAB block_starts
@@ -785,6 +911,7 @@ digits = "0123456789"
 alnum = letters + digits
 STR.SPLIT "+ - * / % ** == != < <= > >=" -> " " -> operators
 STR.SPLIT "ADD SUB MUL DIV MOD POW EQ NEQ LT LTE GT GTE" -> " " -> opcodes
+STR.SPLIT "5 5 6 6 6 8 4 4 4 4 4 4" -> " " -> priorities
 TAB.LEN operators -> op_count
 STR.SPLIT "STR.LEN STR.NUM STR.SPLIT STR.CONTAINS STR.SLICE STR.REPLACE" -> " " -> str_commands
 STR.SPLIT "1 1 2 2 3 3" -> " " -> str_arities

@@ -1,4 +1,4 @@
-# UVI-B1 : compilateur UVI écrit en UVI
+# UVI-B2 : compilateur UVI écrit en UVI
 
 Le [source du compilateur](compiler.uvi) analyse le texte, reconnaît les
 blocs, émet les instructions et résout les cibles de sauts. Il s’exécute
@@ -29,32 +29,46 @@ l’API du projet :
 
 Résultat attendu : « Somme correcte », puis « 15 ».
 
-## Le sous-ensemble B1
+## Le sous-ensemble B2
 
 - Deux lignes d’en-tête exactes : @UVI et @SYNTAX INDENT. Blocs de quatre
   espaces et flèche terminale. LF/CRLF, commentaires # et lignes vides.
-  Les lexèmes sont séparés par des espaces ; pas de tabulations ni de
+  Les opérateurs symboliques n’imposent pas d’espaces. Les mots-clés
+  gardent leur séparation lexicale. Pas de tabulations ni de
   continuation de ligne. Pour la saisie, écrire « ? nom ».
 - Affectations et affichage, conditions ~ avec branche ||, boucles %%
   avec le plafond usuel, routines *nom sans argument et @STOP.
-- Une expression est un atome ou « atome opérateur atome ». Atomes :
-  noms ASCII, entiers décimaux non négatifs (au plus neuf chiffres),
-  True/False et chaînes entre guillemets doubles (échappements de
-  guillemet, barre oblique inverse, n, r et t). Pas d’interpolation.
-  Opérateurs : +, -, *, /, %, **, ==, !=, <, <=, >, >=.
+- B2 accepte les expressions composées dans les affectations,
+  l’affichage, les conditions, les boucles `%%` et les arguments de
+  `CALL`. Atomes : noms ASCII, entiers décimaux non négatifs (au plus
+  neuf chiffres), True/False et chaînes entre guillemets doubles
+  (échappements de guillemet, barre oblique inverse, n, r et t). Pas
+  d’interpolation. Les commandes TAB et STR gardent leurs opérandes
+  atomiques dans ce sous-ensemble.
 - TAB, TAB.PUSH, TAB.POP (avec destination), TAB.GET, TAB.SET et TAB.LEN ;
   STR.LEN, STR.NUM, STR.SPLIT, STR.CONTAINS, STR.SLICE et STR.REPLACE.
   Les commandes prennent des atomes comme opérandes.
-- B1 ajoute les définitions de fonction au niveau principal et les appels
-  dans les blocs. Les parenthèses et virgules de signature n’exigent pas
-  d’espaces. Chaque argument accepte les mêmes expressions simples que
-  B0. Les paramètres dupliqués, la virgule finale, les définitions
-  imbriquées et les expressions avec appels imbriqués ne sont pas pris
-  en charge.
+- Les définitions de fonction restent au niveau principal et les
+  appels sont autorisés dans les blocs. Les paramètres dupliqués, la
+  virgule finale, les définitions imbriquées et les expressions avec
+  appels imbriqués ne sont pas pris en charge.
 - Les boucles comptées %, l’IA, les modules, le dessin, les accès disque
-  et @admin restent dans le compilateur UVI ordinaire. B1 ne change ni
+  et @admin restent dans le compilateur UVI ordinaire. B2 ne change ni
   celui-ci, ni le format de la VM, ni les IDE. Les anciennes images B0
-  restent utilisables pour les sources B0 avec `--compiler`.
+  et B1 restent utilisables pour leurs sous-ensembles respectifs avec
+  `--compiler`.
+
+### Priorité des expressions
+
+Du plus fort au plus faible : groupes `(…)`, puissance `**`, signe
+unaire `-`, `* / %`, `+ -`, comparaisons `== != < <= > >=`, `NOT`,
+`AND`, `OR`. La puissance s’associe à droite ; les autres opérateurs
+binaires s’associent à gauche. Ainsi `2**3**2` vaut 512,
+`-2**2` vaut -4 et `2**-2` vaut 0,25. `AND` et `OR` produisent un
+booléen et n’évaluent pas le côté droit quand le résultat est déjà connu.
+Les comparaisons chaînées (`a < b < c`) demandent encore une écriture
+avec `AND` dans B2. Le parseur borne les descentes récursives à 24 et
+signale la ligne en cas de dépassement.
 
 ### Fonctions
 
@@ -64,7 +78,7 @@ Résultat attendu : « Somme correcte », puis « 15 ».
 DEF difference(a, b) ->
     _retour = a - b
 
-CALL difference(9, 2) -> resultat
+CALL difference((2+1)*3, 2**1) -> resultat
 autre = CALL difference(8, 3)
 CALL difference(7, 4)
 ! resultat
