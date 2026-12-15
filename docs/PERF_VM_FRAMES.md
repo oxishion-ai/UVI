@@ -1,17 +1,17 @@
 # Axe 5 : mesures des variables locales et des appels
 
-Ce lot établit une référence mesurée. Il ne change ni la VM livrée, ni
-le compilateur, ni le format bytecode. Les prototypes ne sont employés
-que par le banc.
+Le premier lot a établi une référence sans modifier le moteur. Le
+deuxième retient uniquement les attributs fixes de la frame Python ; le
+compilateur et le format du bytecode restent inchangés.
 
 ```sh
 python benchmarks/bench_frames.py --runs 21
 python benchmarks/bench_frames.py --runs 21 --case recursion
 ```
 
-## Ce que le banc compare
+## Lot 1 : ce que le banc compare
 
-- **dict** : la frame actuelle de la VM, avec un dictionnaire pour les
+- **dict** : disposition historique de la frame, avec un dictionnaire pour les
   variables nommées (paramètres compris) et un autre pour les indices
   privés émis par le compilateur.
 - **slots** : mêmes deux dictionnaires, mais les attributs de la frame
@@ -37,7 +37,7 @@ une condition arithmétique. Les conditions à court-circuit (`AND` et
 saut restent symboliques lors de leur évaluation. Ce lot ne la change pas.
 Les mesures sont locales à la machine et ne servent pas de seuil CI.
 
-## Mesure de référence
+## Mesure de référence du lot 1
 
 CPython 3.12.16 sur x86-64, 21 répétitions appariées. Sans débogueur :
 
@@ -59,9 +59,9 @@ l’écart de temps apparié est faible (+1,1 % en faveur du dense), et le
 pic passe de 21 960 à 17 288 octets. Ce n’est pas un gain général de
 vitesse.
 
-## Décision pour le moteur
+## Décision après le lot 1
 
-Conserver la représentation actuelle pour ce lot. Le prototype dense
+Ne pas adopter les compteurs denses. Le prototype dense
 économise de la mémoire, surtout quand plusieurs frames avec boucles
 restent empilées, mais l’accès via son adaptateur Python coûte du temps.
 Il ne mesure pas un futur accès direct par indice dans la boucle VM.
@@ -74,3 +74,39 @@ vers la portée parente, `_retour`, les modules et les instantanés du
 débogueur. Les indices privés ne sont pas des variables nommées.
 Rejouer les limites et la parité, puis le banc existant, notamment le
 scénario `@admin`, avant d’adopter un changement.
+
+## Lot 2 : attributs fixes dans la VM
+
+Sur Python 3.10 et plus, `Frame` garde ses cinq champs sans
+dictionnaire d’attributs Python par instance. Elle conserve ses
+références faibles. Les versions antérieures de Python gardent la
+disposition historique. Les deux dictionnaires UVI (`locals` et
+`local_slots`), la portée, la pile du débogueur et les formats de
+source et de bytecode ne changent pas. Une intégration Python qui
+inspecte une frame lit ses champs ou utilise `dataclasses.fields`,
+plutôt que `frame.__dict__`.
+
+La validation suivante compare les deux moteurs réels, sans
+substitution de classes dans le banc :
+
+```sh
+git show 4ace900:uvi_engine.py > /tmp/uvi-frame-baseline.py
+python benchmarks/bench_frames.py --baseline /tmp/uvi-frame-baseline.py --runs 21
+```
+
+CPython 3.12.16 sur x86-64, 21 paires ; pic d’allocations Python,
+et variation sur la médiane des écarts appariés. Un signe positif
+représente une économie de temps.
+
+| Scénario | Pic avant → après, sans débogueur | Économie de temps, sans débogueur | Économie de temps, avec débogueur |
+| --- | ---: | ---: | ---: |
+| Arithmétique | 2 288 → 2 264 o | −0,8 % | −1,1 % |
+| Appels courts | 2 952 → 2 848 o | +0,2 % | +1,1 % |
+| Tableau | 155 096 → 155 048 o | +1,3 % | +0,2 % |
+| Récursion | 11 480 → 11 024 o | −1,2 % | +8,0 % |
+
+Avec le débogueur, le pic récursif passe de 21 536 à 21 200 octets.
+Les autres variations de temps sont proches de zéro. Le gain de mémoire
+sans débogueur en récursion est d’environ 4 % sur ce programme : c’est
+ce gain qui justifie le changement. Le résultat de vitesse en récursion
+avec débogueur est propre à ce banc et n’est pas une promesse générale.

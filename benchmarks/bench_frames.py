@@ -4,7 +4,7 @@ Run from the checkout: python benchmarks/bench_frames.py --runs 21
 The frame override is benchmark-only and is restored even on error.
 """
 from argparse import ArgumentParser
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
@@ -16,7 +16,7 @@ import tracemalloc
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import uvi_engine as U
-from benchmarks.bench_vm import WORKLOADS, compile_workload
+from benchmarks.bench_vm import WORKLOADS, compile_workload, load_baseline
 
 
 _STOCK_FRAME = U.Frame
@@ -25,9 +25,9 @@ _DENSE_LIMIT = 64
 _FRAME_OPS = ("LOAD", "STORE", "LOCAL_LOAD", "LOCAL_STORE", "CALL_FUNC", "RET")
 
 
-@dataclass(slots=True)
-class SlottedFrame:
-    """Same two maps; only the Python frame metadata uses fixed attributes."""
+@dataclass
+class DictFrame:
+    """Historical frame layout, with an instance dictionary for metadata."""
 
     locals: dict = field(default_factory=dict)
     local_slots: dict = field(default_factory=dict)
@@ -71,13 +71,13 @@ class DenseCounters:
 
 
 @dataclass(slots=True)
-class DenseFrame(SlottedFrame):
+class DenseFrame(_STOCK_FRAME):
     """Same named locals; only the hidden counter map is replaced."""
 
     local_slots: object = field(default_factory=DenseCounters)
 
 
-VARIANTS = {"dict": _STOCK_FRAME, "slots": SlottedFrame, "dense": DenseFrame}
+VARIANTS = {"dict": DictFrame, "slots": _STOCK_FRAME, "dense": DenseFrame}
 SCENARIOS = {
     **WORKLOADS,
     "recursion": ("""@UVI
@@ -110,11 +110,12 @@ def frame_variant(frame_type):
         U.Frame = previous
 
 
-def execute(bytecode, expected, *, frame_type, debug=False, profile=False):
-    with frame_variant(frame_type):
-        vm = U.UVIVirtualMachine(max_array_size=4000, profile=profile)
+def execute(bytecode, expected, *, frame_type=None, module=U, debug=False, profile=False):
+    context = frame_variant(frame_type) if frame_type is not None else nullcontext()
+    with context:
+        vm = module.UVIVirtualMachine(max_array_size=4000, profile=profile)
         if debug is not False:
-            vm.debugger = U.UVIDebugger() if debug is True else debug
+            vm.debugger = module.UVIDebugger() if debug is True else debug
         result = vm.run(bytecode)
     if result.trapped is not None or list(map(str, result.output)) != [str(expected)]:
         raise RuntimeError(f"Unexpected result: {result.trapped=} {result.output=}")
@@ -130,32 +131,36 @@ def _check(current, baseline):
         raise RuntimeError("The frame variants disagree on steps, output or final state")
 
 
-def measure_case(bytecode, expected, *, runs, debug):
+def measure_case(bytecode, expected, *, runs, debug, baseline=None):
     run = partial(execute, bytecode, expected, debug=debug)
-    reference = run(frame_type=_STOCK_FRAME)
-    for frame_type in VARIANTS.values():
+    if baseline is None:
+        variants = [(name, partial(run, frame_type=frame_type))
+                    for name, frame_type in VARIANTS.items()]
+    else:
+        variants = [("baseline", partial(run, module=baseline)), ("candidate", run)]
+    reference = variants[0][1]()
+    for _, run_variant in variants:
         for _ in range(3):
-            _check(run(frame_type=frame_type), reference)
+            _check(run_variant(), reference)
 
-    samples = {name: [] for name in VARIANTS}
-    variants = list(VARIANTS.items())
+    samples = {name: [] for name, _ in variants}
     # Rotate first position; alternate direction to spread warm-up/drift.
     for i in range(runs):
         start = i % len(variants)
         order = variants[start:] + variants[:start]
         if (i // len(variants)) % 2:
             order.reverse()
-        for name, frame_type in order:
+        for name, run_variant in order:
             begin = perf_counter_ns()
-            result = run(frame_type=frame_type)
+            result = run_variant()
             samples[name].append((perf_counter_ns() - begin) / 1e6)
             _check(result, reference)
 
     peaks = {}
-    for name, frame_type in variants:
+    for name, run_variant in variants:
         tracemalloc.start()
         try:
-            result = run(frame_type=frame_type)
+            result = run_variant()
             peaks[name] = tracemalloc.get_traced_memory()[1]
         finally:
             tracemalloc.stop()
@@ -166,13 +171,17 @@ def measure_case(bytecode, expected, *, runs, debug):
 def main():
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("--runs", type=int, default=21)
+    parser.add_argument("--baseline", type=Path,
+                        help="Compare the actual previous engine to this checkout, without frame overrides.")
     parser.add_argument("--case", choices=SCENARIOS, action="append",
                         help="Measure only this case; may be repeated.")
     args = parser.parse_args()
     if args.runs < 3:
         parser.error("--runs must be at least 3")
+    baseline = load_baseline(args.baseline) if args.baseline else None
+    mode = "standalone baseline vs shipping VM" if baseline is not None else "prototype comparison"
     print(f"{platform.python_implementation()} {platform.python_version()}, {platform.machine()}, "
-          f"{args.runs} paired runs, no VM changes", flush=True)
+          f"{args.runs} paired runs, {mode}", flush=True)
     for case in args.case or SCENARIOS:
         source, expected = SCENARIOS[case]
         bytecode = compile_workload(source)
@@ -181,12 +190,13 @@ def main():
         op_counts = " ".join(f"{op}={counts.get(op, 0)}" for op in _FRAME_OPS)
         print(f"{case}: {reference.steps} steps; {op_counts}", flush=True)
         for debug in (False, True):
-            samples, peaks = measure_case(bytecode, expected, runs=args.runs, debug=debug)
+            samples, peaks = measure_case(bytecode, expected, runs=args.runs, debug=debug, baseline=baseline)
             print(f"  debug={str(debug):5}", end="")
+            reference = next(iter(samples))
             for name, times in samples.items():
-                saving = median((a - b) / a * 100 for a, b in zip(samples["dict"], times))
+                saving = median((a - b) / a * 100 for a, b in zip(samples[reference], times))
                 print(f" | {name} {median(times):.3f} ms [{min(times):.3f}–{max(times):.3f}],"
-                      f" {peaks[name]} B, vs dict {saving:+.1f}%", end="")
+                      f" {peaks[name]} B, vs {reference} {saving:+.1f}%", end="")
             print(flush=True)
 
 

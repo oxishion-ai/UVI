@@ -2135,21 +2135,21 @@ def _bounded_split(text, separator, max_size):
     raise UVIRuntimeTrap("ARRAY_FULL", "Tableau trop grand.")
 
 
-@dataclass
-class Frame:
+class _WeakrefFrame:
+    __slots__ = ("__weakref__",)
+
+
+# Les cinq champs de la frame restent les mêmes. Sur les versions de
+# Python sans dataclass à slots, conserver la représentation historique.
+@dataclass(**({"slots": True} if sys.version_info >= (3, 10) else {}))
+class Frame(_WeakrefFrame):
+    """État interne d’un appel VM ; les dictionnaires UVI restent inchangés."""
+
     locals: Dict[str, Any] = field(default_factory=dict)
     local_slots: Dict[int, Any] = field(default_factory=dict)
     parent: Optional["Frame"] = None
     return_pc: int = 0
-    # Ajout de cette session (débogueur) : nom de la fonction qui a créé
-    # cette frame, "" pour global_frame ou toute frame qui n'a pas cette
-    # notion. Défaut rétrocompatible avec tout Frame(...) déjà écrit
-    # avant cette session (aucun site existant n'est cassé) -- seuls les
-    # DEUX sites qui créent une frame pour un appel de fonction (CALL_FUNC
-    # dans run(), _call_module_function) la renseignent (voir ces deux
-    # sites), pour permettre à UVIVirtualMachine.debug_call_stack de
-    # dériver une pile d'appels lisible directement depuis frame_stack.
-    func_name: str = ""
+    func_name: str = ""  # Nom affiché dans la pile du débogueur ; vide à la racine.
 
 
 @dataclass

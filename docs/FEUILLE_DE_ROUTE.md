@@ -37,8 +37,10 @@ nouvel hôte doit pouvoir les intégrer sans copier l’IDE.
    moteur ni d’accès au système par défaut dans la bibliothèque.
 5. **Mémoire et vitesse.** Un [banc de frames](PERF_VM_FRAMES.md) compare
    les dictionnaires, les métadonnées fixes et les compteurs denses sur
-   appels, boucles et tableaux, débogueur compris. Ne spécialiser des
-   valeurs que si les tests préservent portée, erreurs et limites. Traiter
+   appels, boucles et tableaux, débogueur compris. Seules les métadonnées
+   fixes des frames ont été adoptées ; les dictionnaires UVI restent
+   inchangés. Ne spécialiser des valeurs que si les tests préservent
+   portée, erreurs et limites. Traiter
    séparément les garanties @admin : mémoire bornée, durée de vie,
    autorisation ponctuelle, pas d’adresse ni d’appel système natif.
 
