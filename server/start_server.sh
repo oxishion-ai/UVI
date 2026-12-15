@@ -1,4 +1,4 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-exec python server/serve_llamacpp.py "$@"
+exec python -m server.serve_shion "$@"

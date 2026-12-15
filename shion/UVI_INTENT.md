@@ -1,5 +1,7 @@
 # Prototype neuronal Shion : orientation des questions UVI
 
+> Archive du routeur expérimental ; ce composant n’est plus utilisé par le client Shion.
+
 Shion s’appuie sur un réseau à une couche cachée tanh, avec des entrées
 lexicales hachées et une sortie softmax (12 551 paramètres). L’inférence
 ne contacte aucun serveur. Les poids JSON n’exécutent pas de code.

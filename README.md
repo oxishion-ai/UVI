@@ -5,7 +5,7 @@
 UVI est un langage de script (lexer, parser, compilateur bytecode, machine
 virtuelle et interpréteur tree-walker) livré avec son propre IDE (éditeur,
 console, débogueur, canevas de dessin) et un assistant IA intégré,
-**Shion**, exécuté localement et sans dépendance lourde.
+**Shion**, exécuté localement et indépendant de tout autre modèle.
 
 ## Identité visuelle
 
@@ -22,14 +22,14 @@ ce SVG pour la documentation.
 ## Démarrage rapide
 
 ```bash
-pip install numpy          # seule dépendance non-stdlib, pour Shion
 python uvi_core.py
 ```
 
-`SHION.ASK "question" -> reponse` fonctionne dès le premier lancement,
-sans serveur à configurer : Shion tourne en process, dans l'IDE lui-même
-(voir `docs/SHION_ARCHITECTURE.md` §8 pour les autres paliers de
-déploiement — serveur partagé, matériel obsolète).
+`SHION.ASK "question" -> reponse` attend un serveur Shion natif démarré
+localement avec un checkpoint compatible. Suivre [le guide du serveur](docs/SERVEUR_LOCAL_CPU.md)
+ou [le guide d’entraînement](docs/ENTRAINEMENT_SHION.md). Sans serveur,
+le langage et l’analyse statique dans l’IDE restent utilisables.
+Le modèle de conversation (PyTorch et poids) est facultatif.
 
 ## Syntaxe indentée
 
@@ -52,11 +52,13 @@ Le [bilan UVI.7](docs/CLOTURE_UVI7.md) regroupe les commandes et la checklist An
 
 | Dossier / fichier | Contenu |
 |---|---|
-| `uvi_core.py` | Le langage UVI (lexer/parser/VM/interpréteur), l'IDE Tkinter, les clients IA (Shion) |
-| `shion/` | Moteur d'IA Shion : quantification, chargement mémoire paresseux, attention par fenêtre glissante, entraînement, serveur HTTP — voir `docs/SHION_ARCHITECTURE.md` |
+| `uvi_engine.py` | Lexer, parseur, interpréteur et VM UVI, indépendants de l’interface |
+| `uvi_core.py` | IDE de bureau Tkinter et intégration de Shion |
+| `shion/assistant.py` | Client local et analyse statique des scripts ; les autres prototypes de `shion/` sont historiques |
+| `shion_native/` | Corpus, entraînement et évaluation du modèle natif Shion |
 | `assets/` | Identité visuelle UVI (logo/icônes) et le script qui les génère |
-| `docs/SHION_ARCHITECTURE.md` | Architecture complète de Shion (topologie, algorithme mémoire, plan de déploiement) |
-| `server/` | Serveur de conversation locale llama.cpp et test de connexion |
+| `docs/ENTRAINEMENT_SHION.md` | Architecture et procédure du pipeline natif Shion |
+| `server/` | Serveur de conversation Shion natif en boucle locale et test de connexion |
 | `UVI_Storage/` | Système de fichiers virtuel persistant de l'IDE (scripts, bibliothèque standard `.uvi`) |
 | `uvi_auth.py` | Connexion Google (Supabase Auth) et niveau d'abonnement de l'app de bureau — voir `docs/COMPTES_ABONNEMENTS.md` |
 | `supabase/` | Schéma de la base de données (comptes, abonnements) et fonction webhook Stripe |
@@ -66,14 +68,16 @@ Le [bilan UVI.7](docs/CLOTURE_UVI7.md) regroupe les commandes et la checklist An
 ## Shion dans l’IDE
 
 [Configurer la conversation locale](docs/SERVEUR_LOCAL_CPU.md). Shion
-combine un modèle de conversation Qwen préentraîné, le parseur UVI et
-un petit [réseau de sélection de mémo](shion/UVI_INTENT.md) entraîné
-sur des requêtes UVI en français. L’analyse du code n’exécute pas le
-programme et peut fonctionner sans serveur de conversation.
+utilise un modèle natif entraîné à partir de poids aléatoires, sans téléchargement
+de poids tiers. Le parseur UVI vérifie le code source et les propositions ;
+l’analyse statique n’exécute pas le programme et reste disponible sans
+serveur. Le pipeline d’entraînement et ses mesures font partie de
+`shion_native/`. Les premiers checkpoints sont expérimentaux.
 
 ## Documentation
 
-- `docs/SHION_ARCHITECTURE.md` — architecture de Shion, de bout en bout.
+- `docs/ENTRAINEMENT_SHION.md` — architecture, entraînement et résultats de Shion.
+- `docs/SHION_ARCHITECTURE.md` — archive de l’ancien prototype NumPy.
 - `docs/SERVEUR_LOCAL_CPU.md` — installation et lancement du modèle local sur CPU.
 - `docs/DEPLOIEMENT_NETLIFY.md` — déployer le site vitrine sur Netlify depuis le dépôt privé.
 - `docs/COMPTES_ABONNEMENTS.md` — comptes utilisateurs, connexion Google, abonnements UVI Pro/Plus (Supabase + Stripe).

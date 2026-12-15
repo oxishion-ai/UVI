@@ -35,12 +35,11 @@ lecture seule sans élévation) — voir §2, `DefaultDirName={localappdata}`.
 
 ### Ce qui est embarqué, ce qui ne l'est pas
 
-- Inclus : `assets/` (icônes), `shion/weights/` (Shion-Nano/Micro, quelques
-  Mo, le moteur natif de secours), `shion/corpus/`, `UVI_Storage/` (bibliothèque
-  standard `.uvi`).
-- **Volontairement exclu** : `models/*.gguf` (poids de conversation Qwen, 1,12 Go) — téléchargés séparément pour utiliser la conversation locale
-  local, voir `docs/SERVEUR_LOCAL_CPU.md`. Les embarquer aurait fait gonfler
-  l'installateur de plusieurs Go pour une fonctionnalité optionnelle.
+- Inclus : `assets/` (icônes), client Shion et analyse statique UVI,
+  `UVI_Storage/` (bibliothèque standard `.uvi`).
+- Non inclus : PyTorch et les poids du modèle conversationnel Shion. Démarrer
+  le serveur avec Python depuis le dépôt, voir [le guide local](SERVEUR_LOCAL_CPU.md),
+  puis connecter l’IDE à ce service sur le même ordinateur.
 
 ## 2. Installateur Inno Setup (recommandé)
 

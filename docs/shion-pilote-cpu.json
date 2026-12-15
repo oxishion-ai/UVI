@@ -1,0 +1,237 @@
+{
+  "train": {
+    "metadata": {
+      "parameters": 25993728,
+      "seed": 307,
+      "experimental": true,
+      "torch": "2.8.0+cpu",
+      "device": "cpu",
+      "threads": 8,
+      "steps": 900,
+      "lr": 0.0005,
+      "batch": 8,
+      "eval_every": 150,
+      "train_optimizer": "AdamW, clip gradient norm 1.0, linear warmup then constant",
+      "data_sha256": "661e2c3a440d3c11fe632074402ce818aed84462ffbeca03751df83a3247c0c4",
+      "split_tasks": {
+        "train": {
+          "generate": 864,
+          "explain": 901,
+          "diagnose": 720,
+          "repair": 720,
+          "optimize": 144,
+          "chat": 168
+        },
+        "validation": {
+          "generate": 108,
+          "explain": 108,
+          "diagnose": 90,
+          "repair": 90,
+          "optimize": 18,
+          "chat": 18
+        },
+        "test": {
+          "generate": 110,
+          "explain": 110,
+          "diagnose": 92,
+          "repair": 92,
+          "optimize": 19,
+          "chat": 21
+        }
+      },
+      "rows_used_for_loss": {
+        "train": 3517,
+        "validation": 432
+      },
+      "initial_validation_loss": 7.165942605047139,
+      "checkout_base_before_pipeline_commit": "d1f08371ee6be6bc7f0461665737f5d088b6056a"
+    },
+    "config": {
+      "vocab": 1127,
+      "context": 384,
+      "width": 512,
+      "heads": 8,
+      "layers": 8
+    },
+    "curve": [
+      {
+        "step": 1,
+        "train_batch_loss": 7.07957124710083,
+        "validation_loss": 6.988054044845045,
+        "supervised_tokens": 136,
+        "elapsed_s": 6.8
+      },
+      {
+        "step": 150,
+        "train_batch_loss": 1.164288878440857,
+        "validation_loss": 1.0619731526070981,
+        "supervised_tokens": 33953,
+        "elapsed_s": 59.96
+      },
+      {
+        "step": 300,
+        "train_batch_loss": 0.32872849702835083,
+        "validation_loss": 0.7670570523593143,
+        "supervised_tokens": 68031,
+        "elapsed_s": 110.02
+      },
+      {
+        "step": 450,
+        "train_batch_loss": 0.512292206287384,
+        "validation_loss": 0.7572121987572262,
+        "supervised_tokens": 102040,
+        "elapsed_s": 168.09
+      },
+      {
+        "step": 600,
+        "train_batch_loss": 0.20665225386619568,
+        "validation_loss": 0.7014011307601346,
+        "supervised_tokens": 136082,
+        "elapsed_s": 224.79
+      },
+      {
+        "step": 750,
+        "train_batch_loss": 0.29311469197273254,
+        "validation_loss": 0.6809818926128052,
+        "supervised_tokens": 170366,
+        "elapsed_s": 275.55
+      },
+      {
+        "step": 900,
+        "train_batch_loss": 1.581221342086792,
+        "validation_loss": 0.6581753730502643,
+        "supervised_tokens": 204629,
+        "elapsed_s": 327.0
+      }
+    ],
+    "best": {
+      "step": 900,
+      "train_batch_loss": 1.581221342086792,
+      "validation_loss": 0.6581753730502643,
+      "supervised_tokens": 204629,
+      "elapsed_s": 327.0
+    }
+  },
+  "corpus": {
+    "train": {
+      "sha256": "21e7611581c67358c61e5009e3a89678cdd2247412c0a890aa0d936816fb6b2d",
+      "examples": 3517,
+      "groups": 148,
+      "tasks": {
+        "generate": 864,
+        "explain": 901,
+        "diagnose": 720,
+        "repair": 720,
+        "optimize": 144,
+        "chat": 168
+      },
+      "sources": {
+        "synthetic": 3480,
+        "docs/examples/indent.uvi": 1,
+        "docs/MANUEL_UVI7.md": 7,
+        "tests/test_equivalence.py": 29
+      }
+    },
+    "validation": {
+      "sha256": "bdf09687471571d5b3038e1a65b804ecb0470647fb74a1269fbeb42e2b8d228a",
+      "examples": 432,
+      "groups": 18,
+      "tasks": {
+        "generate": 108,
+        "explain": 108,
+        "diagnose": 90,
+        "repair": 90,
+        "optimize": 18,
+        "chat": 18
+      },
+      "sources": {
+        "synthetic": 432
+      }
+    },
+    "test": {
+      "sha256": "7a434a196d7e3f8bf250c6b3c5aa0f01fd11f232e2c35dc44399b7046553f5e7",
+      "examples": 444,
+      "groups": 22,
+      "tasks": {
+        "generate": 110,
+        "explain": 110,
+        "diagnose": 92,
+        "repair": 92,
+        "optimize": 19,
+        "chat": 21
+      },
+      "sources": {
+        "synthetic": 432,
+        "test-authored:randonnée": 4,
+        "test-authored:librairie": 4,
+        "test-authored:étiquettes": 1,
+        "test-authored:conversation": 3
+      }
+    }
+  },
+  "held_out_test": {
+    "data_sha256": "661e2c3a440d3c11fe632074402ce818aed84462ffbeca03751df83a3247c0c4",
+    "sample_seed": 121,
+    "checkpoint_sha256": "0c605f45e44df35a147e0914ba742bb92e42557d75509ccc132250cc511f9d58",
+    "evaluated_rows": 444,
+    "total_test_rows": 444,
+    "scores": {
+      "generate": {
+        "total": 110,
+        "passed": 7,
+        "parser_valid": 32,
+        "vm_completed": 32
+      },
+      "explain": {
+        "total": 110,
+        "passed": 2
+      },
+      "diagnose": {
+        "total": 92,
+        "passed": 52
+      },
+      "repair": {
+        "total": 92,
+        "passed": 8,
+        "parser_valid": 65,
+        "vm_completed": 61
+      },
+      "optimize": {
+        "total": 19,
+        "passed": 6,
+        "parser_valid": 15,
+        "vm_completed": 15
+      },
+      "chat": {
+        "total": 21,
+        "passed": 0
+      }
+    },
+    "independent_authored": {
+      "generate": {
+        "total": 2,
+        "passed": 0
+      },
+      "explain": {
+        "total": 2,
+        "passed": 0
+      },
+      "diagnose": {
+        "total": 2,
+        "passed": 0
+      },
+      "repair": {
+        "total": 2,
+        "passed": 0
+      },
+      "optimize": {
+        "total": 1,
+        "passed": 0
+      },
+      "chat": {
+        "total": 3,
+        "passed": 0
+      }
+    }
+  }
+}

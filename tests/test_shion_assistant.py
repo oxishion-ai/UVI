@@ -4,7 +4,7 @@ import threading
 
 import pytest
 
-from shion.assistant import AssistantError, ShionAssistant, inspect_uvi
+from shion.assistant import AssistantError, NATIVE_PROTOCOL, ShionAssistant, inspect_uvi
 
 
 def test_analysis_reports_structure_without_running_files_or_io(monkeypatch):
@@ -75,6 +75,7 @@ def test_conversation_real_http_history_reset_and_no_redirect():
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             history.append(body["messages"])
             self.send_response(200)
+            self.send_header("X-Shion-Protocol", NATIVE_PROTOCOL)
             self.end_headers()
             self.wfile.write(json.dumps({"choices": [{"message": {"content": "Bonjour Axi !"}}]}).encode())
         def log_message(self, *_):

@@ -1076,9 +1076,9 @@ TRANSLATIONS = {
 
     # --- PARAMÈTRES : titres de cartes --------------------------------------
     "SERVEUR SHION": {"en": "SHION SERVER", "es": "SERVIDOR SHION", "zh": "SHION 服务器", "hi": "SHION सर्वर"},
-    "MODÈLE LOCAL (llama.cpp, CPU)": {
-        "en": "LOCAL MODEL (llama.cpp, CPU)", "es": "MODELO LOCAL (llama.cpp, CPU)",
-        "zh": "本地模型（llama.cpp，CPU）", "hi": "स्थानीय मॉडल (llama.cpp, CPU)"},
+    "MODÈLE LOCAL (Shion natif, CPU)": {
+        "en": "LOCAL MODEL (Shion natif, CPU)", "es": "MODELO LOCAL (Shion natif, CPU)",
+        "zh": "本地模型（Shion natif，CPU）", "hi": "स्थानीय मॉडल (Shion natif, CPU)"},
     "RAPPORTS DE BUGS": {"en": "BUG REPORTS", "es": "INFORMES DE ERRORES", "zh": "错误报告", "hi": "बग रिपोर्ट"},
     "ÉTAT DU SYSTÈME": {"en": "SYSTEM STATUS", "es": "ESTADO DEL SISTEMA", "zh": "系统状态", "hi": "सिस्टम स्थिति"},
     "LANGUE": {"en": "LANGUAGE", "es": "IDIOMA", "zh": "语言", "hi": "भाषा"},
@@ -1212,7 +1212,7 @@ class UVIIDE:
         # Le tester après aurait été un faux négatif permanent -- personne
         # n'aurait jamais vu le message d'accueil.
         premier_lancement = not self.vfs.list_files()
-        # Serveur llama.cpp local (server/serve_llamacpp.py) lancé DEPUIS
+        # Serveur Shion natif (server/serve_shion.py) lancé DEPUIS
         # l'IDE -- voir _definir_modele_local. None tant qu'aucun préréglage
         # n'a été démarré depuis ce panneau (un serveur lancé à la main
         # dans un terminal externe n'apparaît pas ici, par construction).
@@ -3949,16 +3949,16 @@ class UVIIDE:
             self._boutons_langue[code] = bouton
         self._rafraichir_boutons_langue()
 
-        # --- Modèle local llama.cpp, géré DEPUIS l'IDE (voir
-        # _definir_modele_local) : démarre server/serve_llamacpp.py comme
+        # --- Modèle Shion natif, géré DEPUIS l'IDE (voir
+        # _definir_modele_local) : démarre server/serve_shion.py comme
         # sous-processus, attend qu'il soit prêt, puis remplit les champs
         # ci-dessus et clique "Appliquer" à la place de l'utilisateur --
         # voir docs/SERVEUR_LOCAL_CPU.md pour l'équivalent en ligne de
         # commande et les mesures de vitesse par préréglage.
-        contenu_local = self._carte(interieur, "MODÈLE LOCAL (llama.cpp, CPU)", menu=False)
+        contenu_local = self._carte(interieur, "MODÈLE LOCAL (Shion natif, CPU)", menu=False)
         contenu_local.master.pack(fill=tk.X, pady=(8, 0))
         tk.Label(contenu_local, text=
-                 "Lance server/serve_llamacpp.py depuis l'IDE et reconnecte "
+                 "Lance server/serve_shion.py depuis l'IDE et reconnecte "
                  "SHION dessus automatiquement. Voir docs/SERVEUR_LOCAL_CPU.md.",
                  bg=T.PANNEAU, fg=T.TEXTE_FAIBLE, font=("Segoe UI", 7),
                  wraplength=280, justify=tk.LEFT).pack(
@@ -4115,9 +4115,9 @@ class UVIIDE:
 
         self._arreter_modele_local(silencieux=True)
         self._set_statut_modele_local("Démarrage de %s..." % nom_affiche)
-        self.log("Lancement du serveur local llama.cpp (%s)..." % nom_affiche, "sys")
+        self.log("Lancement du serveur Shion natif (%s)..." % nom_affiche, "sys")
         try:
-            from server.serve_llamacpp import command as commande_modele
+            from server.serve_shion import command as commande_modele
             self._processus_llm_local = subprocess.Popen(
                 commande_modele(alias=alias_attendu), cwd=racine,
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -4145,7 +4145,7 @@ class UVIIDE:
                         self._set_statut_modele_local("Le serveur s'est arrêté prématurément.")
                         self.log(
                             "Le serveur local (%s) s'est arrêté avant d'être "
-                            "prêt -- modèle GGUF manquant dans models/ ? Voir "
+                            "prêt -- checkpoint natif ou dépendances indisponibles. Voir "
                             "docs/SERVEUR_LOCAL_CPU.md §1." % nom_affiche, "err")
                     self._poster_ui(_sur_arret_premature)
                     return
@@ -4163,7 +4163,7 @@ class UVIIDE:
                 self._set_statut_modele_local("Chargement > 2 min, pas encore prêt.")
                 self.log(
                     "Le serveur local (%s) met plus de 2 min à charger -- pas "
-                    "forcément une panne (chargement du GGUF en RAM), "
+                    "forcément une panne (chargement du checkpoint en mémoire), "
                     "réessayez « Tester » dans un instant." % nom_affiche, "err")
             self._poster_ui(_sur_timeout)
 
@@ -4567,7 +4567,7 @@ class UVIIDE:
         self.btn_shion_send.pack(side=tk.RIGHT, padx=(8, 0), ipady=4)
         self.frame_shion_panneau = cadre
 
-        # --- quatre actions rapides ----------------------------------------
+        # --- actions rapides ----------------------------------------
         # Elles ne font qu'assembler un prompt autour du code de l'éditeur.
         # C'est modeste, et c'est justement ce qui manquait : SHION savait
         # déjà répondre, mais il fallait rédiger la question à la main à
@@ -4578,6 +4578,7 @@ class UVIIDE:
             ("🧭", "EXPLIQUER", "Du code", T.CYAN, "expliquer"),
             ("✨", "OPTIMISER", "Le code", T.AMBRE, "optimiser"),
             ("🐞", "DÉBOGGER", "Le code", T.ROSE, "deboguer"),
+            ("🔧", "RÉPARER", "Le code", T.CYAN, "reparer"),
             ("🧬", "GÉNÉRER", "Du code", T.VERT, "generer"),
         )
         for i, (icone, titre, sous_titre, couleur, cle) in enumerate(actions):
@@ -4668,11 +4669,18 @@ class UVIIDE:
         consignes = {
             "expliquer": "Explique ce code UVI étape par étape en français.",
             "optimiser": "Propose une amélioration mesurable en conservant le comportement.",
-            "deboguer": "Identifie les problèmes de ce code UVI et suggère des corrections.",
+            "deboguer": "Identifie les problèmes de ce code UVI.",
+            "reparer": "Propose une correction complète de ce code UVI sans l’exécuter.",
             "generer": "Donne un petit exemple complet et indenté en UVI.",
         }
+        question = consignes[action]
+        if action == "generer":
+            demande = self.shion_input.get().strip()
+            if demande and demande != "Pose ta question à SHION...":
+                question = demande
+                self.shion_input.delete(0, tk.END)
         self._chat_send("shion", self.engine.llm_client_prioritaire(), "SHION",
-                        question=consignes[action],
+                        question=question,
                         source_uvi=code if action != "generer" else None,
                         review_mode=action)
 
@@ -6643,7 +6651,7 @@ class UVIIDE:
             self.engine.stop_requested = True
         if getattr(self, "shion_avatar", None) is not None:
             self.shion_avatar.arreter()
-        # Sous-processus llama.cpp lancé par _definir_modele_local (le cas
+        # Sous-processus Shion natif lancé par _definir_modele_local (le cas
         # échéant) : sans cet arrêt explicite, il continuerait à tourner
         # après la fermeture de l'IDE -- un serveur invisible qui consomme
         # RAM/CPU sans qu'on sache pourquoi, jusqu'au prochain redémarrage.

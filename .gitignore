@@ -13,8 +13,7 @@ __pycache__/
 # pour Shion-Micro/Base.
 shion/weights/*/_optimizer_state/
 
-# Poids GGUF téléchargés (voir docs/SERVEUR_LOCAL_CPU.md) : plusieurs Go,
-# re-téléchargeables depuis Hugging Face, aucun intérêt à versionner.
+# Anciens poids GGUF locaux : ils ne sont plus chargés par Shion.
 models/*.gguf
 
 # Rapports de bugs locaux (voir bug_reports.py) : propres à la machine et
@@ -59,3 +58,10 @@ mobile/uvi_icon_512.png
 
 # Shion client copied into the Android build only
 /mobile/shion/
+
+# Corpus régénérable et checkpoints Shion locaux (pas de poids binaires dans Git).
+/shion-corpus/
+/shion-checkpoints/
+/shion-runs/
+
+/.venv-shion/

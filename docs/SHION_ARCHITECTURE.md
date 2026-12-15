@@ -1,5 +1,7 @@
 # Architecture de Shion — IA frugale, bare-metal, budget zéro
 
+> Document historique sur l’ancien prototype NumPy. Les poids Nano/Micro et la distillation décrits ci-dessous ne sont pas utilisés par le Shion conversationnel courant ; voir [le serveur natif](SERVEUR_LOCAL_CPU.md) et le pipeline `shion_native/`.
+
 > **Rôle** : ce document est la spécification d'architecture de Shion, le
 > modèle d'IA maison d'UVI, rédigée avec la casquette d'architecte
 > IA senior / ingénieur en optimisation bare-metal. **Mission** : décrire

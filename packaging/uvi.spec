@@ -22,13 +22,9 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(SPEC)))
 
 datas = [
     (os.path.join(REPO, "assets"), "assets"),
-    (os.path.join(REPO, "shion", "weights"), "shion/weights"),
-    (os.path.join(REPO, "shion", "uvi_intent_weights.json"), "shion"),
-    (os.path.join(REPO, "shion", "corpus"), "shion/corpus"),
     (os.path.join(REPO, "UVI_Storage"), "UVI_Storage"),
 ]
-# models/ (poids GGUF de conversation) volontairement PAS inclus --
-# téléchargés séparément par l'utilisateur, voir docs/SERVEUR_LOCAL_CPU.md.
+# Le serveur natif et ses poids sont installés séparément, voir docs/SERVEUR_LOCAL_CPU.md.
 
 a = Analysis(
     [os.path.join(REPO, "uvi_core.py")],
@@ -39,7 +35,7 @@ a = Analysis(
     # partagé avec l'application mobile (voir mobile/README.md). uvi_core
     # l'importe via `from uvi_engine import *` -- une forme que l'analyse
     # statique de PyInstaller suit mal, d'où la mention explicite ici.
-    hiddenimports=["numpy", "uvi_auth", "uvi_updater", "uvi_engine", "uvi_syntax", "uvi_memory", "uvi_host", "shion.assistant", "shion.uvi_intent", "server.serve_llamacpp"],
+    hiddenimports=["numpy", "uvi_auth", "uvi_updater", "uvi_engine", "uvi_syntax", "uvi_memory", "uvi_host", "shion.assistant", "server.serve_shion"],
     hookspath=[],
     runtime_hooks=[],
     excludes=[],
