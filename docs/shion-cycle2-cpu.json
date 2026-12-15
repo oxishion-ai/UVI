@@ -1,0 +1,249 @@
+{
+  "training": {
+    "metadata": {
+      "experimental": true,
+      "literal_mode": "uvi-number-slots-v1",
+      "parent_sha256": "0c605f45e44df35a147e0914ba742bb92e42557d75509ccc132250cc511f9d58",
+      "seed": 421,
+      "torch": "2.8.0+cpu",
+      "device": "cpu",
+      "steps": 1200,
+      "lr": 0.00024,
+      "batch": 8,
+      "threads": 8,
+      "eval_every": 200,
+      "optimizer": "AdamW, warmup over 40 steps then cosine",
+      "parameters": 26010112,
+      "sampling_weights": {
+        "generate": 43,
+        "chat": 31,
+        "diagnose": 8,
+        "repair": 8,
+        "explain": 7,
+        "optimize": 3
+      },
+      "data_sha256": "16b7be7b331669617f68d27c6e90289d411f7eb5ea392e63518df5366cd5853b",
+      "external_sha256": "5b9c25f530c2f5591d025adc08af1eda330d346b7e3d8a58e68e1bc2437f4d10",
+      "split_tasks": {
+        "train": {
+          "generate": 2472,
+          "explain": 901,
+          "diagnose": 720,
+          "repair": 720,
+          "optimize": 144,
+          "chat": 501
+        },
+        "validation": {
+          "generate": 300,
+          "explain": 108,
+          "diagnose": 90,
+          "repair": 90,
+          "optimize": 18,
+          "chat": 90
+        },
+        "test": {
+          "generate": 110,
+          "explain": 110,
+          "diagnose": 92,
+          "repair": 92,
+          "optimize": 19,
+          "chat": 21
+        },
+        "external": {
+          "chat": 12,
+          "generate": 8
+        }
+      },
+      "validation_rows_used": {
+        "generate": 160,
+        "chat": 90
+      }
+    },
+    "config": {
+      "vocab": 1159,
+      "context": 384,
+      "width": 512,
+      "heads": 8,
+      "layers": 8
+    },
+    "curve": [
+      {
+        "step": 0,
+        "train_batch_loss": null,
+        "validation_loss": {
+          "generate": 3.7419656598236664,
+          "chat": 4.830444992527817
+        },
+        "macro_validation_loss": 4.286205326175741,
+        "supervised_tokens": 0,
+        "elapsed_s": 37.78
+      },
+      {
+        "step": 1,
+        "train_batch_loss": 2.9257731437683105,
+        "validation_loss": {
+          "generate": 3.71940335664791,
+          "chat": 4.82706352002693
+        },
+        "macro_validation_loss": 4.27323343833742,
+        "supervised_tokens": 282,
+        "elapsed_s": 76.45
+      },
+      {
+        "step": 200,
+        "train_batch_loss": 0.4147190451622009,
+        "validation_loss": {
+          "generate": 0.886829047014747,
+          "chat": 1.91748234835538
+        },
+        "macro_validation_loss": 1.4021556976850635,
+        "supervised_tokens": 73588,
+        "elapsed_s": 288.47
+      },
+      {
+        "step": 400,
+        "train_batch_loss": 0.4171839654445648,
+        "validation_loss": {
+          "generate": 0.3829660664995027,
+          "chat": 1.3801597410259825
+        },
+        "macro_validation_loss": 0.8815629037627426,
+        "supervised_tokens": 146179,
+        "elapsed_s": 453.25
+      },
+      {
+        "step": 600,
+        "train_batch_loss": 0.26270657777786255,
+        "validation_loss": {
+          "generate": 0.20460712518340182,
+          "chat": 1.226065639149059
+        },
+        "macro_validation_loss": 0.7153363821662304,
+        "supervised_tokens": 218948,
+        "elapsed_s": 613.78
+      },
+      {
+        "step": 800,
+        "train_batch_loss": 0.5825082063674927,
+        "validation_loss": {
+          "generate": 0.1101016235432934,
+          "chat": 1.1248234916455817
+        },
+        "macro_validation_loss": 0.6174625575944376,
+        "supervised_tokens": 289029,
+        "elapsed_s": 774.26
+      },
+      {
+        "step": 1000,
+        "train_batch_loss": 0.09269808232784271,
+        "validation_loss": {
+          "generate": 0.06323985348828107,
+          "chat": 1.0821765633785363
+        },
+        "macro_validation_loss": 0.5727082084334086,
+        "supervised_tokens": 360554,
+        "elapsed_s": 931.46
+      },
+      {
+        "step": 1200,
+        "train_batch_loss": 0.0561298206448555,
+        "validation_loss": {
+          "generate": 0.04584293972471371,
+          "chat": 1.0973120799209133
+        },
+        "macro_validation_loss": 0.5715775098228135,
+        "supervised_tokens": 428778,
+        "elapsed_s": 1099.91
+      }
+    ],
+    "best": {
+      "step": 1200,
+      "train_batch_loss": 0.0561298206448555,
+      "validation_loss": {
+        "generate": 0.04584293972471371,
+        "chat": 1.0973120799209133
+      },
+      "macro_validation_loss": 0.5715775098228135,
+      "supervised_tokens": 428778,
+      "elapsed_s": 1099.91
+    }
+  },
+  "repeated_baseline": {
+    "checkpoint_sha256": "0c605f45e44df35a147e0914ba742bb92e42557d75509ccc132250cc511f9d58",
+    "literal_mode": null,
+    "legacy_test_sha256": "b62b3e58344aac98f8a2b77d6898d244f663bbc0b9935c4a6a622c3b731d4c38",
+    "external_sha256": "5b9c25f530c2f5591d025adc08af1eda330d346b7e3d8a58e68e1bc2437f4d10",
+    "legacy": {
+      "generate": {
+        "total": 110,
+        "passed": 7,
+        "parser_valid": 32,
+        "vm_completed": 32
+      },
+      "chat": {
+        "total": 21,
+        "passed": 0
+      }
+    },
+    "external": {
+      "chat": {
+        "total": 12,
+        "passed": 0
+      },
+      "generate": {
+        "total": 8,
+        "passed": 0,
+        "parser_valid": 1,
+        "vm_completed": 1
+      }
+    }
+  },
+  "candidate": {
+    "checkpoint_sha256": "53ebeba995e9c553395d2d5599b18198ee5765310d62cfacbd6069cd35cef842",
+    "literal_mode": "uvi-number-slots-v1",
+    "legacy_test_sha256": "7b17a2dfaf3809bce4b333b590711aec16f549bb23110174fd899457884b9d20",
+    "external_sha256": "5b9c25f530c2f5591d025adc08af1eda330d346b7e3d8a58e68e1bc2437f4d10",
+    "legacy": {
+      "generate": {
+        "total": 110,
+        "passed": 96,
+        "parser_valid": 107,
+        "vm_completed": 106
+      },
+      "explain": {
+        "total": 110,
+        "passed": 2
+      },
+      "diagnose": {
+        "total": 92,
+        "passed": 72
+      },
+      "repair": {
+        "total": 92,
+        "passed": 48,
+        "parser_valid": 81,
+        "vm_completed": 81
+      },
+      "optimize": {
+        "total": 19,
+        "passed": 16,
+        "parser_valid": 16,
+        "vm_completed": 16
+      },
+      "chat": {
+        "total": 21,
+        "passed": 0
+      }
+    },
+    "external": {
+      "chat": {
+        "total": 12,
+        "passed": 0
+      },
+      "generate": {
+        "total": 8,
+        "passed": 0
+      }
+    }
+  }
+}
