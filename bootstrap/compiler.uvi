@@ -1,6 +1,6 @@
 @UVI
 @SYNTAX INDENT
-# UVI-B3. Le pilote lit les tableaux boot_* après HALT.
+# UVI-B4. Le pilote lit les tableaux boot_* après HALT.
 *fail ->
     # Les fonctions écrivent dans leur frame. Le tableau global permet
     # de restituer un diagnostic même depuis un parseur récursif.
@@ -410,6 +410,8 @@ DEF emit_expr(pos, limit, minimum, depth) ->
     TAB.PUSH block_kinds -> block
     TAB.PUSH block_patches -> patch_pc
     TAB.PUSH block_starts -> start_pc
+    ~ block == "routine" OR block == "def" ->
+        callable_blocks = callable_blocks + 1
     level = level + 1
     need_body = 1
 
@@ -433,7 +435,14 @@ DEF emit_expr(pos, limit, minimum, depth) ->
         ~ loop_slots > def_first_slot ->
             def_slots = loop_slots
         TAB.SET boot_d -> start_pc -> def_slots
-    *patch_here
+    ~ block == "routine" OR block == "def" ->
+        callable_blocks = callable_blocks - 1
+    ~ block == "admin" ->
+        e_op = "ADMIN_EXIT"
+        *emit
+        admin_active = False
+    || ->
+        *patch_here
     level = level - 1
 
 *condition ->
@@ -814,6 +823,9 @@ DEF emit_expr(pos, limit, minimum, depth) ->
     assignment_handled = 0
     ~ rhs_head == "CALL" ->
         ~ rhs_kind == "W" ->
+            ~ admin_active ->
+                message = "CALL interdit dans @admin"
+                *fail
             call_assignment = 1
             fn_pos = 3
             *call_statement
@@ -875,10 +887,105 @@ DEF emit_expr(pos, limit, minimum, depth) ->
     TAB.GET tokens -> 1 -> e_a
     *emit
 
+*admin_statement ->
+    ~ admin_active OR callable_blocks > 0 ->
+        message = "@admin interdit dans un bloc @admin, une fonction ou une routine"
+        *fail
+    ~ count != 2 ->
+        message = "écrire seulement @admin ->"
+        *fail
+    arrow_at = 1
+    *arrow
+    e_op = "ADMIN_ENTER"
+    *emit
+    admin_active = True
+    block = "admin"
+    start_pc = 0
+    patch_pc = 0
+    *open
+
+*memory_arrows ->
+    first_arrow = 0
+    second_arrow = 0
+    arrow_count = 0
+    mem_at = 1
+    %% mem_at < count ->
+        TAB.GET kinds -> mem_at -> mem_kind
+        TAB.GET tokens -> mem_at -> mem_token
+        ~ mem_kind == "W" AND mem_token == "->" ->
+            arrow_count = arrow_count + 1
+            ~ arrow_count == 1 ->
+                first_arrow = mem_at
+            ~ arrow_count == 2 ->
+                second_arrow = mem_at
+        mem_at = mem_at + 1
+
+*memory_statement ->
+    ~ admin_active == False ->
+        message = "MEM.* requiert un bloc @admin"
+        *fail
+    ~ head != "MEM.ALLOC" AND head != "MEM.READ_U8" AND head != "MEM.WRITE_U8" ->
+        message = "primitive MEM.* inconnue"
+        *fail
+    *memory_arrows
+    ~ head == "MEM.ALLOC" ->
+        last_arg = first_arrow + 1
+        mem_end = last_arg + 1
+        ~ arrow_count != 1 OR mem_end != count ->
+            message = "MEM.ALLOC attend taille -> tampon"
+            *fail
+        name_at = last_arg
+        *read_name
+        buffer_name = name
+        expr_at = 1
+        expr_end = first_arrow
+        *expression
+        e_op = "MEM_ALLOC"
+        e_a = buffer_name
+        *emit
+    || ->
+        ~ arrow_count != 2 OR first_arrow != 2 ->
+            message = "MEM.READ_U8 ou MEM.WRITE_U8 attend tampon -> offset -> résultat ou octet"
+            *fail
+        name_at = 1
+        *read_name
+        buffer_name = name
+        expr_at = first_arrow + 1
+        expr_end = second_arrow
+        *expression
+        last_arg = second_arrow + 1
+        ~ head == "MEM.READ_U8" ->
+            mem_end = last_arg + 1
+            ~ mem_end != count ->
+                message = "MEM.READ_U8 attend une variable de destination"
+                *fail
+            e_op = "MEM_READ_U8"
+            e_a = buffer_name
+            *emit
+            dest_at = last_arg
+            *store
+        || ->
+            expr_at = last_arg
+            expr_end = count
+            *expression
+            e_op = "MEM_WRITE_U8"
+            e_a = buffer_name
+            *emit
+
+*admin_guard ->
+    ~ sigil == "*" OR prefix == "STR." OR prefix == "TAB." OR head == "TAB" ->
+        message = "instruction interdite dans @admin"
+        *fail
+    ~ head == "CALL" OR head == "DEF" OR head == "MODULE" OR head == "EXPORT" OR head == "IMPORT" OR head == "?" ->
+        message = "instruction interdite dans @admin"
+        *fail
+
 *statement ->
     # Choix d’un seul cas avant émission, sans enchaîner des retours de routine.
     STR.SLICE head -> 0 -> 1 -> sigil
     STR.SLICE head -> 0 -> 4 -> prefix
+    ~ admin_active ->
+        *admin_guard
     dispatched = 1
     ~ head == "~" ->
         *condition
@@ -896,6 +1003,12 @@ DEF emit_expr(pos, limit, minimum, depth) ->
         *expression
         e_op = "PRINT"
         *emit
+        dispatched = 1
+    ~ head == "@admin" ->
+        *admin_statement
+        dispatched = 1
+    ~ prefix == "MEM." ->
+        *memory_statement
         dispatched = 1
     ~ head == "@STOP" ->
         ~ count != 1 ->
@@ -1004,6 +1117,8 @@ boot_line = 1
 level = 0
 need_body = 0
 loop_slots = 0
+callable_blocks = 0
+admin_active = False
 e_a = ""
 e_b = ""
 e_c = ""

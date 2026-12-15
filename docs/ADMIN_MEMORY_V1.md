@@ -57,6 +57,12 @@ contrôle sont vérifiées avant exécution. Le marquage seul ne vaut jamais
 autorisation. Sans extension, le format et les opcodes existants restent
 inchangés ; les anciens moteurs ne reconnaissent pas les nouveaux opcodes.
 
+Le [bootstrap UVI-B4](../bootstrap/README.md#tampons-bornés-admin)
+émet le même type de bytecode sans accorder cette autorisation. Dans ce
+sous-ensemble, le bloc doit être déclaré dans la source principale :
+ni les modules ni les sources incluses via le VFS n’introduisent de
+région `@admin`.
+
 ## Mesures
 
     git worktree add --detach /tmp/uvi-vm-base 0409f48

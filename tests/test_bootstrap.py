@@ -241,7 +241,7 @@ def test_line_endings_and_source_positions(images):
     (HEADER + "! " + "- " * 25 + "1", "Ligne 3 : expression trop imbriquée"),
     (HEADER + "! 1 + NOT False", "Ligne 3 : NOT doit précéder"),
     (HEADER + "TAB.GET a 0 -> 1 -> x", "opérandes TAB invalides"),
-    (HEADER + "@admin ->\n    MEM.ALLOC 1 -> t\n", "instruction hors du sous-ensemble"),
+    (HEADER + "MEM.ALLOC 1 -> t\n", r"MEM\.\* requiert un bloc @admin"),
     (HEADER + "DEF f(x,x) ->\n    ! x\n", "Ligne 3 : paramètre déclaré deux fois"),
     (HEADER + "DEF f(x ->\n    ! x\n", "Ligne 3 : virgule ou parenthèse fermante"),
     (HEADER + "DEF f(x,) ->\n    ! x\n", "Ligne 3 : élément attendu après la virgule"),

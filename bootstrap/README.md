@@ -1,4 +1,4 @@
-# UVI-B3 : compilateur UVI écrit en UVI
+# UVI-B4 : compilateur UVI écrit en UVI
 
 Le [source du compilateur](compiler.uvi) analyse le texte, reconnaît les
 blocs, émet les instructions et résout les cibles de sauts. Il s’exécute
@@ -29,7 +29,7 @@ l’API du projet :
 
 Résultat attendu : « Somme correcte », puis « 15 ».
 
-## Le sous-ensemble B3
+## Le sous-ensemble B4
 
 - Deux lignes d’en-tête exactes : @UVI et @SYNTAX INDENT. Blocs de quatre
   espaces et flèche terminale. LF/CRLF, commentaires # et lignes vides.
@@ -52,10 +52,10 @@ Résultat attendu : « Somme correcte », puis « 15 ».
   appels sont autorisés dans les blocs. Les paramètres dupliqués, la
   virgule finale, les définitions imbriquées et les expressions avec
   appels imbriqués ne sont pas pris en charge.
-- Les boucles comptées %, l’IA, le dessin, les accès disque et @admin
-  restent dans le compilateur UVI ordinaire. B3 ajoute un chargement
-  exclusivement VFS sans changer le comportement des modules existants
-  de C0 ni les IDE. Les images B0 à B2 restent utilisables pour leurs
+- Les boucles comptées %, l’IA, le dessin et les accès disque restent
+  dans le compilateur UVI ordinaire. B4 conserve le chargement VFS de
+  B3 et ajoute les tampons bornés `@admin` de la VM, sans changer C0 ou
+  les IDE. Les images B0 à B3 restent utilisables pour leurs
   sous-ensembles respectifs avec `--compiler`.
 
 ### Priorité des expressions
@@ -147,6 +147,32 @@ L’API équivalente est `compile_with(c2, source, vfs=vfs)` puis
 `run_with(c2, bytecode, vfs=vfs)`. Elle utilise uniquement
 `vfs.read_file(nom)` pour les sources virtuelles. Une VM sans résolveur
 ne peut pas exécuter `VFS_MODULE_LOAD`.
+
+### Tampons bornés `@admin`
+
+Le [programme d’exemple](admin_example.uvi) alloue un tampon, écrit un
+octet, puis affiche la valeur lue. Comme dans [@admin V1](../docs/ADMIN_MEMORY_V1.md),
+les tampons sont nommés, bornés et libérés à la sortie du bloc. B4
+compile `MEM.ALLOC`, `MEM.READ_U8` et `MEM.WRITE_U8` avec les
+expressions de son sous-ensemble. Les conditions et boucles `%%` sont
+permises ; pas d’appels, d’imports, de saisie, ni de bloc `@admin` dans
+une fonction, une routine ou un autre bloc `@admin`.
+
+Pour tester avec l’image issue de `verify` :
+
+    python -m bootstrap.uvi_bootstrap compile bootstrap/admin_example.uvi \
+        --compiler /tmp/uvi-c2.json --out /tmp/admin-demo.json
+    python -m bootstrap.uvi_bootstrap run /tmp/admin-demo.json \
+        --compiler /tmp/uvi-c2.json --allow-admin-memory
+
+Sortie attendue : `42`. Sans `--allow-admin-memory`, le second appel
+est refusé avant toute instruction. L’API accepte
+`run_with(c2, program, admin_memory_authorized=True)` uniquement sur
+décision explicite de l’hôte. L’extension `requires_admin_memory`
+décrit le bytecode et n’accorde aucun droit. Ni une image de
+compilateur, ni une source chargée par `MODULE` ou incluse par
+`IMPORT` ne peut apporter un bloc `@admin` dans B4. Le compilateur
+n’exécute pas les primitives qu’il émet.
 
 Le pilote peut refuser un source au-delà de 64 Kio, au-delà de 20 000
 instructions émises ou après dépassement du budget de pas. La VM de

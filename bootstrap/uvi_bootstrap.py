@@ -1,4 +1,4 @@
-"""Non-privileged bytecode packaging and bootstrap driver for UVI-B3.
+"""Non-privileged bytecode packaging and bootstrap driver for UVI-B4.
 
 Only seed() uses the Python frontend. compile_with() hands the entire source
 to the UVI compiler in the VM. It only validates and packages its output.
@@ -9,6 +9,8 @@ import argparse
 from hashlib import sha256
 import json
 from pathlib import Path
+
+import uvi_memory
 
 from uvi_engine import (
     BytecodeError, InMemoryVFS, UVIBytecodeCompilerV2, UVILexer, UVIParser,
@@ -57,7 +59,7 @@ def _bounded_int(value, limit):
     return type(value) is int and 0 <= value < limit
 
 
-def _operands(op, a, b, c, d, count, allow_include):
+def _operands(op, a, b, c, d, count, allow_include, allow_admin):
     if op == "DEF_REG":
         if (_name(a) and type(b) is list and len(b) < MAX_INSTRUCTIONS
                 and all(_name(param) for param in b) and len(set(b)) == len(b)
@@ -68,6 +70,11 @@ def _operands(op, a, b, c, d, count, allow_include):
         return [a, b, c]
     if c != "" or d != "":
         raise BootstrapError(f"Instruction émise invalide : {op!r}.")
+    if allow_admin and b == "":
+        if op in {"ADMIN_ENTER", "ADMIN_EXIT"} and a == "":
+            return []
+        if op in {"MEM_ALLOC", "MEM_READ_U8", "MEM_WRITE_U8"} and uvi_memory.is_buffer_name(a):
+            return [a]
     if op == "MODULE_GET" and _name(a) and _name(b):
         return [a, b]
     if op == "VFS_MODULE_LOAD" and (a == "" or _name(a)) and b == "":
@@ -99,7 +106,19 @@ def _operands(op, a, b, c, d, count, allow_include):
     raise BootstrapError(f"Instruction émise invalide : {op!r}.")
 
 
-def package(variables: dict, *, allow_include=False) -> dict:
+def _program(instructions):
+    program = {"bytecode_version": "1.0", "instructions": instructions}
+    if any(ins["opcode"] in uvi_memory.ADMIN_OPS for ins in instructions):
+        try:
+            uvi_memory.validate_admin_bytecode(instructions)
+        except uvi_memory.AdminMemoryError as exc:
+            raise BootstrapError(f"{exc.code} : {exc}") from exc
+        # Un marqueur de format, pas une autorisation d’exécution.
+        program["requires_admin_memory"] = True
+    return program
+
+
+def package(variables: dict, *, allow_include=False, allow_admin=False) -> dict:
     """The UVI compiler determines opcodes, values, resolved PC targets and lines."""
     names = ("boot_ops", "boot_a", "boot_b", "boot_c", "boot_d", "boot_lines")
     columns = [variables.get(name) for name in names]
@@ -117,18 +136,23 @@ def package(variables: dict, *, allow_include=False) -> dict:
     for op, a, b, c, d, line in zip(*columns):
         if type(op) is not str or type(line) is not int or not 0 <= line <= MAX_SOURCE:
             raise BootstrapError("Opcode ou position source émis invalide.")
-        instructions.append({"opcode": op, "operands": _operands(op, a, b, c, d, count, allow_include), "line": line})
+        operands = _operands(op, a, b, c, d, count, allow_include, allow_admin)
+        instructions.append({"opcode": op, "operands": operands, "line": line})
     if instructions[-1]["opcode"] != "HALT":
         raise BootstrapError("HALT final manquant.")
-    return {"bytecode_version": "1.0", "instructions": instructions}
+    return _program(instructions)
 
 
-def validate_image(image):
+def validate_image(image, *, allow_admin=False):
+    """Check a compiler image (default) or program envelope, never grant rights."""
     if type(image) is not dict:
         raise BootstrapError("Image de compilateur invalide.")
     instructions = image.get("instructions")
     if type(instructions) is not list or not 1 <= len(instructions) <= MAX_INSTRUCTIONS:
         raise BootstrapError("Image de compilateur invalide.")
+    if "requires_admin_memory" in image and (
+            not allow_admin or image["requires_admin_memory"] is not True):
+        raise BootstrapError("Extension @admin invalide pour cette image.")
     if image.get("bytecode_version") != "1.0":
         raise BootstrapError("Version de l’image de compilateur invalide.")
     table = {key: [] for key in ("boot_ops", "boot_a", "boot_b", "boot_c", "boot_d", "boot_lines")}
@@ -154,7 +178,7 @@ def validate_image(image):
         for key, value in zip(("boot_a", "boot_b", "boot_c", "boot_d"), padded):
             table[key].append(value)
         table["boot_lines"].append(instruction.get("line"))
-    validated = package(table)
+    validated = package(table, allow_admin=allow_admin)
     if validated != image:
         raise BootstrapError("Image de compilateur invalide.")
     return validated
@@ -167,9 +191,9 @@ def _source_size(source: str) -> int:
         raise BootstrapError("Source UVI non encodable en UTF-8.") from exc
 
 
-def _compile_unit(compiler: dict, source: str) -> dict:
+def _compile_unit(compiler: dict, source: str, *, root=False) -> dict:
     if _source_size(source) > MAX_SOURCE:
-        raise BootstrapError("Source UVI-B3 trop grande (64 Kio maximum).")
+        raise BootstrapError("Source UVI-B4 trop grande (64 Kio maximum).")
     available = True
 
     def input_source(name):
@@ -200,7 +224,10 @@ def _compile_unit(compiler: dict, source: str) -> dict:
         raise BootstrapError(f"Ligne {result.variables.get('boot_line')} : {result.variables['boot_error']}.")
     if available or result.variables.get("boot_error") != "" or result.variables.get("boot_line") != 0:
         raise BootstrapError("Le compilateur UVI n’a pas signalé une compilation complète.")
-    return package(result.variables, allow_include=True)
+    program = package(result.variables, allow_include=True, allow_admin=True)
+    if not root and program.get("requires_admin_memory"):
+        raise BootstrapError("@admin doit être déclaré dans la source principale, pas dans une dépendance VFS.")
+    return program
 
 
 def _no_compiler_modules(name, source):
@@ -302,11 +329,11 @@ class _VirtualSources:
             elif op in {"LOCAL_LOAD", "LOCAL_STORE"}:
                 args[0] += offset
             result.append({**original, "operands": args})
-        return {"bytecode_version": "1.0", "instructions": result}
+        return _program(result)
 
 
 def compile_with(compiler: dict, source: str, *, vfs=None) -> dict:
-    unit = _compile_unit(compiler, source)
+    unit = _compile_unit(compiler, source, root=True)
     if not any(i["opcode"] == "BOOT_INCLUDE" for i in unit["instructions"]):
         return unit
     return _VirtualSources(compiler, vfs).link(unit)
@@ -314,9 +341,10 @@ def compile_with(compiler: dict, source: str, *, vfs=None) -> dict:
 
 def run_with(compiler: dict, program: dict, *, vfs=None, **vm_options):
     """Run B3 bytecode with no implicit filesystem resolver or Python frontend."""
+    validated = validate_image(program, allow_admin=True)
     sources = _VirtualSources(compiler, vfs)
     vm = UVIVirtualMachine(vfs=sources.vfs, virtual_source_compiler=sources.module, **vm_options)
-    return vm.run(validate_image(program))
+    return vm.run(validated)
 
 
 def _manifest(path):
@@ -354,11 +382,13 @@ def main(argv=None):
     mode = cli.add_subparsers(dest="command", required=True)
     check = mode.add_parser("verify", help="Vérifier C0 → C1 → C2 → C3.")
     check.add_argument("--out", type=Path, help="Enregistrer le compilateur C2 vérifié.")
-    compile_cmd = mode.add_parser("compile", help="Compiler un source UVI-B3.")
+    compile_cmd = mode.add_parser("compile", help="Compiler un source UVI-B4.")
     compile_cmd.add_argument("source", type=Path)
     compile_cmd.add_argument("--out", type=Path, required=True)
     run_cmd = mode.add_parser("run", help="Exécuter le bytecode avec des modules VFS.")
     run_cmd.add_argument("program", type=Path)
+    run_cmd.add_argument("--allow-admin-memory", action="store_true",
+                         help="Autoriser les tampons @admin pour cette exécution seulement.")
     for command in (compile_cmd, run_cmd):
         command.add_argument("--compiler", type=Path, help="Image C2 issue de verify (sans C0).")
         command.add_argument("--vfs", type=Path, help="Manifeste JSON nom de source → texte UVI.")
@@ -381,11 +411,12 @@ def main(argv=None):
                 options.out.write_bytes(canonical(result))
             else:
                 program = json.loads(options.program.read_text(encoding="utf-8"))
-                result = run_with(compiler, program, vfs=vfs, print_fn=print)
+                result = run_with(compiler, program, vfs=vfs, print_fn=print,
+                                  admin_memory_authorized=options.allow_admin_memory)
                 if result.trapped:
                     raise BootstrapError(f"{result.trapped} : {result.trap_message}")
     except (BootstrapError, ValueError, TypeError, KeyError, OSError) as exc:
-        cli.exit(1, f"UVI-B3 : {exc}\n")
+        cli.exit(1, f"UVI-B4 : {exc}\n")
     return 0
 
 

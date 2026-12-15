@@ -15,9 +15,9 @@ nouvel hôte doit pouvoir les intégrer sans copier l’IDE.
    les expressions composées avec priorités et court-circuit. Maintenir
    le point fixe C2 = C3 et un corpus indépendant comparé à C0. B3
    ajoute MODULE/EXPORT et les inclusions IMPORT via le VFS,
-   sans confondre module isolé et inclusion dans la portée. Ajouter
-   @admin seulement après avoir vérifié que la compilation n’accorde
-   aucun droit et que les modules n’héritent pas de l’autorisation.
+   sans confondre module isolé et inclusion dans la portée. B4 compile
+   @admin sans accorder de droit, en excluant les dépendances VFS.
+   Conserver ce cloisonnement lorsque le sous-ensemble s’élargit.
 3. **Diagnostics et syntaxe.** Partager un diagnostic structuré avec
    code stable, fichier, ligne, colonne et, quand connu, intervalle.
    Partir des erreurs d’indentation et des fins de bloc avant d’unifier
@@ -39,4 +39,4 @@ nouvel hôte doit pouvoir les intégrer sans copier l’IDE.
    autorisation ponctuelle, pas d’adresse ni d’appel système natif.
 
 La [RFC de départ](RFC_UVI_INDENT_MEM_BOOTSTRAP.md) et le
-[bootstrap B3](../bootstrap/README.md) décrivent ce qui est déjà livré.
+[bootstrap B4](../bootstrap/README.md) décrivent ce qui est déjà livré.
