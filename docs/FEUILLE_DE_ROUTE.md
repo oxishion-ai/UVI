@@ -35,10 +35,10 @@ nouvel hôte doit pouvoir les intégrer sans copier l’IDE.
    portables avec des droits indépendants et des diagnostics stables.
    Pas de dépendance Tkinter/Kivy dans le
    moteur ni d’accès au système par défaut dans la bibliothèque.
-5. **Mémoire et vitesse.** Mesurer avant de modifier la représentation.
-   Comparer les slots contigus aux dictionnaires de frames sur appels,
-   boucles et tableaux, débogueur compris. Ne spécialiser des valeurs
-   que si les tests préservent portée, erreurs et limites. Traiter
+5. **Mémoire et vitesse.** Un [banc de frames](PERF_VM_FRAMES.md) compare
+   les dictionnaires, les métadonnées fixes et les compteurs denses sur
+   appels, boucles et tableaux, débogueur compris. Ne spécialiser des
+   valeurs que si les tests préservent portée, erreurs et limites. Traiter
    séparément les garanties @admin : mémoire bornée, durée de vie,
    autorisation ponctuelle, pas d’adresse ni d’appel système natif.
 
