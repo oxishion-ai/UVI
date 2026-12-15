@@ -562,3 +562,29 @@ def test_legacy_truthy_disabled_uses_python_bool():
     vm = U.UVIVirtualMachine(vfs=U.InMemoryVFS(), legacy_truthy=False)
     result = vm.run(compile_src('~ "False" -> ! "yes" || ! "no"'))
     assert result.output == ["yes"]  # bool("False") est True en Python
+
+
+def test_operandless_instructions_accept_omitted_and_empty_operands():
+    results = []
+    for no_operands in ({}, {"operands": []}):
+        program = {
+            "bytecode_version": "1.0",
+            "instructions": [
+                {"opcode": "PUSH_CONST", "operands": [7], "line": 1},
+                {"opcode": "PRINT", "line": 2, **no_operands},
+                {"opcode": "HALT", **no_operands},
+            ],
+        }
+        vm = fresh_vm(profile=True)
+        vm.debugger = U.UVIDebugger()
+        vm.debugger.set_breakpoint(2)
+        with pytest.raises(U.UVIDebugPause) as caught:
+            vm.run(program)
+        assert caught.value.pause_result.line == 2
+
+        result = fresh_vm(profile=True).run(program)
+        assert result.trapped is None
+        assert [str(x) for x in result.output] == ["7"]
+        assert result.profile_data["opcode_counts"] == {"PUSH_CONST": 1, "PRINT": 1, "HALT": 1}
+        results.append(result)
+    assert results[0] == results[1]

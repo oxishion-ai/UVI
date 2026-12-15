@@ -2781,7 +2781,10 @@ class UVIVirtualMachine:
                     raise UVIRuntimeTrap("RUNAWAY", "Trop d'instructions exécutées.")
                 instr = instrs[pc]
                 op = instr["opcode"]
-                ops = instr.get("operands", [])
+                # Le défaut est évalué même si "operands" existe. Une
+                # liste vide allouerait donc un objet à chaque instruction.
+                # La VM ne modifie jamais les opérandes ; le tuple est partagé.
+                ops = instr.get("operands", ())
                 if self._profile_enabled:
                     self._profile_opcode_counts[op] = self._profile_opcode_counts.get(op, 0) + 1
 
