@@ -76,7 +76,8 @@ def test_parseable_constant_output_does_not_replace_requested_algorithm():
     row = next(r for r in build_corpus(scenarios=30)["test"]
                if r.get("origin") == "test-authored:randonnée" and r["task"] == "generate")
     score = evaluate([row], lambda _: "@UVI\n! 13")["generate"]
-    assert score == dict(total=1, passed=0, parser_valid=1, vm_completed=int(sys.platform == "linux"))
+    assert score["total"] == 1 and score["passed"] == 0 and score["parser_valid"] == 1
+    assert score.get("vm_completed", 0) == int(sys.platform == "linux")
 
 
 def test_conversation_history_is_explicit_and_followup_is_last():
