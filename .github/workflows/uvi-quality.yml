@@ -1,0 +1,32 @@
+name: Qualité UVI
+
+on:
+  push:
+    branches: [main, uvi/indent-opt-in, uvi/v7-dev]
+  pull_request:
+    branches: [main, uvi/indent-opt-in, uvi/v7-dev]
+
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    name: Tests, bootstrap et mesures VM
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      PIP_DISABLE_PIP_VERSION_CHECK: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - name: Récupérer le dépôt
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Préparer Python et Tk (sans écran)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-tk python3-venv
+          /usr/bin/python3 -m venv .venv
+          .venv/bin/python -m pip install -r requirements-dev.txt
+      - name: Relancer la suite, les écarts connus, le bootstrap et le banc
+        run: .venv/bin/python scripts/check_uvi.py --benchmark 5

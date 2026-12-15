@@ -37,3 +37,10 @@ Ces écarts documentent les profils **par défaut**. Certains appels
 de l’IDE harmonisent déjà les plafonds. Ne pas supprimer un XFAIL
 pour obtenir un signal vert : corriger l’écart, puis rendre son test
 normal et retirer son entrée du registre dans le même commit.
+
+## GitHub Actions
+
+Le workflow [Qualité UVI](../.github/workflows/uvi-quality.yml) rejoue
+le contrôle sur Linux lors des push et des pull requests des branches
+ciblées. Il utilise cinq répétitions pour les mesures indicatives
+et ne change pas le workflow de compilation Android.
