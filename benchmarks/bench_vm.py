@@ -61,7 +61,9 @@ def run_vm(module, bytecode, expected, *, debug):
     if bytecode.get("requires_admin_memory") is True:
         vm = module.UVIVirtualMachine(admin_memory_authorized=True)
     else:
-        vm = module.UVIVirtualMachine()
+        # Le scénario historique remplit un tableau de 4 000 éléments.
+        # Fixer le budget des deux côtés pour comparer la VM, pas les profils.
+        vm = module.UVIVirtualMachine(max_array_size=4_000)
     if debug:
         vm.debugger = module.UVIDebugger()
     result = vm.run(bytecode)

@@ -4,8 +4,10 @@ from xml.etree import ElementTree as ET
 from scripts import check_uvi
 
 
-def report(tmp_path, *, extra=(), missing=(), duplicate=()):
+def report(tmp_path, *, extra=(), missing=(), duplicate=(), passing=True):
     suite = ET.Element("testsuite")
+    if passing:
+        ET.SubElement(suite, "testcase", classname="tests.synthetic", name="test_passed")
     for key, reason in [
         *((item, "pytest.xfail") for item in sorted(check_uvi.KNOWN_XFAILS - set(missing))),
         *((item, "pytest.xfail") for item in duplicate),
@@ -33,8 +35,9 @@ def test_unlisted_skip_and_unlisted_expected_failure_are_red(tmp_path):
     assert "test_masked" in issues[1]
 
 
-def test_stale_and_duplicate_entries_are_red(tmp_path):
-    first, second, *_ = sorted(check_uvi.KNOWN_XFAILS)
+def test_stale_and_duplicate_entries_are_red(tmp_path, monkeypatch):
+    first, second = "tests.synthetic::test_missing", "tests.synthetic::test_repeated"
+    monkeypatch.setattr(check_uvi, "KNOWN_XFAILS", frozenset({first, second}))
     issues = check_uvi.audit(report(tmp_path, missing=[first], duplicate=[second]))
     assert len(issues) == 2
     assert first in issues[0]
@@ -42,5 +45,5 @@ def test_stale_and_duplicate_entries_are_red(tmp_path):
 
 
 def test_empty_report_is_not_green(tmp_path):
-    empty = report(tmp_path, missing=check_uvi.KNOWN_XFAILS)
+    empty = report(tmp_path, missing=check_uvi.KNOWN_XFAILS, passing=False)
     assert check_uvi.audit(empty) == ["Le rapport ne contient aucun test."]

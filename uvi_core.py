@@ -2924,24 +2924,16 @@ class UVIIDE:
         lignes = code.split("\n")
         self.log("=== COMPARAISON DES DEUX MOTEURS ===", "sys")
         hote = HeadlessHost()
-        moteur = UVIEngine(hote, InMemoryVFS())
+        moteur = UVIEngine(hote, InMemoryVFS(), limits=self.engine.limits)
         try:
             moteur.run_sequence(list(lignes))
             sortie_tw, erreurs_tw = list(hote.sortie), list(hote.erreurs)
         except Exception as e:
             sortie_tw, erreurs_tw = [], ["exception : %s" % e]
         try:
-            # max_string_length/max_call_depth/max_array_size alignés sur
-            # les plafonds du tree-walker (MAX_STRING_LENGTH/MAX_CALL_DEPTH/
-            # MAX_ARRAY_SIZE) -- sans ça, cette comparaison même ne peut pas
-            # détecter une divergence causée par ces plafonds, puisqu'elle
-            # donnerait alors à chaque moteur une limite différente (voir
-            # le même correctif dans run_script_vm).
             resultat = compile_and_run(list(lignes), self.engine.parser,
                                        UVIBytecodeCompilerV2(), vfs=InMemoryVFS(),
-                                       max_string_length=MAX_STRING_LENGTH,
-                                       max_call_depth=MAX_CALL_DEPTH,
-                                       max_array_size=MAX_ARRAY_SIZE)
+                                       limits=moteur.limits)
             sortie_vm = [str(x) for x in resultat.output]
             trap = resultat.trapped
         except Exception as e:
@@ -6544,22 +6536,7 @@ class UVIIDE:
             draw_fn=self.canvas_draw,
             key_down_fn=self.key_is_down,
             key_pressed_fn=self.key_was_pressed,
-            # Sans ces trois kwargs, la VM retombe sur ses défauts de classe
-            # (max_string_length=1 000 000, max_call_depth=100,
-            # max_array_size=10 000) -- très au-dessus des plafonds du
-            # tree-walker (MAX_STRING_LENGTH=10 000, MAX_CALL_DEPTH=50,
-            # MAX_ARRAY_SIZE=1 000, voir plus haut dans ce fichier). Un même
-            # script pouvait donc dépasser silencieusement la limite dans
-            # UN moteur mais pas l'autre -- exactement le genre d'écart que
-            # _lancer_tests (onglet TESTS) est censé détecter, sauf que
-            # cette divergence-là ne se manifeste que sur un script qui
-            # pousse délibérément une chaîne/récursion/tableau au-delà du
-            # plafond, donc rarement rencontrée par hasard. Faire pointer
-            # les deux moteurs vers LES MÊMES constantes élimine la dérive,
-            # plutôt que de la corriger une fois constatée.
-            max_string_length=MAX_STRING_LENGTH,
-            max_call_depth=MAX_CALL_DEPTH,
-            max_array_size=MAX_ARRAY_SIZE,
+            limits=self.engine.limits,
         )
 
         # BUGFIX (gel de l'IDE, + deadlock sur ?INPUT) : vm.run() était

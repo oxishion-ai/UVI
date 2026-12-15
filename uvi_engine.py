@@ -1897,13 +1897,26 @@ Limites connues (documentées plutôt que masquées) :
 
 
 
-# ---------------------------------------------------------------------------
-# Constantes par défaut (alignées sur Uvi_08-1-2.py). Un appelant qui a
-# accès aux vraies constantes du moteur principal doit les passer au
-# constructeur plutôt que de dépendre de ces valeurs par défaut.
-# ---------------------------------------------------------------------------
-DEFAULT_MAX_ARRAY_SIZE = 10_000
-DEFAULT_MAX_STRING_LENGTH = 1_000_000
+@dataclass(frozen=True, slots=True)
+class UVIResourceLimits:
+    """Shared limits for table entries, string characters and active calls."""
+
+    max_array_size: int = 1_000
+    max_string_length: int = 10_000
+    max_call_depth: int = 50
+
+    def __post_init__(self):
+        for name in ("max_array_size", "max_string_length", "max_call_depth"):
+            value = getattr(self, name)
+            if type(value) is not int or value < 0:
+                raise ValueError(f"{name} doit être un entier positif ou nul.")
+
+
+DEFAULT_RESOURCE_LIMITS = UVIResourceLimits()
+LEGACY_VM_LIMITS = UVIResourceLimits(max_array_size=10_000, max_string_length=1_000_000, max_call_depth=100)
+DEFAULT_MAX_ARRAY_SIZE = DEFAULT_RESOURCE_LIMITS.max_array_size
+DEFAULT_MAX_STRING_LENGTH = DEFAULT_RESOURCE_LIMITS.max_string_length
+DEFAULT_MAX_CALL_DEPTH = DEFAULT_RESOURCE_LIMITS.max_call_depth
 DEFAULT_MAX_LOOP_ITERATIONS = 10_000
 DEFAULT_MAX_STEPS = 2_000_000
 
@@ -2053,6 +2066,18 @@ class UVIRuntimeTrap(Exception):
         super().__init__(f"[{code}] {self.message}")
 
 
+def _bounded_split(text, separator, max_size):
+    # Limiter Python à un seul élément au-delà du budget et refuser le
+    # résultat entier, plutôt que d’allouer puis tronquer un grand tableau.
+    if separator:
+        items = text.split(separator, max_size)
+        if len(items) <= max_size:
+            return items
+    elif len(text) <= max_size:
+        return list(text)
+    raise UVIRuntimeTrap("ARRAY_FULL", "Tableau trop grand.")
+
+
 @dataclass
 class Frame:
     locals: Dict[str, Any] = field(default_factory=dict)
@@ -2120,12 +2145,13 @@ class UVIVirtualMachine:
         key_down_fn: Optional[Callable[[str], bool]] = None,
         key_pressed_fn: Optional[Callable[[str], bool]] = None,
         legacy_truthy: bool = True,
-        max_call_depth: int = 100,
-        max_array_size: int = DEFAULT_MAX_ARRAY_SIZE,
-        max_string_length: int = DEFAULT_MAX_STRING_LENGTH,
+        max_call_depth: Optional[int] = None,
+        max_array_size: Optional[int] = None,
+        max_string_length: Optional[int] = None,
         max_steps: int = DEFAULT_MAX_STEPS,
         profile: bool = False,
         *,
+        limits: UVIResourceLimits = DEFAULT_RESOURCE_LIMITS,
         admin_memory_authorized: bool = False,
         admin_memory_bytes: int = uvi_memory.DEFAULT_ADMIN_BYTES,
         virtual_source_compiler: Optional[Callable[[str, str], dict]] = None,
@@ -2140,9 +2166,16 @@ class UVIVirtualMachine:
         self._key_down_fn = key_down_fn
         self._key_pressed_fn = key_pressed_fn
         self.legacy_truthy = legacy_truthy
-        self.max_call_depth = max_call_depth
-        self.max_array_size = max_array_size
-        self.max_string_length = max_string_length
+        if max_call_depth is not None or max_array_size is not None or max_string_length is not None:
+            limits = UVIResourceLimits(
+                max_call_depth=limits.max_call_depth if max_call_depth is None else max_call_depth,
+                max_array_size=limits.max_array_size if max_array_size is None else max_array_size,
+                max_string_length=limits.max_string_length if max_string_length is None else max_string_length,
+            )
+        self.limits = limits
+        self.max_call_depth = limits.max_call_depth
+        self.max_array_size = limits.max_array_size
+        self.max_string_length = limits.max_string_length
         self.max_steps = max_steps
         self._profile_enabled = profile
         if type(admin_memory_bytes) is not int or not 1 <= admin_memory_bytes <= uvi_memory.MAX_ADMIN_BYTES:
@@ -2339,7 +2372,7 @@ class UVIVirtualMachine:
             return nom_fic
         return None
 
-    def _load_module(self, nom_fic: str, alias: str, *, virtual: bool = False) -> Optional["VMModule"]:
+    def _load_module(self, nom_fic: str, alias: str, *, virtual: bool = False, parent_depth: int = 0) -> Optional["VMModule"]:
         """Charge nom_fic dans un VMModule nommé alias, en compilant et
         exécutant son contenu dans une VM ENFANT complètement séparée
         (voir docstring de VMModule pour la justification de ce choix
@@ -2454,7 +2487,7 @@ class UVIVirtualMachine:
         # session de débogage. Détecté empiriquement en testant
         # resume_after_pause à travers plusieurs tentatives successives.
         try:
-            result = vm_enfant.run(bytecode)
+            result = vm_enfant.run(bytecode, _parent_depth=parent_depth)
         finally:
             self.loading_modules.discard(source_id)
 
@@ -2466,7 +2499,7 @@ class UVIVirtualMachine:
         self.modules[alias] = module
         return module
 
-    def _call_module_function(self, module: "VMModule", nom_func: str, arg_values: list):
+    def _call_module_function(self, module: "VMModule", nom_func: str, arg_values: list, parent_depth: int):
         """Appelle la fonction DEF nom_func, exportée par module, avec
         arg_values déjà évalués (dans le scope de L'APPELANT, avant
         cette méthode -- voir CALL_MODULE_FUNC dans run()).
@@ -2517,7 +2550,8 @@ class UVIVirtualMachine:
         if depth is not None:
             depth[0] += 1
         try:
-            result = vm_module.run(module.bytecode, start_pc=entry_idx, call_stack_pcs_init=[sentinel_pc])
+            result = vm_module.run(module.bytecode, start_pc=entry_idx,
+                                   call_stack_pcs_init=[sentinel_pc], _parent_depth=parent_depth)
             if result.trapped:
                 raise UVIRuntimeTrap(result.trapped, result.trap_message or f"Erreur dans '{module.alias}::{nom_func}'.")
             # RET a fait self.stack.append(ret_val) juste avant de
@@ -2575,7 +2609,7 @@ class UVIVirtualMachine:
             # passer par TO_STR avant de pouvoir être concaténée à du
             # texte (BINOP ADD sur str+int lève TypeError, déjà vérifié
             # empiriquement pour le tout premier bug de cette session).
-            return str(args[0])
+            return self._clamp_string(str(args[0]))
         if name == "STR_UPPER":
             return str(args[0]).upper()
         if name == "STR_LOWER":
@@ -2584,7 +2618,7 @@ class UVIVirtualMachine:
             return str(args[0]).strip()
         if name == "STR_SPLIT":
             texte, sep = str(args[0]), str(args[1])
-            return texte.split(sep) if sep else list(texte)
+            return _bounded_split(texte, sep, self.max_array_size)
         if name == "STR_JOIN":
             arr, sep = args[0], str(args[1])
             if not isinstance(arr, list):
@@ -2827,7 +2861,8 @@ class UVIVirtualMachine:
 
     # -- boucle principale ----------------------------------------------
 
-    def run(self, bytecode: dict, start_pc: int = 0, call_stack_pcs_init: Optional[List[int]] = None) -> VMResult:
+    def run(self, bytecode: dict, start_pc: int = 0, call_stack_pcs_init: Optional[List[int]] = None,
+            *, _parent_depth: int = 0) -> VMResult:
         """start_pc/call_stack_pcs_init : AJOUT de cette session, pour le
         système de modules (CALL_MODULE_FUNC) -- une fonction exportée
         d'un module doit reprendre l'exécution à son entry_idx dans LE
@@ -2854,6 +2889,7 @@ class UVIVirtualMachine:
         pc = start_pc
         steps = 0
         call_stack_pcs: List[int] = list(call_stack_pcs_init) if call_stack_pcs_init else []
+        local_call_limit = self.max_call_depth - _parent_depth
         trapped_code: Optional[str] = None
         trapped_msg: Optional[str] = None
         # Débogueur (ajout de cette session) : -1 = valeur impossible
@@ -3087,8 +3123,8 @@ class UVIVirtualMachine:
                     params, entry_idx, meta = self.functions[nom]
                     if argc != len(params):
                         raise UVIRuntimeTrap("WRONG_ARG_COUNT", nom)
-                    if len(call_stack_pcs) > self.max_call_depth:
-                        raise UVIRuntimeTrap("MAX_RECURSION")
+                    if len(call_stack_pcs) >= local_call_limit:
+                        raise UVIRuntimeTrap("MAX_RECURSION", "Récursion maximale atteinte.")
                     if self._profile_enabled:
                         cle = f"DEF:{nom}"
                         self._profile_call_counts[cle] = self._profile_call_counts.get(cle, 0) + 1
@@ -3119,8 +3155,8 @@ class UVIVirtualMachine:
                     # complète dans OpcodeV1.CALL_ROUTINE et
                     # _compile_node/RoutineDefNode ci-dessus. On empile
                     # seulement le PC de retour, jamais frame_stack.
-                    if len(call_stack_pcs) > self.max_call_depth:
-                        raise UVIRuntimeTrap("MAX_RECURSION")
+                    if len(call_stack_pcs) >= local_call_limit:
+                        raise UVIRuntimeTrap("MAX_RECURSION", "Récursion maximale atteinte.")
                     if self._profile_enabled:
                         cle = f"ROUTINE:{nom}"
                         self._profile_call_counts[cle] = self._profile_call_counts.get(cle, 0) + 1
@@ -3150,7 +3186,8 @@ class UVIVirtualMachine:
                     nom_fic = str(self.stack.pop()).strip()
                     alias = ops[0]
                     self._current_steps_hint = steps
-                    self._load_module(nom_fic, alias, virtual=op == "VFS_MODULE_LOAD")
+                    self._load_module(nom_fic, alias, virtual=op == "VFS_MODULE_LOAD",
+                                      parent_depth=_parent_depth + len(call_stack_pcs))
                 elif op == "EXPORT_NAME":
                     # EXPORT nom : nom (ops[0]) doit exister comme
                     # variable (current_frame.locals -- au niveau racine
@@ -3206,12 +3243,14 @@ class UVIVirtualMachine:
                             "NOT_A_FUNCTION",
                             f"'{alias}::{nom_func}' est une routine, pas une fonction (CALL attend une fonction DEF)."
                         )
-                    if len(call_stack_pcs) > self.max_call_depth:
-                        raise UVIRuntimeTrap("MAX_RECURSION")
+                    if len(call_stack_pcs) >= local_call_limit:
+                        raise UVIRuntimeTrap("MAX_RECURSION", "Récursion maximale atteinte.")
                     if self._profile_enabled:
                         cle = f"DEF:{alias}::{nom_func}"
                         self._profile_call_counts[cle] = self._profile_call_counts.get(cle, 0) + 1
-                    ret_val = self._call_module_function(module, nom_func, arg_values)
+                    ret_val = self._call_module_function(
+                        module, nom_func, arg_values, _parent_depth + len(call_stack_pcs)
+                    )
                     self.stack.append(ret_val)
                 elif op == "TRAP":
                     raise UVIRuntimeTrap(ops[0])
@@ -4685,13 +4724,13 @@ SAFE_COMPARATORS = {
 }
 
 MAX_LOOP_ITERATIONS = 10000
-MAX_CALL_DEPTH = 50
+MAX_CALL_DEPTH = DEFAULT_MAX_CALL_DEPTH
 MAX_FUNCTION_CALLS = 5000
 MAX_DISPLAY_LENGTH = 300
 MAX_CONSOLE_LINES = 2000
-MAX_STRING_LENGTH = 10000
+MAX_STRING_LENGTH = DEFAULT_MAX_STRING_LENGTH
 MAX_MEMORY_BYTES = 500000
-MAX_ARRAY_SIZE = 1000
+MAX_ARRAY_SIZE = DEFAULT_MAX_ARRAY_SIZE
 
 # URL du serveur vLLM distant servant Shion, lue depuis la variable
 # d'environnement SHION_SERVER_URL (repli sur localhost:8000 si absente —
@@ -5900,6 +5939,14 @@ class SafeEvalZeroDivision(SafeEvalError):
 
 
 class SafeEval:
+    def __init__(self, *, max_string_length=DEFAULT_MAX_STRING_LENGTH):
+        self.max_string_length = max_string_length
+
+    def clamp_string(self, value):
+        if isinstance(value, str) and len(value) > self.max_string_length:
+            return value[:self.max_string_length]
+        return value
+
     def _replace_bools(self, s: str) -> str:
         parts = str(s).split('"')
         for i in range(0, len(parts), 2):
@@ -5937,9 +5984,9 @@ class SafeEval:
 
     def _eval(self, node, variables):
         if isinstance(node, ast.Constant):
-            return node.value
+            return self.clamp_string(node.value)
         if isinstance(node, ast.Name):
-            return variables.get(node.id, "")
+            return self.clamp_string(variables.get(node.id, ""))
         if isinstance(node, ast.BinOp):
             left = self._eval(node.left, variables)
             right = self._eval(node.right, variables)
@@ -5953,21 +6000,16 @@ class SafeEval:
                     # celui de ▶ EXÉCUTER) bloque le processus sans lever
                     # la moindre exception, tout comme côté VM. Et c'est
                     # même le chemin le PLUS exposé des deux : c'est le
-                    # moteur que les scripts réels (RPG, Pac-Man) utilisent
-                    # en pratique, pas la VM bytecode. Seuil MAX_STRING_LENGTH
-                    # (constante déjà utilisée pour la troncature de
-                    # chaînes dans CE moteur spécifiquement, ligne ~4521
-                    # et suivantes) plutôt que self.max_string_length
-                    # (VM) : SafeEval n'a aucun état d'instance, pas
-                    # d'attribut self à référencer.
+                    # moteur que les scripts réels utilisent. Le
+                    # même profil borne cette estimation dans les deux moteurs.
                     if left != 0:
                         import math
                         chiffres_estimes = abs(right) * math.log10(abs(left))
-                        if chiffres_estimes > MAX_STRING_LENGTH:
+                        if chiffres_estimes > self.max_string_length:
                             raise SafeEvalError(
                                 f"Résultat de puissance trop grand (~{int(chiffres_estimes)} chiffres estimés)."
                             )
-                return op(left, right)
+                return self.clamp_string(op(left, right))
         if isinstance(node, ast.Compare):
             left = self._eval(node.left, variables)
             for cmp_op, comparator in zip(node.ops, node.comparators):
@@ -7337,9 +7379,10 @@ class VMModule:
 
 
 class UVIEvaluator:
-    def __init__(self, ide, vfs):
+    def __init__(self, ide, vfs, *, limits: UVIResourceLimits = DEFAULT_RESOURCE_LIMITS):
         self.ide = ide
         self.vfs = vfs
+        self.limits = limits
         self.agent = None
         self.lexer = UVILexer()
         self.parser = UVIParser(self.lexer)
@@ -7376,7 +7419,7 @@ class UVIEvaluator:
         # consultable), le tree-walker n'a rien d'équivalent nativement.
         self.debugger: Optional["UVIDebugger"] = None
         self._debug_call_stack: List[UVIDebugFrame] = []
-        self.evaluator = SafeEval()
+        self.evaluator = SafeEval(max_string_length=limits.max_string_length)
         self.is_running = False
         # ARRÊT COOPÉRATIF. Il n'existait AUCUN moyen d'interrompre un
         # script : une boucle de jeu ou un `%% 1 -> ...` obligeait à tuer
@@ -7582,7 +7625,7 @@ class UVIEvaluator:
                 )
                 return ""
             try:
-                return client.complete(str(question))
+                return self.evaluator.clamp_string(client.complete(str(question)))
             except LLMClientError as e:
                 self._emit_error("IA_INLINE_REQUEST_FAILED", str(e), line_num)
                 return ""
@@ -7636,7 +7679,7 @@ class UVIEvaluator:
             # d'évaluation, pas introduite ici.
             tokens_test = self.lexer.tokenize(value)
             if len(tokens_test) == 1 and tokens_test[0].type == 'STRING':
-                return self._interpolate_string(value[1:-1])
+                return self.evaluator.clamp_string(self._interpolate_string(value[1:-1]))
         if '::' in value and value.count('::') == 1:
             # alias::nom : lecture qualifiée d'un export de module. Un
             # seul '::' attendu -- deux ou plus (ex. 'a::b::c') n'est
@@ -7725,8 +7768,8 @@ class UVIEvaluator:
 
     def _safe_store(self, var: str, val):
         var = var.strip()
-        if isinstance(val, str) and len(val) > MAX_STRING_LENGTH:
-            val = val[:MAX_STRING_LENGTH]
+        if isinstance(val, str) and len(val) > self.limits.max_string_length:
+            val = val[:self.limits.max_string_length]
             self.ide.log(f"[SÉCURITÉ] '{var}' tronquée.", "err")
         old_val = self.memoire.get(var, "")
         delta = sys.getsizeof(val) - sys.getsizeof(old_val)
@@ -7858,7 +7901,7 @@ class UVIEvaluator:
             # 25 appels de fonction imbriqués contournerait une limite
             # à 50 pensée pour chaque mécanisme isolément.
             self.call_depth += 1
-            if self.call_depth > MAX_CALL_DEPTH:
+            if self.call_depth > self.limits.max_call_depth:
                 self.call_depth -= 1
                 self._emit_error("MAX_RECURSION", "Récursion maximale atteinte.", node.line)
                 return ""
@@ -8220,7 +8263,7 @@ class UVIEvaluator:
             return self._exec_module_call(node, alias.strip(), nom_func.strip())
 
         self.call_depth += 1
-        if self.call_depth > MAX_CALL_DEPTH:
+        if self.call_depth > self.limits.max_call_depth:
             self.call_depth -= 1
             self._emit_error("MAX_RECURSION", "Récursion maximale atteinte.", node.line)
             return ""
@@ -8303,7 +8346,7 @@ class UVIEvaluator:
         voit les autres variables privées de SON module, jamais celles
         du script qui l'appelle)."""
         self.call_depth += 1
-        if self.call_depth > MAX_CALL_DEPTH:
+        if self.call_depth > self.limits.max_call_depth:
             self.call_depth -= 1
             self._emit_error("MAX_RECURSION", "Récursion maximale atteinte.", node.line)
             return ""
@@ -8398,9 +8441,11 @@ class UVIEvaluator:
             val_tokens = self.lexer.tokenize(vals_str)
             raw_vals = self._parse_args_from_tokens_eval(val_tokens)
             vals = [self.evaluate(v) for v in raw_vals]
-            if len(vals) > MAX_ARRAY_SIZE:
-                self.ide.log(f"Tableau trop grand ({len(vals)} > {MAX_ARRAY_SIZE}).", "err")
-                vals = vals[:MAX_ARRAY_SIZE]
+            if self.error_flag:
+                return ""
+            if len(vals) > self.limits.max_array_size:
+                self._emit_error("ARRAY_FULL", "Tableau trop grand.", node.line)
+                return ""
             self._safe_store(nom, vals)
             return ""
 
@@ -8408,10 +8453,10 @@ class UVIEvaluator:
             nom = ops[0].strip() if ops else ""
             val_str = ops[1] if len(ops) > 1 else ""
             val = self.evaluate(val_str)
-            if isinstance(val, str) and len(val) > MAX_STRING_LENGTH:
-                val = val[:MAX_STRING_LENGTH]
+            if isinstance(val, str) and len(val) > self.limits.max_string_length:
+                val = val[:self.limits.max_string_length]
             if nom in self.memoire and isinstance(self.memoire[nom], list):
-                if len(self.memoire[nom]) >= MAX_ARRAY_SIZE:
+                if len(self.memoire[nom]) >= self.limits.max_array_size:
                     self._emit_error("ARRAY_FULL", "Tableau plein.", node.line)
                 else:
                     delta = sys.getsizeof(val)
@@ -8475,8 +8520,8 @@ class UVIEvaluator:
                         val = self.evaluate(val_str)
                         if self.error_flag:
                             return ""
-                        if isinstance(val, str) and len(val) > MAX_STRING_LENGTH:
-                            val = val[:MAX_STRING_LENGTH]
+                        if isinstance(val, str) and len(val) > self.limits.max_string_length:
+                            val = val[:self.limits.max_string_length]
                         old_val = arr[idx]
                         delta = sys.getsizeof(val) - sys.getsizeof(old_val)
                         if self.current_memory_usage + delta > MAX_MEMORY_BYTES:
@@ -8577,7 +8622,14 @@ class UVIEvaluator:
             nom = str(ev(0))
             sep = str(ev(1))
             tab_dest = ops[2].strip()
-            self._safe_store(tab_dest, nom.split(sep) if sep else list(nom))
+            if self.error_flag:
+                return ""
+            try:
+                result = _bounded_split(nom, sep, self.limits.max_array_size)
+            except UVIRuntimeTrap as error:
+                self._emit_error(error.code, error.message, node.line)
+                return ""
+            self._safe_store(tab_dest, result)
         elif cmd == 'STR.JOIN' and len(ops) >= 3:
             tab_nom = ops[0].strip()
             sep = str(ev(1))
@@ -8683,15 +8735,15 @@ class UVIEvaluator:
             return ""
 
         prompt = str(self.evaluate(ops[0]))
-        # Même plafond que _safe_store (MAX_STRING_LENGTH), appliqué ICI en
+        # Même plafond que _safe_store (self.limits.max_string_length), appliqué ICI en
         # plus : ops[0] peut être une expression évaluée à la volée (ex.
         # concaténation de plusieurs variables déjà au plafond chacune) et
         # n'a donc pas forcément transité par _safe_store avant d'atteindre
         # ce point -- sans ce clamp, un script pourrait envoyer un prompt
         # plus long que ce que toute variable UVI ne pourrait jamais
         # contenir, gaspillant des tokens/coûts d'API pour rien d'utile.
-        if len(prompt) > MAX_STRING_LENGTH:
-            prompt = prompt[:MAX_STRING_LENGTH]
+        if len(prompt) > self.limits.max_string_length:
+            prompt = prompt[:self.limits.max_string_length]
         var_dest = ops[1].strip()
 
         if not prompt.strip():

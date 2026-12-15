@@ -1,304 +1,181 @@
-"""Tests des limites de ressources / sécurité mémoire : boucles bornées,
-profondeur de récursion bornée, chaînes et tableaux bornés -- pour les
-DEUX moteurs, avec une attention particulière à un fait vérifié
-empiriquement en préparant cette suite (pas une supposition) : les
-constantes par défaut du tree-walker et de la VM NE SONT PAS les mêmes,
-et compile_and_run() (le chemin utilisé tel quel par
-UVIIDE._lancer_tests) ne les aligne jamais automatiquement.
+"""Parity of the common resource profile and independent engine budgets."""
+from dataclasses import FrozenInstanceError
 
-Valeurs vérifiées par grep direct dans uvi_core.py au moment de la
-rédaction (citées avec leur ligne approximative) :
-
-  tree-walker (module-level, jamais paramétrable)      VM (paramètre du constructeur, valeur par défaut)
-  MAX_LOOP_ITERATIONS   = 10_000   (~4479)              WHILE : même 10000 en dur dans le compilateur (~953/980)
-  MAX_CALL_DEPTH        = 50       (~4480)              max_call_depth       = 100   (~2003, DEFAULT non exposé)
-  MAX_STRING_LENGTH     = 10_000   (~4484)               max_string_length    = DEFAULT_MAX_STRING_LENGTH = 1_000_000 (~1795/2005)
-  MAX_ARRAY_SIZE        = 1_000    (~4486)               max_array_size       = DEFAULT_MAX_ARRAY_SIZE = 10_000 (~1794/2004)
-  MAX_MEMORY_BYTES      = 500_000  (~4485)               (la VM n'a pas d'équivalent : pas de comptage mémoire global)
-
-Conséquence pratique, vérifiée par exécution directe (pas supposée) :
-un script qui pousse ~1200 éléments dans un tableau, ou récurse ~60
-niveaux de profondeur, ou construit une chaîne de ~12000 caractères,
-s'arrête proprement (ARRAY_FULL / MAX_RECURSION / troncature) côté
-tree-walker mais PAS côté VM par défaut -- exactement la même
-construction `compile_and_run(lignes, parser, UVIBytecodeCompilerV2(),
-vfs=InMemoryVFS())` que celle utilisée par UVIIDE._lancer_tests. C'est
-un vrai trou dans "les deux moteurs doivent produire le même résultat
-observable" tel qu'utilisé aujourd'hui, pas une hypothèse."""
 import pytest
 
 from conftest import U, run_tw, run_vm, vm_output_as_str
 
 
-# ---------------------------------------------------------------------
-# Constantes -- valeurs figées, testées explicitement pour détecter
-# toute dérive future (si une seule bouge sans que l'autre moteur suive,
-# ce fichier entier doit être réexaminé).
-# ---------------------------------------------------------------------
-
-def test_tree_walker_constants_current_values():
-    assert U.MAX_LOOP_ITERATIONS == 10_000
-    assert U.MAX_CALL_DEPTH == 50
-    assert U.MAX_STRING_LENGTH == 10_000
-    assert U.MAX_MEMORY_BYTES == 500_000
-    assert U.MAX_ARRAY_SIZE == 1_000
-    assert U.MAX_FUNCTION_CALLS == 5_000
-
-
-def test_vm_default_constants_current_values():
-    assert U.DEFAULT_MAX_STRING_LENGTH == 1_000_000
-    assert U.DEFAULT_MAX_LOOP_ITERATIONS == 10_000
-    assert U.DEFAULT_MAX_STEPS == 2_000_000
-    assert U.DEFAULT_MAX_ARRAY_SIZE == 10_000
+def both(source, limits=None):
+    if limits is None:
+        # Exercise the actual defaults of both public entry points.
+        host, walker = run_tw(source)
+        vm = run_vm(source)
+    else:
+        host = U.HeadlessHost()
+        walker = U.UVIEngine(host, U.InMemoryVFS(), limits=limits)
+        walker.run_sequence(source.splitlines())
+        vm = run_vm(source, limits=limits)
+    errors = [err.kind for err in walker.last_errors]
+    assert host.sortie == vm_output_as_str(vm)
+    assert errors == ([vm.trapped] if vm.trapped else [])
+    return host, walker, vm
 
 
-def test_vm_constructor_default_max_call_depth_is_100():
-    vm = U.UVIVirtualMachine(vfs=U.InMemoryVFS())
-    assert vm.max_call_depth == 100
+def test_defaults_and_legacy_profile():
+    limits = U.DEFAULT_RESOURCE_LIMITS
+    engine = U.UVIEngine(U.HeadlessHost(), U.InMemoryVFS())
+    vm = U.UVIVirtualMachine()
+    assert engine.limits is vm.limits is limits
+    assert (vm.max_array_size, vm.max_string_length, vm.max_call_depth) == (1_000, 10_000, 50)
+    assert (U.MAX_ARRAY_SIZE, U.MAX_STRING_LENGTH, U.MAX_CALL_DEPTH) == (
+        U.DEFAULT_MAX_ARRAY_SIZE, U.DEFAULT_MAX_STRING_LENGTH, U.DEFAULT_MAX_CALL_DEPTH)
+    assert (U.MAX_LOOP_ITERATIONS, U.DEFAULT_MAX_LOOP_ITERATIONS) == (10_000, 10_000)
+    assert (U.MAX_MEMORY_BYTES, U.MAX_FUNCTION_CALLS, U.DEFAULT_MAX_STEPS) == (500_000, 5_000, 2_000_000)
+    with pytest.raises(FrozenInstanceError):
+        limits.max_array_size = 1
+    old = U.UVIVirtualMachine(limits=U.LEGACY_VM_LIMITS, max_call_depth=75)
+    assert (old.max_array_size, old.max_string_length, old.max_call_depth) == (10_000, 1_000_000, 75)
+    assert limits.max_call_depth == 50
 
 
-# ---------------------------------------------------------------------
-# WHILE : INFINITE_LOOP après MAX_LOOP_ITERATIONS tours -- SEULE limite
-# où la valeur par défaut est identique dans les deux moteurs (10000 en
-# dur des deux côtés), donc SEULE limite testée ici sans avoir besoin
-# d'aligner explicitement les paramètres VM.
-# ---------------------------------------------------------------------
-
-def test_while_infinite_loop_tree_walker():
-    hote, moteur = run_tw('n = 0\n%% 1 -> n = n + 1')
-    assert any("INFINITE_LOOP" in e for e in hote.erreurs)
-    assert moteur.memoire.get("n") == U.MAX_LOOP_ITERATIONS
-
-
-def test_while_infinite_loop_vm_default_matches_tree_walker():
-    r = run_vm('n = 0\n%% 1 -> n = n + 1')
-    assert r.trapped == "INFINITE_LOOP"
+@pytest.mark.parametrize("bad", [True, -1, 1.5, "12"])
+def test_profile_rejects_non_integer_or_negative_limits(bad):
+    with pytest.raises(ValueError, match="max_array_size"):
+        U.UVIResourceLimits(max_array_size=bad)
+    with pytest.raises(ValueError, match="max_call_depth"):
+        U.UVIVirtualMachine(max_call_depth=bad)
 
 
 def test_while_iteration_count_before_trap_matches_between_engines():
-    # Nombre EXACT de tours effectués avant le trap : les deux moteurs
-    # doivent s'arrêter au même compteur (vérifie l'équivalence fine,
-    # pas juste "les deux trapent").
-    code = 'n = 0\n%% 1 -> n = n + 1'
-    hote, moteur = run_tw(code)
-    tw_n = moteur.memoire.get("n")
-
-    code2 = 'n = 0\n%% 1 -> n = n + 1\n! n'
-    # On ne peut pas lire 'n' après un TRAP (le PRINT n'est jamais
-    # atteint), donc on compare via une variante bornée juste avant le
-    # seuil pour valider le compteur, plutôt que d'inspecter l'état
-    # post-trap de la VM (non exposé par VMResult).
-    assert tw_n == U.MAX_LOOP_ITERATIONS
+    _, walker, vm = both('n = 0\n%% 1 -> n = n + 1')
+    assert vm.trapped == "INFINITE_LOOP"
+    assert walker.memoire["n"] == vm.variables["n"] == U.MAX_LOOP_ITERATIONS
 
 
 def test_for_loop_silent_clamp_identical_between_engines():
-    # Asymétrie DOCUMENTÉE et volontaire (voir commentaires du code
-    # source) : FOR clampe silencieusement, sans TRAP, dans les DEUX
-    # moteurs -- vérifié ici comme un comportement partagé, pas une
-    # divergence.
-    code = 'n = 0\n% 15000 -> n = n + 1\n! n'
-    hote, moteur = run_tw(code)
-    assert hote.sortie == [str(U.MAX_LOOP_ITERATIONS)]
-    assert moteur.error_flag is False
-
-    r = run_vm(code)
-    assert vm_output_as_str(r) == [str(U.MAX_LOOP_ITERATIONS)]
-    assert r.trapped is None
+    _, _, vm = both('n = 0\n% 15000 -> n = n + 1\n! n')
+    assert vm.trapped is None and vm.output == [U.MAX_LOOP_ITERATIONS]
 
 
-# ---------------------------------------------------------------------
-# GENUINE FINDING #1 : MAX_ARRAY_SIZE (tree-walker=1000) vs
-# DEFAULT_MAX_ARRAY_SIZE (VM=10000) -- compile_and_run() SANS
-# max_array_size explicite (exactement l'appel fait par
-# UVIIDE._lancer_tests) diverge du tree-walker pour tout script qui
-# pousse entre 1001 et 10000 éléments.
-# ---------------------------------------------------------------------
-
-_ARRAY_PUSH_SCRIPT = 'TAB t\n% 1200 -> TAB.PUSH t -> 1\nTAB.LEN t -> n\n! n'
+@pytest.mark.parametrize("count", [999, 1000, 1001, 1200])
+def test_default_array_push_boundary(count):
+    _, walker, vm = both(f'TAB t\n% {count} -> TAB.PUSH t -> 1\nTAB.LEN t -> n\n! n')
+    assert len(walker.memoire["t"]) == len(vm.variables["t"]) == min(count, 1000)
+    assert (vm.trapped, vm.output) == (("ARRAY_FULL", []) if count > 1000 else (None, [count]))
 
 
-def test_tree_walker_array_full_at_1000():
-    hote, moteur = run_tw(_ARRAY_PUSH_SCRIPT)
-    assert any("ARRAY_FULL" in e for e in hote.erreurs)
-    assert hote.sortie == []  # le PRINT après n'est jamais atteint
+@pytest.mark.parametrize("make", [
+    lambda size: "TAB t = " + ", ".join(["1"] * size),
+    lambda size: 'STR.SPLIT "' + ",".join(["x"] * size) + '" -> "," -> t',
+    lambda size: 'STR.SPLIT "' + "x" * size + '" -> "" -> t',
+])
+@pytest.mark.parametrize("size", [3, 4])
+def test_custom_array_limits_for_initializers_and_split(make, size):
+    limits = U.UVIResourceLimits(max_array_size=3)
+    _, walker, vm = both(make(size) + '\nTAB.LEN t -> n\n! n', limits)
+    if size == 3:
+        assert vm.trapped is None and vm.output == [3]
+        assert walker.memoire["t"] == vm.variables["t"]
+    else:
+        assert vm.trapped == "ARRAY_FULL" and vm.output == []
+        assert "t" not in walker.memoire and "t" not in vm.variables
 
 
-def test_vm_with_matching_max_array_size_agrees_with_tree_walker():
-    # Alignement EXPLICITE : en passant max_array_size=1000 (la valeur
-    # réelle du tree-walker), la VM retrouve le même comportement --
-    # prouve que ce n'est pas un bug de logique ARRAY_FULL elle-même,
-    # seulement un défaut mal aligné.
-    r = run_vm(_ARRAY_PUSH_SCRIPT, max_array_size=U.MAX_ARRAY_SIZE)
-    assert r.trapped == "ARRAY_FULL"
+@pytest.mark.parametrize("characters", [9_999, 10_000, 10_001, 12_000])
+def test_default_string_boundary_in_values_and_direct_expressions(characters):
+    text = "é" * characters
+    _, walker, vm = both(f's = "{text}"\nSTR.LEN "{text}" -> n\n! n\n! s\n! "{text}"')
+    expected = text[:10_000]
+    assert vm.trapped is None
+    assert vm.output == [len(expected), expected, expected]
+    assert walker.memoire["s"] == vm.variables["s"] == expected
 
 
-@pytest.mark.xfail(
-    reason="GENUINE FINDING : MAX_ARRAY_SIZE côté tree-walker (uvi_core.py "
-           "~4486, valeur 1000) et DEFAULT_MAX_ARRAY_SIZE côté VM "
-           "(~1794/2004, valeur 10000, utilisée par UVIVirtualMachine.__init__ "
-           "quand max_array_size n'est pas passé explicitement) ne "
-           "correspondent PAS. compile_and_run(lignes, parser, "
-           "UVIBytecodeCompilerV2(), vfs=InMemoryVFS()) -- EXACTEMENT l'appel "
-           "fait par UVIIDE._lancer_tests -- ne passe jamais max_array_size, "
-           "donc pour un script qui pousse 1200 éléments dans un tableau : le "
-           "tree-walker s'arrête à ARRAY_FULL (1000e élément), sortie vide "
-           "et erreur ; la VM (avec les valeurs par défaut de "
-           "compile_and_run) réussit intégralement et affiche 1200. C'est "
-           "une divergence RÉELLE et REPRODUCTIBLE de la fonctionnalité "
-           "même que ce test suite existe à vérifier, observable "
-           "aujourd'hui avec la construction officiellement recommandée "
-           "par le code source (voir UVIIDE._lancer_tests, "
-           "uvi_core.py ~11295-11311).",
-    strict=True,
-)
-def test_vm_default_diverges_from_tree_walker_on_array_size_BUG():
-    hote, moteur = run_tw(_ARRAY_PUSH_SCRIPT)
-    r = run_vm(_ARRAY_PUSH_SCRIPT)  # SANS max_array_size explicite -- défauts réels
-    assert hote.sortie == vm_output_as_str(r)
-    assert (len(hote.erreurs) > 0) == (r.trapped is not None)
+def test_custom_string_limit_is_applied_before_a_following_expression():
+    limits = U.UVIResourceLimits(max_string_length=4)
+    _, _, vm = both('STR.LEN "ab" + "cdef" -> n\n! n\n! "éé{x}xy"\n! "éé" + "def"', limits)
+    assert vm.trapped is None and vm.output == [4, "ééxy", "ééde"]
 
 
-# ---------------------------------------------------------------------
-# GENUINE FINDING #2 : MAX_STRING_LENGTH (tree-walker=10000) vs
-# DEFAULT_MAX_STRING_LENGTH (VM=1000000) -- même famille de divergence
-# de défauts, pour la troncature de chaîne cette fois.
-# ---------------------------------------------------------------------
-
-_STRING_BUILD_SCRIPT = (
-    's = ""\n% 300 -> s = s + "0123456789012345678901234567890123456789"\n'
-    'STR.LEN s -> n\n! n'
-)
+def test_legacy_long_vm_values_available_via_explicit_profile():
+    source = ('TAB t\n% 1200 -> TAB.PUSH t -> 1\nTAB.LEN t -> n\n! n\n'
+              's = ""\n% 300 -> s = s + "0123456789012345678901234567890123456789"\nSTR.LEN s -> n\n! n')
+    result = run_vm(source, limits=U.LEGACY_VM_LIMITS)
+    assert result.trapped is None and result.output == [1_200, 12_000]
 
 
-def test_tree_walker_string_truncated_at_max_string_length():
-    hote, moteur = run_tw(_STRING_BUILD_SCRIPT)
-    assert hote.sortie == [str(U.MAX_STRING_LENGTH)]  # 10000, pas 12000
-    assert moteur.error_flag is False  # troncature silencieuse, pas une erreur
+def routines(count):
+    return (f'n = {count}\n'
+            '*count_down -> n = n - 1 | ~ n <= 0 -> !"done" || *count_down\n'
+            '*count_down')
 
 
-def test_vm_with_matching_max_string_length_agrees_with_tree_walker():
-    r = run_vm(_STRING_BUILD_SCRIPT, max_string_length=U.MAX_STRING_LENGTH)
-    assert vm_output_as_str(r) == [str(U.MAX_STRING_LENGTH)]
+@pytest.mark.parametrize("depth", [49, 50, 51, 60])
+def test_default_routine_call_depth_boundary(depth):
+    _, walker, vm = both(routines(depth))
+    assert walker.memoire["n"] == vm.variables["n"] == max(0, depth - 50)
+    assert (vm.trapped, vm.output) == (("MAX_RECURSION", []) if depth > 50 else (None, ["done"]))
 
 
-@pytest.mark.xfail(
-    reason="GENUINE FINDING : MAX_STRING_LENGTH côté tree-walker "
-           "(uvi_core.py ~4484, valeur 10000) et DEFAULT_MAX_STRING_LENGTH "
-           "côté VM (~1795/2005, valeur 1000000) diffèrent d'un facteur "
-           "100. Avec compile_and_run(..., vfs=InMemoryVFS()) SANS "
-           "max_string_length explicite (l'appel réel de "
-           "UVIIDE._lancer_tests), une chaîne construite par boucle jusqu'à "
-           "12000 caractères est tronquée à 10000 côté tree-walker mais "
-           "atteint 12000 intacte côté VM -- divergence observable réelle, "
-           "pas hypothétique.",
-    strict=True,
-)
-def test_vm_default_diverges_from_tree_walker_on_string_length_BUG():
-    hote, moteur = run_tw(_STRING_BUILD_SCRIPT)
-    r = run_vm(_STRING_BUILD_SCRIPT)  # SANS max_string_length explicite
-    assert hote.sortie == vm_output_as_str(r)
+@pytest.mark.parametrize("cap", [0, 1, 2, 3])
+def test_custom_depth_counts_functions_and_routines_together(cap):
+    script = """@UVI
+@SYNTAX INDENT
+DEF leaf() ->
+    ! "done"
+*branch ->
+    CALL leaf()
+*branch
+"""
+    _, walker, vm = both(script, U.UVIResourceLimits(max_call_depth=cap))
+    assert walker.call_depth == 0
+    assert (vm.trapped, vm.output) == (("MAX_RECURSION", []) if cap < 2 else (None, ["done"]))
 
 
-# ---------------------------------------------------------------------
-# GENUINE FINDING #3 : MAX_CALL_DEPTH (tree-walker=50) vs le paramètre
-# par défaut max_call_depth=100 du constructeur de la VM -- même famille
-# de divergence, pour la profondeur de récursion cette fois. Utilise des
-# ROUTINES mutuellement récursives (pas DEF, voir la note dans
-# test_stop.py sur le bug _parse_def qui empêche un DEF récursif avec
-# cas de base conditionnel) pour atteindre une profondeur bornée
-# précise.
-# ---------------------------------------------------------------------
+@pytest.mark.parametrize("cap", [1, 2, 3])
+def test_module_call_inherits_profile_and_counts_caller_frames(cap, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "test.uvi").write_text("""@UVI
+@SYNTAX INDENT
+DEF leaf() ->
+    ! "done"
+EXPORT leaf
+""", encoding="utf-8")
+    outputs = []
+    script = '''@UVI
+@SYNTAX INDENT
+MODULE "test.uvi" -> m
+DEF parent() ->
+    CALL m::leaf()
+CALL parent()
+'''
+    limits = U.UVIResourceLimits(max_call_depth=cap)
+    host = U.HeadlessHost()
+    walker = U.UVIEngine(host, U.InMemoryVFS(), limits=limits)
+    walker.run_sequence(script.splitlines())
+    vm = run_vm(script, limits=limits, print_fn=outputs.append)
+    assert vm.trapped == ("MAX_RECURSION" if cap == 1 else None)
+    assert [err.kind for err in walker.last_errors] == ([vm.trapped] if vm.trapped else [])
+    assert host.sortie == outputs == ([] if cap == 1 else ["done"])
 
-# Une seule routine, un seul CALL_ROUTINE/self.call_depth par niveau de
-# décompte (contrairement à une conception à deux routines qui double le
-# nombre d'appels imbriqués par décrément et fausserait le seuil visé) :
-# 'n = n - 1' et l'IF sont deux items SIBLINGS du même pipe-split de
-# corps de routine (aucun des deux n'a de pipe interne à ses propres
-# branches), donc ni le bug _parse_def (n/a, ceci est une ROUTINE) ni le
-# bug de pipe-splitting imbriqué documentés dans test_parser.py ne
-# s'appliquent ici -- vérifié par inspection directe de l'AST produit
-# avant d'écrire ce test.
-_BOUNDED_RECURSION_SCRIPT = (
-    'n = 60\n'
-    '*count_down -> n = n - 1 | ~ n <= 0 -> !"done" || *count_down\n'
-    '*count_down'
-)
-
-
-def test_tree_walker_max_recursion_at_depth_between_50_and_100():
-    hote, moteur = run_tw(_BOUNDED_RECURSION_SCRIPT)
-    # Profondeur demandée (60) > MAX_CALL_DEPTH (50) -> trap avant la fin.
-    assert any("MAX_RECURSION" in e for e in hote.erreurs)
-    assert "done" not in hote.sortie
-
-
-def test_vm_with_matching_max_call_depth_agrees_with_tree_walker():
-    r = run_vm(_BOUNDED_RECURSION_SCRIPT, max_call_depth=U.MAX_CALL_DEPTH)
-    assert r.trapped == "MAX_RECURSION"
-
-
-@pytest.mark.xfail(
-    reason="GENUINE FINDING : MAX_CALL_DEPTH côté tree-walker (uvi_core.py "
-           "~4480, valeur 50, utilisée pour CALL et pour les routines "
-           "*nom via le même compteur self.call_depth) et le paramètre "
-           "max_call_depth du constructeur UVIVirtualMachine (~2003, "
-           "valeur par défaut 100) diffèrent. Avec compile_and_run(..., "
-           "vfs=InMemoryVFS()) SANS max_call_depth explicite, une "
-           "récursion bornée à 60 niveaux de profondeur trape MAX_RECURSION "
-           "côté tree-walker (60 > 50) mais se termine normalement côté VM "
-           "par défaut (60 <= 100) -- divergence réelle, observable avec "
-           "l'appel exact utilisé par UVIIDE._lancer_tests.",
-    strict=True,
-)
-def test_vm_default_diverges_from_tree_walker_on_call_depth_BUG():
-    hote, moteur = run_tw(_BOUNDED_RECURSION_SCRIPT)
-    r = run_vm(_BOUNDED_RECURSION_SCRIPT)  # SANS max_call_depth explicite
-    assert hote.sortie == vm_output_as_str(r)
-
-
-# ---------------------------------------------------------------------
-# MAX_MEMORY_BYTES -- propre au tree-walker, pas d'équivalent direct
-# côté VM (pas de comptage mémoire global agrégé) ; testé isolément.
-# ---------------------------------------------------------------------
 
 def test_tree_walker_memory_overflow_graceful():
     lines = [f'v{i} = "{"a" * 9000}"' for i in range(80)]
-    hote, moteur = run_tw("\n".join(lines))
-    assert any("MEMORY_OVERFLOW" in e for e in hote.erreurs)
-    # Aucun crash Python, error_flag proprement levé.
-    assert moteur.error_flag is True
+    _, walker = run_tw("\n".join(lines))
+    assert walker.error_flag and walker.last_errors[-1].kind == "MEMORY_OVERFLOW"
 
-
-# ---------------------------------------------------------------------
-# max_steps (VM) -- RUNAWAY, pas d'équivalent direct côté tree-walker
-# (qui n'a pas de compteur d'instructions global, seulement des limites
-# par construction -- boucle/récursion/mémoire).
-# ---------------------------------------------------------------------
 
 def test_vm_runaway_with_small_max_steps():
-    r = run_vm('%% 1 -> x = 1', max_steps=1000)
-    assert r.trapped == "RUNAWAY"
-    assert r.steps > 1000
+    vm = run_vm('%% 1 -> x = 1', max_steps=1000)
+    assert vm.trapped == "RUNAWAY" and vm.steps > 1000
 
 
 def test_vm_runaway_does_not_trigger_within_budget_for_normal_script():
-    r = run_vm('% 100 -> ! "x"')
-    assert r.trapped is None
-    assert r.steps < U.DEFAULT_MAX_STEPS
+    vm = run_vm('% 100 -> ! "x"')
+    assert vm.trapped is None and vm.steps < U.DEFAULT_MAX_STEPS
 
-
-# ---------------------------------------------------------------------
-# Récursion non bornée (pas de cas de base du tout) -- doit tout de
-# même trapper proprement des deux côtés, quels que soient les défauts
-# respectifs (le TRAP finit toujours par survenir, seul le POINT auquel
-# il survient diffère -- déjà couvert ci-dessus).
-# ---------------------------------------------------------------------
 
 def test_unbounded_recursion_traps_cleanly_both_engines():
-    code = '*rec -> *rec\n*rec'
-    hote, moteur = run_tw(code)
-    assert any("MAX_RECURSION" in e for e in hote.erreurs)
-    assert moteur.error_flag is True
-
-    r = run_vm(code)
-    assert r.trapped == "MAX_RECURSION"
+    _, _, vm = both('*rec -> *rec\n*rec')
+    assert vm.trapped == "MAX_RECURSION"

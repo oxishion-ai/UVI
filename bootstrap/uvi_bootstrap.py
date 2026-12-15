@@ -23,7 +23,8 @@ MAX_INSTRUCTIONS = 20_000
 MAX_VIRTUAL_SOURCES = 32
 MAX_VIRTUAL_DEPTH = 16
 MAX_VIRTUAL_BYTES = 256 * 1024
-RUN_ARGS = dict(max_steps=6_000_000, max_array_size=MAX_INSTRUCTIONS, max_string_length=MAX_SOURCE)
+RUN_ARGS = dict(max_steps=6_000_000, max_call_depth=100,
+                max_array_size=MAX_INSTRUCTIONS, max_string_length=MAX_SOURCE)
 NO_ARGS = frozenset({"APPEND", "POP_ARRAY", "INDEX", "INDEX_SET", "LEN",
                      "POP", "PRINT", "HALT", "RET_ROUTINE", "RET", "UNARY_NEG", "UNARY_NOT"})
 NAME_ARGS = frozenset({"LOAD", "STORE", "CALL_ROUTINE", "EXPORT_NAME"})

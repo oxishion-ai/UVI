@@ -32,18 +32,33 @@ aussi une puissance de zéro avec un exposant négatif. Une erreur de type
 ou une expression court-circuitée n’est pas classée comme division par
 zéro.
 
-## Les trois écarts à résorber
+## Limites de ressources communes
 
-| Écart | Tree-walker | VM autonome | Sortie du registre |
-| --- | --- | --- | --- |
-| Taille maximale d’un tableau | 1 000 | 10 000 | Même limite dans le profil commun pour chaque point d’entrée. |
-| Longueur maximale d’une chaîne | 10 000 | 1 000 000 | Même limite et même comportement au dépassement. |
-| Profondeur maximale d’appel | 50 | 100 | Même limites et résultat sur la récursion bornée et au dépassement. |
+| Ressource | Défaut de l’interpréteur et de la VM | Au dépassement |
+| --- | ---: | --- |
+| Tableau | 1 000 éléments | `ARRAY_FULL` à l’initialisation, lors d’un ajout ou d’un découpage. |
+| Chaîne | 10 000 caractères Unicode | Valeur tronquée, y compris dans une expression avant son stockage. |
+| Profondeur | 50 appels actifs | `MAX_RECURSION` au 51ᵉ appel, routines comprises ; changer de module ne remet pas le compteur à zéro. |
 
-Ces écarts documentent les profils **par défaut**. Certains appels
-de l’IDE harmonisent déjà les plafonds. Ne pas supprimer un XFAIL
-pour obtenir un signal vert : corriger l’écart, puis rendre son test
-normal et retirer son entrée du registre dans le même commit.
+Desktop, mobile et usage autonome utilisent le même profil. Un hôte
+peut transmettre un `UVIResourceLimits` en argument nommé `limits`
+aux deux moteurs. La VM conserve ses trois mots-clés `max_…`, qui
+priment sur le profil fourni. Pour migrer un hôte qui dépendait des
+plafonds autonomes plus larges, utiliser `limits=LEGACY_VM_LIMITS`
+(10 000 éléments, 1 000 000 de caractères et 100 appels actifs ; la
+tolérance hors seuil d’un appel supplémentaire n’est pas reproduite).
+Un tableau littéral surdimensionné est maintenant refusé dans les deux
+moteurs, plutôt que silencieusement réduit dans l’interpréteur.
+
+Le bootstrap fixe un budget propre pour ses tableaux d’instructions
+et ses sources ; le banc garde son tableau de 4 000 éléments par option
+explicite. Ces limites ne sont pas un plafond de RAM totale : le
+compteur global de mémoire de l’interpréteur, le budget de pas de la VM,
+le garde inter-modules du VFS et le quota de tampons `@admin` restent
+indépendants.
+
+L’inventaire d’échecs attendus est vide. Un nouvel XFAIL ou un test
+ignoré non recensé ferait toujours échouer le contrôle.
 
 ## GitHub Actions
 

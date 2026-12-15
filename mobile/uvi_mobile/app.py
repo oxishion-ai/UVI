@@ -361,6 +361,7 @@ class UVIMobileApp(App):
                 moteur_uvi.UVIParser(moteur_uvi.UVILexer()),
                 moteur_uvi.UVIBytecodeCompilerV2(),
                 admin_memory_authorized=admin_granted,
+                limits=self.moteur.limits,
                 vfs=self.vfs,
                 print_fn=lambda v: self.hote.log(str(v), "info"),
                 draw_fn=self.hote.canvas_draw,

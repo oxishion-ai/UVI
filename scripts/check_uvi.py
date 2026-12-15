@@ -11,11 +11,7 @@ import tempfile
 import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
-KNOWN_XFAILS = frozenset({
-    "tests.test_resource_limits::test_vm_default_diverges_from_tree_walker_on_array_size_BUG",
-    "tests.test_resource_limits::test_vm_default_diverges_from_tree_walker_on_string_length_BUG",
-    "tests.test_resource_limits::test_vm_default_diverges_from_tree_walker_on_call_depth_BUG",
-})
+KNOWN_XFAILS = frozenset()
 
 
 def audit(report: Path) -> list[str]:

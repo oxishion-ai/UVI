@@ -6,11 +6,11 @@ nouvel hôte doit pouvoir les intégrer sans copier l’IDE.
 
 ## Ordre des prochains lots
 
-1. **Qualité et parité.** Le [contrôle](QUALITE_UVI.md) garde visibles
-   les trois écarts de limites encore ouverts. Le diagnostic de division
-   par zéro est aligné ; introduire une configuration commune des limites.
-   Conserver les comportements historiques derrière un profil explicite
-   si l’harmonisation change un contrat public.
+1. **Qualité et parité.** Le [contrôle](QUALITE_UVI.md) n’a plus
+   d’échec attendu recensé. Le diagnostic de division par zéro et les
+   trois limites de ressources partagent désormais un contrat. Maintenir
+   les tests aux seuils et un profil explicite pour les hôtes qui
+   utilisaient les anciens plafonds autonomes.
 2. **Compilateur UVI écrit en UVI.** B1 couvre DEF/CALL ; B2 ajoute
    les expressions composées avec priorités et court-circuit. Maintenir
    le point fixe C2 = C3 et un corpus indépendant comparé à C0. B3
