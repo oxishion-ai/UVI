@@ -1,8 +1,8 @@
 # RFC UVI : blocs indentés, mémoire et amorçage
 
-État : première étape, dialecte indenté facultatif. Référence historique :
-commit 1557eae. Ce changement ne modifie ni le format bytecode ni les quotas,
-et ne met pas en œuvre de capacité mémoire ou système supplémentaire.
+Référence historique du dialecte indenté : commit 1557eae. Le format
+historique et ses quotas restent disponibles. La région mémoire VM est
+décrite dans [@admin V1](ADMIN_MEMORY_V1.md) ; l’auto-hébergement reste à faire.
 
 ## Utilisation
 
@@ -83,11 +83,7 @@ mobile copie aussi le nouveau module.
    JSON existant ; mesurer opcodes entiers, constantes mutualisées, slots
    temporaires contigus et positions source hors de la boucle chaude.
    Comparer compilation, débit et mémoire avant d'activer une optimisation.
-3. Prototyper @admin dans la VM : région d'octets bornée par bloc, validation
-   des offsets, allocation explicite, libération à toute sortie, quota et
-   autorisation de l'hôte par exécution. Aucun pointeur natif, FFI ou privilège
-   système. Ne pas étendre le périmètre des commandes existantes.
-4. Amorcer un compilateur écrit en UVI dans un sous-ensemble sûr basé sur
+3. Amorcer un compilateur écrit en UVI dans un sous-ensemble sûr basé sur
    chaînes, tableaux et fonctions. Le compilateur Python C0 produit C1 ;
    C1 compile les mêmes sources en C2, puis C2 produit C3. Vérifier l'égalité
    canonique de C2/C3 et leur comportement sur un corpus indépendant.

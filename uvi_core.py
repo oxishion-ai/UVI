@@ -6459,6 +6459,16 @@ class UVIIDE:
         self.cmd_input.config(state=tk.NORMAL)
         self._rafraichir_panneaux()
 
+    def confirm_admin_memory(self):
+        """Dialogue d’hôte : décision ponctuelle avant le démarrage du worker."""
+        return messagebox.askyesno(
+            "Tampons mémoire @admin",
+            "Autoriser les tampons UVI bornés pour cette exécution seulement ? "
+            "Cela ne donne aucun accès système à ce script.",
+            default=messagebox.NO,
+            parent=self.root,
+        )
+
     def run_script_vm(self):
         """Exécute le script courant via la VM Phase 3 (compiler_v2 +
         uvi_vm) au lieu du tree-walker (UVIEvaluator). Séparé de
@@ -6487,6 +6497,15 @@ class UVIIDE:
             self.show_terminal()
             self.log(f"Erreur de compilation VM : {e}", "err")
             return
+
+        admin_granted = False
+        if bytecode.get("requires_admin_memory") is True:
+            confirm = getattr(self.engine.ide, "confirm_admin_memory", None)
+            admin_granted = callable(confirm) and confirm() is True
+            if not admin_granted:
+                self.show_terminal()
+                self.log("Mode @admin refusé : aucun code exécuté.", "err")
+                return
 
         # Bascule vers l'onglet CANVAS si le script dessine effectivement
         # quelque chose (au moins un CALL_BUILTIN DRAW_*) -- sinon on garde
@@ -6518,6 +6537,7 @@ class UVIIDE:
             return self.engine.shion_client.complete(prompt)
 
         vm = UVIVirtualMachine(
+            admin_memory_authorized=admin_granted,
             vfs=self.vfs,
             shion_ask_fn=shion_ask_fn if HAS_SHION else None,
             input_fn=lambda var: self.request_input(var),

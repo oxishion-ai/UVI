@@ -89,6 +89,39 @@ class UVIMobileHost:
     # Contrat hôte : sortie console
     # ------------------------------------------------------------------
 
+    def confirm_admin_memory(self, on_decision):
+        """Dialogue Kivy ponctuel ; la fermeture équivaut à un refus."""
+        from kivy.metrics import dp
+        from kivy.uix.boxlayout import BoxLayout
+        from kivy.uix.button import Button
+        from kivy.uix.label import Label
+        from kivy.uix.popup import Popup
+
+        content = BoxLayout(orientation="vertical", spacing=dp(8), padding=dp(12))
+        label = Label(
+            text="Autoriser les tampons UVI bornés pour cette exécution seulement ?",
+            halign="center", valign="middle",
+        )
+        label.bind(size=lambda widget, size: setattr(widget, "text_size", size))
+        content.add_widget(label)
+        actions = BoxLayout(size_hint_y=None, height=dp(48), spacing=dp(8))
+        deny, allow = Button(text="Refuser"), Button(text="Autoriser une fois")
+        actions.add_widget(deny)
+        actions.add_widget(allow)
+        content.add_widget(actions)
+        popup = Popup(title="Tampons mémoire @admin", content=content, size_hint=(0.9, 0.42))
+        granted = False
+
+        def approve(*_args):
+            nonlocal granted
+            granted = True
+            popup.dismiss()
+
+        allow.bind(on_release=approve)
+        deny.bind(on_release=lambda *_args: popup.dismiss())
+        popup.bind(on_dismiss=lambda *_args: on_decision(granted))
+        popup.open()
+
     def log(self, text, level: str = "info"):
         """Appelé depuis le thread d'exécution -- accumule et planifie une
         vidange groupée vers le widget console (thread principal)."""

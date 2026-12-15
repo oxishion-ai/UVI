@@ -43,6 +43,7 @@ import urllib.request
 import urllib.error
 import uvi_auth
 import uvi_syntax
+import uvi_memory
 from datetime import datetime
 from dataclasses import dataclass, field
 from enum import Enum
@@ -494,6 +495,7 @@ class UVIDebugger:
 class UVIBytecodeCompilerV2:
     def __init__(self):
         self._label_counter = 0
+        self._admin_compile_active = False
         self._local_slot_counter = 0  # v1.3 : compteur de slots LOCAL_STORE/
         # LOCAL_LOAD, remis à zéro par fonction compilée (chaque frame a son
         # propre espace de slots -- cf. reset dans compile_function, à venir
@@ -543,11 +545,20 @@ class UVIBytecodeCompilerV2:
         {"bytecode_version": "1.0", "instructions": [...]}
         avec labels déjà résolus en indices absolus (§5)."""
         symbolic = self.compile_symbolic(ast_nodes)
-        resolved = self._resolve_labels(symbolic)
-        return {
+        return self._program_from_resolved(self._resolve_labels(symbolic))
+
+    def _program_from_resolved(self, resolved):
+        program = {
             "bytecode_version": "1.0",
             "instructions": [i.to_dict() for i in resolved],
         }
+        if any(i.opcode in uvi_memory.ADMIN_OPS for i in resolved):
+            try:
+                uvi_memory.validate_admin_bytecode(program["instructions"])
+            except uvi_memory.AdminMemoryError as exc:
+                raise BytecodeError(str(exc)) from None
+            program["requires_admin_memory"] = True
+        return program
 
     def compile_program_json(self, ast_nodes: list) -> str:
         return json.dumps(self.compile_program(ast_nodes), indent=2, ensure_ascii=False)
@@ -875,6 +886,36 @@ class UVIBytecodeCompilerV2:
 
     def _compile_node_inner(self, node) -> List[Instr]:
         cls = type(node).__name__
+
+        if cls == "AdminBlockNode":
+            if self._admin_compile_active:
+                raise BytecodeError("Les blocs @admin ne peuvent pas être imbriqués.")
+            self._admin_compile_active = True
+            try:
+                body = [i for child in node.body for i in self._compile_node(child)]
+            finally:
+                self._admin_compile_active = False
+            return [Instr("ADMIN_ENTER"), *body, Instr("ADMIN_EXIT")]
+
+        if self._admin_compile_active and (
+            cls not in {"AssignNode", "IfNode", "WhileNode", "ForNode",
+                        "PrintNode", "StopNode", "AdminMemoryNode"}
+            or (cls == "AssignNode" and node.is_call)
+        ):
+            raise BytecodeError(f"Instruction non autorisée dans @admin (ligne {node.line}).")
+
+        if cls == "AdminMemoryNode":
+            if not self._admin_compile_active or not uvi_memory.is_buffer_name(node.buffer_name):
+                raise BytecodeError("MEM.* requiert un nom de tampon dans un bloc @admin.")
+            args = [node.buffer_name]
+            code = self.compile_expr(node.expr)
+            if node.operation == "ALLOC":
+                return code + [Instr("MEM_ALLOC", args)]
+            if node.operation == "READ_U8" and uvi_memory.is_buffer_name(node.destination):
+                return code + [Instr("MEM_READ_U8", args), Instr(OpcodeV1.STORE, [node.destination])]
+            if node.operation == "WRITE_U8":
+                return code + self.compile_expr(node.value_expr) + [Instr("MEM_WRITE_U8", args)]
+            raise BytecodeError(f"Primitive MEM.* invalide (ligne {node.line}).")
 
         if cls == "AssignNode":
             # exec_node ligne 1074-1080 : deux chemins distincts selon
@@ -2074,6 +2115,9 @@ class UVIVirtualMachine:
         max_string_length: int = DEFAULT_MAX_STRING_LENGTH,
         max_steps: int = DEFAULT_MAX_STEPS,
         profile: bool = False,
+        *,
+        admin_memory_authorized: bool = False,
+        admin_memory_bytes: int = uvi_memory.DEFAULT_ADMIN_BYTES,
     ):
         self.vfs = vfs if vfs is not None else InMemoryVFS()
         self.shion_ask_fn = shion_ask_fn
@@ -2088,6 +2132,10 @@ class UVIVirtualMachine:
         self.max_string_length = max_string_length
         self.max_steps = max_steps
         self._profile_enabled = profile
+        if type(admin_memory_bytes) is not int or not 1 <= admin_memory_bytes <= uvi_memory.MAX_ADMIN_BYTES:
+            raise ValueError(f"Budget @admin : entier entre 1 et {uvi_memory.MAX_ADMIN_BYTES} octets.")
+        if admin_memory_authorized is True:
+            self._admin_memory_grant = admin_memory_bytes
         # Comptage par opcode (nom -> nombre d'exécutions) et par appel
         # nommé (DEF/*routine -> nombre d'invocations) -- initialisés
         # seulement si profile=True, pour n'ajouter AUCUN coût (mémoire
@@ -2773,8 +2821,23 @@ class UVIVirtualMachine:
         # que la toute première ligne rencontrée déclenche bien un
         # premier appel à check_line.
         last_debug_line = -1
+        admin = None
+        admin_grant = getattr(self, "_admin_memory_grant", None)
+        if admin_grant is not None:
+            del self._admin_memory_grant
 
         try:
+            if bytecode.get("requires_admin_memory") is True:
+                uvi_memory.validate_admin_bytecode(instrs)
+                if start_pc != 0 or call_stack_pcs or len(self.frame_stack) != 1:
+                    raise uvi_memory.AdminMemoryError(
+                        "ADMIN_INVALID_BYTECODE", "Une exécution @admin commence à l’entrée du programme."
+                    )
+                if admin_grant is None:
+                    raise uvi_memory.AdminMemoryError(
+                        "ADMIN_PERMISSION", "Mode @admin refusé : l’hôte doit autoriser les tampons pour cette exécution."
+                    )
+                admin = uvi_memory.AdminMemory(admin_grant)
             while pc < len(instrs):
                 steps += 1
                 if steps > self.max_steps:
@@ -3111,12 +3174,43 @@ class UVIVirtualMachine:
                     raise UVIRuntimeTrap(ops[0])
                 elif op == "HALT":
                     break
+                elif op in uvi_memory.ADMIN_OPS:
+                    if admin is None:
+                        raise uvi_memory.AdminMemoryError(
+                            "ADMIN_INVALID_BYTECODE", "Instruction @admin sans extension VM déclarée."
+                        )
+                    if op == "ADMIN_ENTER":
+                        if call_stack_pcs or len(self.frame_stack) != 1:
+                            raise uvi_memory.AdminMemoryError(
+                                "ADMIN_INVALID_BYTECODE", "Un appel ne peut pas ouvrir de région @admin."
+                            )
+                        admin.begin()
+                    elif op == "ADMIN_EXIT":
+                        admin.close()
+                    else:
+                        required = 2 if op == "MEM_WRITE_U8" else 1
+                        if len(self.stack) < required:
+                            raise uvi_memory.AdminMemoryError(
+                                "ADMIN_INVALID_BYTECODE", "Une instruction MEM.* manque de valeurs."
+                            )
+                        if op == "MEM_ALLOC":
+                            admin.alloc(ops[0], self.stack.pop())
+                        elif op == "MEM_READ_U8":
+                            self.stack.append(admin.read_u8(ops[0], self.stack.pop()))
+                        else:
+                            value = self.stack.pop()
+                            admin.write_u8(ops[0], self.stack.pop(), value)
                 else:
                     raise UVIRuntimeTrap("UNKNOWN_OPCODE", op)
 
                 pc += 1
-        except UVIRuntimeTrap as trap:
-            trapped_code, trapped_msg = trap.code, trap.message
+        except (UVIRuntimeTrap, uvi_memory.AdminMemoryError) as trap:
+            trapped_code = trap.code
+            trapped_msg = trap.message if isinstance(trap, UVIRuntimeTrap) else str(trap)
+        finally:
+            # Aussi lors de @STOP, d’une erreur ou d’une pause de débogage.
+            if admin is not None:
+                admin.close()
 
         profile_data = None
         if self._profile_enabled:
@@ -3278,12 +3372,11 @@ class UVIBytecodeOptimizer:
         _resolve_labels() exactement comme compile_program le fait, avec
         self.optimize() entre les deux."""
         symbolic = compiler.compile_symbolic(ast_nodes)
+        # La passe de code mort ne connaît pas les bornes @admin.
+        if any(i.opcode in uvi_memory.ADMIN_OPS for i in symbolic):
+            return compiler._program_from_resolved(compiler._resolve_labels(symbolic))
         optimized = self.optimize(symbolic)
-        resolved = compiler._resolve_labels(optimized)
-        return {
-            "bytecode_version": "1.0",
-            "instructions": [i.to_dict() for i in resolved],
-        }
+        return compiler._program_from_resolved(compiler._resolve_labels(optimized))
 
     # -- Passe 1 : repliement de constantes -------------------------------
 
@@ -5401,6 +5494,35 @@ class DefNode(ASTNode):
     body: List[Any] = field(default_factory=list)
 
 @dataclass
+class AdminBlockNode(ASTNode):
+    body: List[Any] = field(default_factory=list)
+
+
+@dataclass
+class AdminMemoryNode(ASTNode):
+    operation: str = ""
+    buffer_name: str = ""
+    expr: str = ""
+    value_expr: str = ""
+    destination: str = ""
+
+
+def first_admin_block(nodes):
+    for node in nodes:
+        if isinstance(node, AdminBlockNode):
+            return node
+        if isinstance(node, IfNode):
+            result = first_admin_block(node.then_block) or first_admin_block(node.else_block)
+        elif isinstance(node, (ForNode, WhileNode, DefNode, RoutineDefNode)):
+            result = first_admin_block(node.body)
+        else:
+            result = None
+        if result is not None:
+            return result
+    return None
+
+
+@dataclass
 class CallNode(ASTNode):
     name: str = ""
     args: List[str] = field(default_factory=list)
@@ -6604,7 +6726,7 @@ class UVIParser:
             args=[self._reconstruct_expr(group) for group in groups], dest=dest,
         )
 
-    def _from_indented(self, statement):
+    def _from_indented(self, statement, *, in_admin=False, in_callable=False):
         tokens = statement.tokens
         head = tokens[0]
         line = head.line
@@ -6612,7 +6734,47 @@ class UVIParser:
         def error(message, token=head):
             raise uvi_syntax.LayoutError(message, token.line, token.column + 1)
 
+        if head.value == "@admin":
+            if in_admin or in_callable:
+                error("@admin est interdit dans un autre bloc @admin, une fonction ou une routine.")
+            if tuple(t.type for t in tokens[1:]) != ("ARROW",):
+                error("Écris seulement @admin -> pour ouvrir une région.")
+            return AdminBlockNode(line=line, body=[
+                self._from_indented(child, in_admin=True) for child in statement.body
+            ])
+
+        if head.value.startswith("MEM."):
+            if not in_admin:
+                error("Utilise MEM.* uniquement dans un bloc @admin.")
+            operation = head.value[4:]
+            groups = self._split_tokens_by_type(tokens[1:], "ARROW")
+            expected = {"ALLOC": 2, "READ_U8": 3, "WRITE_U8": 3}.get(operation)
+            if expected != len(groups) or any(not group for group in groups):
+                error("Opérandes MEM.* invalides : ALLOC taille -> tampon, READ_U8 tampon -> offset -> résultat, WRITE_U8 tampon -> offset -> octet.")
+            name_group = groups[-1] if operation == "ALLOC" else groups[0]
+            if (len(name_group) != 1 or name_group[0].type != "EXPR"
+                    or not uvi_memory.is_buffer_name(name_group[0].value)):
+                error("Le tampon doit être un identifiant sans guillemets.", name_group[0])
+            name = name_group[0].value
+            if operation == "ALLOC":
+                return AdminMemoryNode(line=line, operation=operation, buffer_name=name,
+                                       expr=self._reconstruct_expr(groups[0]))
+            expr = self._reconstruct_expr(groups[1])
+            if operation == "WRITE_U8":
+                return AdminMemoryNode(line=line, operation=operation, buffer_name=name,
+                                       expr=expr, value_expr=self._reconstruct_expr(groups[2]))
+            if (len(groups[2]) != 1 or groups[2][0].type != "EXPR"
+                    or not uvi_memory.is_buffer_name(groups[2][0].value)):
+                error("La destination de MEM.READ_U8 doit être une variable.", groups[2][0])
+            return AdminMemoryNode(line=line, operation=operation, buffer_name=name,
+                                   expr=expr, destination=groups[2][0].value)
+
+        if in_admin and statement.body is not None and head.type not in {"IF", "FOR", "WHILE"}:
+            error("Dans @admin, seuls ~, % et %% peuvent ouvrir un autre bloc.")
+
         if statement.body is None:
+            if in_admin and (head.type == "CALL" or any(t.type == "CALL" for t in tokens[1:])):
+                error("Les appels utilisateur sont interdits dans @admin.")
             if head.type == "SIGNATURE" or head.value == "@SYNTAX":
                 error("Les directives @UVI et @SYNTAX INDENT appartiennent à l’en-tête du fichier.")
             if head.type == "STOP_CMD" and len(tokens) != 1:
@@ -6628,6 +6790,8 @@ class UVIParser:
             node = self._parse_tokens(tokens, line)
             if isinstance(node, UnknownNode):
                 error(f"Instruction UVI inconnue ou mal formée : {node.raw}.")
+            if in_admin and not isinstance(node, (AssignNode, PrintNode, StopNode)):
+                error("Seules les affectations, l’affichage et @STOP sont admis ici, en plus de MEM.*.")
             return node
 
         text = self._reconstruct_expr(tokens[1:-1])
@@ -6649,9 +6813,11 @@ class UVIParser:
         elif not text:
             error("Il manque l’expression de l’en-tête.")
 
-        body = [self._from_indented(child) for child in statement.body]
+        child_flags = {"in_admin": in_admin,
+                       "in_callable": in_callable or head.type in {"DEF", "ROUTINE"}}
+        body = [self._from_indented(child, **child_flags) for child in statement.body]
         if head.type == "IF":
-            otherwise = [self._from_indented(child) for child in statement.otherwise or []]
+            otherwise = [self._from_indented(child, **child_flags) for child in statement.otherwise or []]
             return IfNode(line=line, condition=text, then_block=body, else_block=otherwise)
         if head.type == "FOR":
             return ForNode(line=line, count_expr=text, body=body)
@@ -6695,6 +6861,11 @@ class UVIParser:
                 d["call_node"] = self.ast_to_dict(node.call_node)
         elif isinstance(node, PrintNode):
             d["expr"] = node.expr
+        elif isinstance(node, AdminBlockNode):
+            d["body"] = [self.ast_to_dict(n) for n in node.body]
+        elif isinstance(node, AdminMemoryNode):
+            d.update(operation=node.operation, buffer_name=node.buffer_name,
+                     expr=node.expr, value_expr=node.value_expr, destination=node.destination)
         elif isinstance(node, IfNode):
             d.update({"condition": node.condition,
                       "then_block": [self.ast_to_dict(n) for n in node.then_block],
@@ -6763,6 +6934,8 @@ class UVIBytecodeCompiler:
         return instructions
 
     def _compile_node(self, node: ASTNode) -> List[Instruction]:
+        if isinstance(node, (AdminBlockNode, AdminMemoryNode)):
+            raise BytecodeError("@admin nécessite le compilateur de bytecode exécutable.")
         if node is None:
             return []
         if isinstance(node, SignatureNode):
@@ -8808,6 +8981,15 @@ class UVIEvaluator:
             self._emit_error("INDENT_SYNTAX", message, exc.line, exc.column)
             return
 
+        admin_node = first_admin_block(ast_nodes)
+        if admin_node is not None:
+            if not is_sub_sequence:
+                self.is_running = False
+                self.current_run_line = 0
+            self._emit_error("ADMIN_VM_REQUIRED", "@admin nécessite une exécution avec la VM.",
+                             admin_node.line)
+            return
+
         for node in ast_nodes:
             if self.error_flag:
                 break
@@ -9106,14 +9288,23 @@ class IAAgent:
 
     def export_bytecode(self):
         code = self.ide.editor.get("1.0", "end")
-        lines = code.splitlines()
-        ast_nodes = self.engine.parser.parse_program(lines)
-        compiler = UVIBytecodeCompiler()
-        flat = compiler.flatten_bytecode(ast_nodes)
-        bc_json = compiler.bytecode_to_json(flat)
+        try:
+            ast_nodes = self.engine.parser.parse_program(code.splitlines())
+            if first_admin_block(ast_nodes) is not None:
+                program = UVIBytecodeCompilerV2().compile_program(ast_nodes)
+                bc_json = json.dumps(program, indent=2, ensure_ascii=False)
+                count = len(program["instructions"])
+            else:
+                compiler = UVIBytecodeCompiler()
+                flat = compiler.flatten_bytecode(ast_nodes)
+                bc_json = compiler.bytecode_to_json(flat)
+                count = len(flat)
+        except BytecodeError as exc:
+            self.ide.log(f"Erreur d’export bytecode : {exc}", "err")
+            return
         self.vfs.write_file("bytecode_export.json", bc_json)
         self.ide.update_vfs_list()
-        self.speak_and_log(f"IA : Bytecode linéaire exporté ({len(flat)} instructions) dans 'bytecode_export.json'.", "ok")
+        self.speak_and_log(f"IA : Bytecode linéaire exporté ({count} instructions) dans 'bytecode_export.json'.", "ok")
 
     def write_to_editor(self, code_snippet):
         self.ide.editor.insert("end", f"\n{code_snippet}")

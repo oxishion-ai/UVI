@@ -281,13 +281,14 @@ class UVIMobileApp(App):
         """Le bouton EXÉCUTER devient ARRÊTER pendant l'exécution (même
         parti pris que UVIIDE._mode_execution : un bouton grisé pendant
         qu'un script tourne serait précisément l'inverse du besoin)."""
-        if self.moteur.is_running:
+        if self.moteur.is_running or getattr(self, "_vm_executing", False):
             self.arreter()
         else:
             self.executer()
 
     def executer(self, vm: bool = False):
-        if self.moteur.is_running:
+        if (self.moteur.is_running or getattr(self, "_vm_executing", False)
+                or getattr(self, "_admin_confirmation_pending", False)):
             return
         lignes = self.editeur.lignes
         if not lignes or lignes[0].strip() != "@UVI":
@@ -295,30 +296,52 @@ class UVIMobileApp(App):
             self.hote.log("Signature @UVI absente.", "err")
             return
 
+        corps = editor_script_lines(lignes)
+        try:
+            noeuds = self.moteur.parser.parse_program(corps)
+        except moteur_uvi.UVISyntaxError as error:
+            self._afficher("console")
+            self.hote.log(str(error), "err")
+            return
+        except Exception:
+            noeuds = []  # Le chemin d’exécution conserve le diagnostic historique.
+        dessine = any(isinstance(n, moteur_uvi.DrawNode) for n in noeuds)
+        if vm and moteur_uvi.first_admin_block(noeuds) is not None:
+            confirm = getattr(self.moteur.ide, "confirm_admin_memory", None)
+            if not callable(confirm):
+                self._afficher("console")
+                self.hote.log("Mode @admin refusé par l’hôte.", "err")
+                return
+            self._admin_confirmation_pending = True
+
+            def decision(granted):
+                if not self._admin_confirmation_pending:
+                    return
+                self._admin_confirmation_pending = False
+                if granted is True:
+                    self._lancer_execution(corps, vm, dessine, True)
+                else:
+                    self._afficher("console")
+                    self.hote.log("Mode @admin refusé : aucun code exécuté.", "err")
+
+            confirm(decision)
+            return
+        self._lancer_execution(corps, vm, dessine)
+
+    def _lancer_execution(self, corps, vm, dessine, admin_granted=False):
         self.moteur.stop_requested = False
         self.moteur._stop_line = 0
         self.pave.reinitialiser()
         self.canevas.effacer()
-
-        # Bascule automatique vers le canevas si le script dessine -- même
-        # détection que UVIIDE.run_script, faite sur l'AST AVANT de lancer le
-        # thread, donc sans course avec _exec_draw.
-        try:
-            noeuds = self.moteur.parser.parse_program(editor_script_lines(lignes))
-            dessine = any(isinstance(n, moteur_uvi.DrawNode) for n in noeuds)
-        except Exception:
-            dessine = False
         self._afficher("canevas" if dessine else "console")
-
+        self._vm_executing = vm
         self._mode_execution(True)
         self._debut_execution = time.time()
         horodatage = datetime.now().strftime("%H:%M:%S")
         self.hote.log("=== SÉQUENCE D'EXÉCUTION — %s ===" % horodatage, "sys")
         self.barre_etat.definir("Exécution en cours…")
-
-        corps = editor_script_lines(lignes)
         if vm:
-            threading.Thread(target=self._executer_vm, args=(corps,), daemon=True).start()
+            threading.Thread(target=self._executer_vm, args=(corps, admin_granted), daemon=True).start()
         else:
             threading.Thread(target=self._executer_treewalker, args=(corps,), daemon=True).start()
 
@@ -328,7 +351,7 @@ class UVIMobileApp(App):
         finally:
             Clock.schedule_once(lambda _dt: self._fin_execution(), 0)
 
-    def _executer_vm(self, corps):
+    def _executer_vm(self, corps, admin_granted=False):
         """Chemin VM bytecode -- même appel que UVIIDE._lancer_tests /
         run_script_vm : compile_and_run avec le parseur et le compilateur du
         moteur, la sortie étant renvoyée par callbacks vers l'hôte."""
@@ -337,6 +360,7 @@ class UVIMobileApp(App):
                 corps,
                 moteur_uvi.UVIParser(moteur_uvi.UVILexer()),
                 moteur_uvi.UVIBytecodeCompilerV2(),
+                admin_memory_authorized=admin_granted,
                 vfs=self.vfs,
                 print_fn=lambda v: self.hote.log(str(v), "info"),
                 draw_fn=self.hote.canvas_draw,
@@ -353,6 +377,7 @@ class UVIMobileApp(App):
             Clock.schedule_once(lambda _dt: self._fin_execution(), 0)
 
     def _fin_execution(self):
+        self._vm_executing = False
         duree = time.time() - self._debut_execution
         interrompu = bool(getattr(self.moteur, "stop_requested", False))
         self.hote.log("=== FIN DE LA SÉQUENCE — %.2f s ===" % duree, "sys")

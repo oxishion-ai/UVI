@@ -38,6 +38,7 @@ blocs de quatre espaces sous les en-têtes finissant par `->`. Les fichiers
 sans directive gardent leur syntaxe historique. Voir le
 [script d'exemple](docs/examples/indent.uvi) et la
 [RFC de migration](docs/RFC_UVI_INDENT_MEM_BOOTSTRAP.md).
+Le [mode @admin](docs/ADMIN_MEMORY_V1.md) ajoute des tampons VM bornés, sur autorisation ponctuelle de l’hôte.
 
 ## Structure du dépôt
 

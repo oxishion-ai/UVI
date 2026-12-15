@@ -1,0 +1,9 @@
+@UVI
+@SYNTAX INDENT
+@admin ->
+    MEM.ALLOC 4 -> tampon
+    MEM.READ_U8 tampon -> 0 -> avant
+    MEM.WRITE_U8 tampon -> 0 -> 42
+    MEM.READ_U8 tampon -> 0 -> apres
+! "Avant : {avant}"
+! "Après : {apres}"

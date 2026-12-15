@@ -175,7 +175,7 @@ def parse_layout(lines, lexer):
                 if token.type in {"PIPE", "ELSE_SEP"}:
                     raise LayoutError("Mets chaque instruction sur sa propre ligne ; utilise || -> pour la branche alternative.",
                                       token.line, token.column + 1)
-            is_block = first.type in _BLOCK_HEADS or (
+            is_block = first.type in _BLOCK_HEADS or first.value == "@admin" or (
                 first.type == "ROUTINE" and len(tokens) > 1
             )
             statement = Statement(tokens)

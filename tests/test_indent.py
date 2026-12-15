@@ -94,7 +94,7 @@ def test_header_with_an_operand_arrow_keeps_that_arrow():
     ("DEF f(x, x) ->\n    ! 1", 3, 1, "qu’une fois"),
     ("DEF f(x,) ->\n    ! 1", 3, 1, "virgules"),
     ("@STOP 1", 3, 7, "aucun argument"),
-    ("@admin ->\n    ! 1", 3, 1, "inconnu"),
+    ("@system ->\n    ! 1", 3, 1, "inconnu"),
 ])
 def test_positioned_layout_diagnostics(body, line, column, hint):
     with pytest.raises(U.UVISyntaxError) as caught:

@@ -29,6 +29,17 @@ WORKLOADS = {
 }
 
 
+ADMIN_WORKLOAD = """@UVI
+@SYNTAX INDENT
+@admin ->
+    MEM.ALLOC 256 -> tampon
+    % 2000 ->
+        MEM.WRITE_U8 tampon -> 255 -> 42
+        MEM.READ_U8 tampon -> 255 -> valeur
+! valeur
+"""
+
+
 def load_baseline(path):
     path = path / "uvi_engine.py" if path.is_dir() else path
     name = "_uvi_benchmark_baseline"
@@ -47,7 +58,10 @@ def compile_workload(source):
 
 
 def run_vm(module, bytecode, expected, *, debug):
-    vm = module.UVIVirtualMachine()
+    if bytecode.get("requires_admin_memory") is True:
+        vm = module.UVIVirtualMachine(admin_memory_authorized=True)
+    else:
+        vm = module.UVIVirtualMachine()
     if debug:
         vm.debugger = module.UVIDebugger()
     result = vm.run(bytecode)
@@ -88,6 +102,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--baseline", type=Path)
     parser.add_argument("--runs", type=int, default=15)
+    parser.add_argument("--include-admin", action="store_true",
+                        help="Also measure the bounded memory workload (candidate only).")
     options = parser.parse_args()
     if options.runs < 3:
         parser.error("--runs must be at least 3")
@@ -96,17 +112,21 @@ def main():
         modules.insert(0, ("baseline", load_baseline(options.baseline)))
     print(f"{platform.python_implementation()} {platform.python_version()}, {platform.machine()}, "
           f"{options.runs} runs per variant, 3 warm-ups")
-    for case, (source, expected) in WORKLOADS.items():
+    workloads = dict(WORKLOADS)
+    if options.include_admin:
+        workloads["admin"] = (ADMIN_WORKLOAD, "42")
+    for case, (source, expected) in workloads.items():
         compiled = compile_workload(source)
+        active_modules = modules[-1:] if case == "admin" else modules
         for debug in (False, True):
-            samples, steps = timings(modules, compiled, expected, runs=options.runs, debug=debug)
+            samples, steps = timings(active_modules, compiled, expected, runs=options.runs, debug=debug)
             print(f"{case:10} debug={str(debug):5} {steps:7} steps", end="")
-            for name, module in modules:
+            for name, module in active_modules:
                 values = samples[name]
                 peak = peak_memory(module, compiled, expected, debug=debug)
                 print(f" | {name} {statistics.median(values):.3f} ms "
                       f"[{min(values):.3f}–{max(values):.3f}], {peak} B peak", end="")
-            if options.baseline is not None:
+            if len(active_modules) == 2:
                 paired = [
                     100 * (baseline - candidate) / baseline
                     for baseline, candidate in zip(samples["baseline"], samples["candidate"])
