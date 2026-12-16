@@ -71,7 +71,7 @@ class AdmittingConstraint(PlanConstraintV2):
 
 def search_admitted_plan(model, prompt, *, max_executions=4, max_tokens=160,
                          beam_width=3, max_forwards=384, branch_width=3,
-                         candidate_limit=128):
+                         candidate_limit=128, prepare_plan=None):
     """Expand v2 plan prefixes; run only completed parser-allowed candidates."""
     import torch
 
@@ -83,12 +83,15 @@ def search_admitted_plan(model, prompt, *, max_executions=4, max_tokens=160,
     if model.plan_mode != PLAN_MODE:
         return AdmissionResult()
     tok, decoder = model.tokenizer, model.model
-    prompt, table = bind(prompt) if model.literal_mode == MODE else (prompt, {})
+    if prepare_plan is None:
+        prompt, table = bind(prompt) if model.literal_mode == MODE else (prompt, {})
+        guide = AdmittingConstraint(table, max_executions=max_executions)
+    else:
+        prompt, guide = prepare_plan(prompt, max_executions, model.literal_mode == MODE)
     try:
         prompt = plan_prompt(prompt)
     except ValueError:
         return AdmissionResult()
-    guide = AdmittingConstraint(table, max_executions=max_executions)
     max_tokens = max(1, min(int(max_tokens), decoder.cfg.context // 2, 256))
     cap = decoder.cfg.context - max_tokens - 2
     tokens = tok.encode(prompt)

@@ -228,6 +228,16 @@ def evaluate(rows, generate: Callable[[str], str]):
                 ok = result.trapped is None and _trace(result) == row["output"]
                 if "requires" in row:
                     ok = ok and set(row["requires"]) <= {type(n).__name__ for n in _nodes(nodes)}
+                if "expected_state" in row:
+                    ok = ok and all(k in result.variables and _dump(result.variables[k]) == _dump(v)
+                                    for k, v in row["expected_state"].items())
+                if "requires_counts" in row:
+                    counts = Counter(type(n).__name__ for n in _nodes(nodes))
+                    ok = ok and all(counts[k] == v for k,v in row["requires_counts"].items())
+                if "requires_symbols" in row:
+                    symbols = {(type(n).__name__, getattr(n, "name", None)) for n in _nodes(nodes)}
+                    ok = ok and all((kind, name) in symbols
+                                    for kind, names in row["requires_symbols"].items() for name in names)
                 if task == "optimize":
                     ok = ok and result.steps < row["steps"] and all(
                         k in result.variables and _dump(result.variables[k]) == _dump(v)
