@@ -10,7 +10,8 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
-from .literals import MODE, bind, restore
+from .literals import GENERATION_HEADER, MODE, bind, restore
+from .layout import HEADER, LAYOUT_MODE, MARGINS, Layout, opens_block, unpack_layout
 
 PAD, BOS, RESPONSE, EOS = range(4)
 BASE = 4
@@ -138,29 +139,68 @@ class Decoder(nn.Module):
 
 
 class Shion:
-    def __init__(self, model, tokenizer, experimental=True, literal_mode=None):
+    def __init__(self, model, tokenizer, experimental=True, literal_mode=None, layout_mode=None):
         self.model, self.tokenizer = model.eval(), tokenizer
         self.experimental = experimental
         self.literal_mode = literal_mode
+        self.layout_mode = layout_mode
 
     @torch.inference_mode()
-    def generate(self, prompt: str, max_tokens: int = 160, temperature: float = 0.0) -> str:
+    def generate(self, prompt: str, max_tokens: int = 160, temperature: float = 0.0,
+                 *, constrain_layout: bool = True) -> str:
         max_tokens = max(1, min(int(max_tokens), self.model.cfg.context // 2, 256))
         cap = self.model.cfg.context - max_tokens - 2
         prompt, table = bind(prompt) if self.literal_mode == MODE else (prompt, {})
         tokens = self.tokenizer.encode(prompt)
+        encoded_layout = self.layout_mode == LAYOUT_MODE and prompt.startswith(GENERATION_HEADER)
+        guide = Layout() if encoded_layout and constrain_layout else None
+        prefix_code = self.tokenizer.encode(HEADER) if guide else []
+        if guide and len(prefix_code) >= max_tokens:
+            return ""
         if len(tokens) > cap:
             # Preserve the task header and the most recent text in long conversations.
             prefix = min(24, cap // 4)
             tokens = tokens[:prefix] + tokens[-(cap - prefix):]
         device = self.model.tokens.weight.device
-        ids = torch.tensor([[BOS, *tokens, RESPONSE]], device=device)
+        ids = torch.tensor([[BOS, *tokens, RESPONSE, *prefix_code]], device=device)
         cache = None
-        answer = []
-        for _ in range(max_tokens):
+        answer = prefix_code[:]
+        if guide:
+            margin_ids = [self.tokenizer.lookup[m.encode()] for m in MARGINS]
+            newline_id = BASE + 10
+            opening_whitespace = [BASE + b for b in (9, 10, 13, 32)]
+            opening_whitespace += [BASE + 256 + i for i, p in enumerate(self.tokenizer.pieces)
+                                   if p[:1].isspace()]
+        elif encoded_layout:
+            # Decoding for the unmasked comparison still understands the
+            # representation that was learned during training.
+            margin_ids = []
+        else:
+            # A code-only marker is not a valid token in conversation.
+            margin_ids = [self.tokenizer.lookup[m.encode()] for m in MARGINS
+                          if m.encode() in self.tokenizer.lookup]
+        for _ in range(max_tokens - len(prefix_code)):
             logits, cache = self.model(ids, cache, incremental=True)
             logits = logits[0, -1]
             logits[:EOS] = -torch.inf
+            if guide and guide.expect_margin:
+                allowed = [margin_ids[n] for n in guide.margins()]
+                if guide.has_body and not guide.must_enter:
+                    allowed.append(EOS)
+                if not allowed:
+                    return ""  # Layout budget exhausted; don't emit an invented body.
+                chosen = logits[allowed].clone()
+                logits.fill_(-torch.inf)
+                logits[allowed] = chosen
+            elif guide:
+                logits[margin_ids] = -torch.inf
+                if not guide.line:
+                    logits[opening_whitespace] = -torch.inf
+                    logits[EOS] = -torch.inf
+                elif opens_block(self.tokenizer.decode(guide.line)):
+                    logits[EOS] = -torch.inf
+            elif margin_ids:
+                logits[margin_ids] = -torch.inf
             if temperature > 0:
                 values, indices = logits.topk(32)
                 token = indices[torch.multinomial((values / max(0.05, temperature)).softmax(0), 1)].item()
@@ -169,8 +209,17 @@ class Shion:
             if token == EOS:
                 break
             answer.append(token)
+            if guide:
+                if guide.expect_margin:
+                    guide.put_margin(margin_ids.index(token))
+                elif token == newline_id:
+                    guide.newline(self.tokenizer.decode)
+                else:
+                    guide.content(token)
             ids = torch.tensor([[token]], device=device)
         decoded = self.tokenizer.decode(answer).strip("\n ")
+        if encoded_layout:
+            decoded = unpack_layout(decoded)
         return restore(decoded, table) if table else decoded
 
 
@@ -188,5 +237,10 @@ def load_model(path, device="cpu"):
     literal_mode = meta.get("literal_mode")
     if literal_mode not in (None, MODE):
         raise ValueError("Mode de liaison des littéraux inconnu")
+    layout_mode = meta.get("layout_mode")
+    if layout_mode not in (None, LAYOUT_MODE):
+        raise ValueError("Mode de retrait expérimental inconnu")
+    if layout_mode and not all(m.encode() in tok.lookup for m in MARGINS):
+        raise ValueError("Jetons d'indentation manquants")
     return Shion(model.to(device), tok, experimental=meta.get("experimental") is not False,
-                 literal_mode=literal_mode)
+                 literal_mode=literal_mode, layout_mode=layout_mode)

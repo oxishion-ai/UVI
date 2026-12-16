@@ -243,6 +243,7 @@ def evaluate(rows, generate: Callable[[str], str]):
             elif task == "chat":
                 ok = (all(clue.lower() in answer.lower() for clue in row["clues"])
                       if "clues" in row else answer.strip() == row["answer"].strip())
+                ok = ok and not any(clue.lower() in answer.lower() for clue in row.get("forbidden", ()))
             else:
                 raise ValueError(task)
         except (ValueError, SyntaxError, U.BytecodeError, RecursionError, OverflowError):

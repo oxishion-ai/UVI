@@ -107,31 +107,32 @@ def continuation_model(path, seed, device):
     return model.to(device), tok
 
 
-def train(args, data, external):
+def train(args, data, external, *, warm_start=continuation_model, prepare=_prepared,
+          mixture=MIX, replay_weight=lambda row: 1, extra_meta=None):
     import torch
     from .train import atomic_save, cross_entropy, pack, validation_loss
 
     device = args.device
     randomizer = random.Random(args.seed)
-    model, tok = continuation_model(args.init, args.seed, device)
+    model, tok = warm_start(args.init, args.seed, device)
     args.out.mkdir(parents=True, exist_ok=False)
     memory = defaultdict(list)
     for row in data["train"]:
-        packed = pack(_prepared(row), tok, model.cfg.context)
+        packed = pack(prepare(row), tok, model.cfg.context)
         if packed is None:
             raise ValueError(f"Exemple d'entraînement trop long : {row['group']}")
-        memory[row["task"]].append(packed)
+        memory[row["task"]].extend([packed] * replay_weight(row))
         # Rehearse a minority of unbound variants, as inputs with reserved
         # markers or no numeric literals remain possible at inference.
         if row["task"] == "generate" and len(memory["generate"]) % 7 == 0:
-            also = pack(_prepared(row, use_slots=False), tok, model.cfg.context)
+            also = pack(prepare(row, use_slots=False), tok, model.cfg.context)
             if also is not None:
                 memory["generate"].append(also)
     validation = {}
     for task in ("generate", "chat"):
         rows = [r for r in data["validation"] if r["task"] == task]
         rows = random.Random(args.seed + 11).sample(rows, min(len(rows), 160))
-        packed = [pack(_prepared(r), tok, model.cfg.context) for r in rows]
+        packed = [pack(prepare(r), tok, model.cfg.context) for r in rows]
         if not packed or None in packed:
             raise ValueError(f"Validation {task} vide ou texte trop long.")
         validation[task] = sorted(packed, key=lambda a: len(a[0]))
@@ -139,11 +140,12 @@ def train(args, data, external):
             "seed": args.seed, "torch": str(torch.__version__), "device": device,
             "steps": args.steps, "lr": args.lr, "batch": args.batch, "threads": args.threads,
             "eval_every": args.interval, "optimizer": "AdamW, warmup over 40 steps then cosine",
-            "parameters": sum(p.numel() for p in model.parameters()), "sampling_weights": MIX,
+            "parameters": sum(p.numel() for p in model.parameters()), "sampling_weights": mixture,
             "data_sha256": dataset_signature(data), "external_sha256": dataset_signature(external),
             "split_tasks": {k: dict(Counter(r["task"] for r in rows))
                             for k, rows in {**data, "external": external}.items()},
             "validation_rows_used": {task: len(rows) for task, rows in validation.items()}}
+    meta.update(extra_meta or {})
     curve = []
     summary = {"metadata": meta, "config": asdict(model.cfg), "curve": curve}
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=0.1)
@@ -172,7 +174,7 @@ def train(args, data, external):
 
     record(0, None)
     for step in range(1, args.steps + 1):
-        choice = randomizer.choices(list(MIX), weights=list(MIX.values()), k=args.batch)
+        choice = randomizer.choices(list(mixture), weights=list(mixture.values()), k=args.batch)
         rows = [randomizer.choice(memory[t]) for t in choice]
         model.train()
         warm = min(40, max(1, args.steps // 10))
