@@ -71,3 +71,23 @@ def test_symlink_cannot_substitute_checkpoint_file(tmp_path):
     source.symlink_to(elsewhere)
     with pytest.raises(ValueError,match="réguliers"):
         C.verify(remote,identity)
+
+
+def test_fp32_checkpoint_requires_five_effective_steps(tmp_path):
+    identity={"steps":100,"checkpoint_every":25,"require_scaler":False,"require_smoke":True}
+    archive=C.probe(tmp_path/"drive")
+    local=_payload(tmp_path/"trainer",25,scaler=False)
+    with pytest.raises(ValueError,match="shion-smoke.json"):
+        C.save(local,archive,identity)
+    proof=[dict(step=i, loss_min=0.4, loss_max=0.6, learning_rate=0.0001,
+                grad_norm=0.2, adapter_max_delta=0.01) for i in range(1,6)]
+    path=local/"shion-smoke.json"
+    proof[4]["adapter_max_delta"]=0
+    path.write_text(json.dumps(proof))
+    with pytest.raises(ValueError,match="variation|delta"):
+        C.save(local,archive,identity)
+    proof[4]["adapter_max_delta"]=0.01
+    path.write_text(json.dumps(proof))
+    saved=C.save(local,archive,identity)
+    assert "scaler.pt" not in C.verify(saved,identity)
+    assert "shion-smoke.json" in C.verify(saved,identity)

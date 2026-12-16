@@ -1,6 +1,7 @@
 """Private, resumable Trainer snapshots. Never unpickle files for verification."""
 import argparse
 import json
+import math
 from pathlib import Path
 import re
 import secrets
@@ -42,8 +43,27 @@ def _files(path):
 
 def _validate_payload(path, step, identity, files):
     required=_REQUIRED | ({"scaler.pt"} if identity["require_scaler"] else set())
+    if identity.get("require_smoke"):
+        required.add("shion-smoke.json")
     if not required <= files.keys() or any(files[name]["size"] <= 0 for name in required):
         raise ValueError("État complet Trainer absent : "+str(sorted(required-files.keys())))
+    if identity.get("require_smoke"):
+        from .numerics import SMOKE_STEPS
+        name = "shion-smoke.json"
+        if files[name]["size"] > 16384:
+            raise ValueError("Preuve numérique trop volumineuse.")
+        smoke = json.loads((path / name).read_text(encoding="utf-8"))
+        if not isinstance(smoke, list) or len(smoke) != SMOKE_STEPS:
+            raise ValueError("Preuve des cinq pas absente.")
+        for index, row in enumerate(smoke, 1):
+            if not isinstance(row, dict) or row.get("step") != index:
+                raise ValueError("Pas du smoke test incohérent.")
+            for key in ("loss_min", "loss_max", "learning_rate", "grad_norm", "adapter_max_delta"):
+                value = row.get(key)
+                if type(value) not in (int, float) or not math.isfinite(value):
+                    raise ValueError(f"Preuve numérique invalide : {key}.")
+                if key not in ("loss_min", "loss_max") and value <= 0:
+                    raise ValueError(f"Preuve numérique non positive : {key}.")
     state=json.loads((path/"trainer_state.json").read_text(encoding="utf-8"))
     if state.get("global_step") != step or state.get("max_steps") != identity["steps"]:
         raise ValueError("Numéro de pas Trainer ou budget incohérent.")

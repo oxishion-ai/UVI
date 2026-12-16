@@ -28,16 +28,30 @@ python -m shion_gpu.train --train ./shion-corpus/train.jsonl \
 ```
 
 Conserver le PyTorch CUDA du runtime. La version bitsandbytes épinglée
-contient le binaire CUDA 13.0 ; le notebook vérifie une opération NF4 sur
-la T4 avant de charger le 7B et conserve un journal lisible. Prévoir environ 24 Gio libres
-pour l’entraînement. QLoRA NF4 double quantification, calcul FP16 (pas
-BF16 sur T4), lot unitaire, accumulation 16 et sauvegardes périodiques.
+contient le binaire CUDA 13.0. Avant de charger le 7B, le run vérifie
+un passage avant/arrière NF4 en FP32 et sonde FP16 avec GradScaler ; il
+consigne également la disponibilité **native** de BF16 (pas sur T4).
+La sonde FP16 sur un petit tenseur n’établit pas la stabilité du 7B.
+Le profil de production de cet essai garde les poids gelés en NF4
+double quantification, mais calcule en FP32 avec des adaptateurs FP32,
+sans autocast ni GradScaler. Prévoir environ 24 Gio libres, un lot
+unitaire et une accumulation de 16. Le taux suit un cosinus sans
+échauffement à zéro.
+
+Les cinq premiers pas réels sur le corpus sont obligatoires et comptent
+dans les 100. Chaque micro-lot doit produire une perte brute finie.
+Chaque pas doit avoir une norme de gradients finie et non nulle,
+un taux positif, et modifier effectivement un tenseur LoRA B surveillé.
+Aucun pas ignoré ne compte. Les mêmes contrôles restent actifs ensuite ;
+export et sauvegardes sont interdits en cas d’échec. La validation finale
+doit aussi produire une perte finie.
+
 Les jalons 25, 50, 75 et 100 copient l’adaptateur, l’optimiseur, le
-planificateur, l’état Trainer, le RNG et le scaler FP16. Chaque copie est relue
-et vérifiée par SHA-256. Après une coupure, utiliser un nouveau `--out`, le même
-dossier durable, le même commit, les mêmes données et options, et ajouter
-`--resume`. Un jalon altéré ou incompatible est refusé, pas chargé. Ne pas
-lancer deux runtimes sur un même dossier.
+planificateur, l’état Trainer, le RNG et la preuve des cinq premiers pas.
+Chaque copie est relue et vérifiée par SHA-256. Après une coupure, utiliser
+un nouveau `--out`, le même dossier durable et les mêmes code, données et
+options, puis ajouter `--resume`. **Les anciens checkpoints FP16 ne sont
+pas réutilisables**. Ne pas lancer deux runtimes sur un même dossier.
 La perte de validation est mesurée après le 100ᵉ pas ; les deux bancs
 gelés ne servent pas à sélectionner les poids. L’assistant est supervisé sur sa **dernière réponse seulement**,
 EOS inclus ; historique, système et consigne sont masqués. Les traces
