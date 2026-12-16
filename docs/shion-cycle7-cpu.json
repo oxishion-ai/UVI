@@ -1,0 +1,532 @@
+{
+  "protocol": {
+    "data_sha256": "bfbaeca8d750e3bc0cd1010a939965c8d9351c1f4927adad188bcab27fc89ce2",
+    "test_sha256": {
+      "legacy": "7b17a2dfaf3809bce4b333b590711aec16f549bb23110174fd899457884b9d20",
+      "cycle2_external": "5b9c25f530c2f5591d025adc08af1eda330d346b7e3d8a58e68e1bc2437f4d10",
+      "cycle3_external": "801700a6c6004ffe61c9d05c0c2d022d2cd5adc7eb0eca7e6c471ac9b780ff82",
+      "cycle4_external": "f325d083dc25e66e089adb13c347fd34a5728b3a3a3ec71aa09214738f03aa90",
+      "cycle5_external": "4c437780e03de861dcbe916cac12dc0d17d93dbd61d2ba127b1e0706f52e5881",
+      "cycle6_external": "96e0e8644932b5216cf19b24ff82ae413c81e9e8be15d00988e5fe7b5fe0105b",
+      "cycle7_external": "855847fd40754a97189d5ccffb009c498820de4d7205fdb58463511e976b6164"
+    },
+    "counts": {
+      "legacy": {
+        "generate": 110,
+        "explain": 110,
+        "diagnose": 92,
+        "repair": 92,
+        "optimize": 19,
+        "chat": 21
+      },
+      "cycle2_external": {
+        "chat": 12,
+        "generate": 8
+      },
+      "cycle3_external": {
+        "generate": 11,
+        "chat": 12
+      },
+      "cycle4_external": {
+        "generate": 12,
+        "chat": 6
+      },
+      "cycle5_external": {
+        "generate": 33,
+        "explain": 3,
+        "diagnose": 2,
+        "repair": 2,
+        "optimize": 1,
+        "chat": 34
+      },
+      "cycle6_external": {
+        "generate": 36,
+        "chat": 36
+      },
+      "cycle7_external": {
+        "generate": 30,
+        "chat": 30
+      }
+    }
+  },
+  "previous_cycle_active": {
+    "cycle5_external": {
+      "generate": {
+        "total": 33,
+        "passed": 0,
+        "parser_valid": 30,
+        "vm_completed": 16
+      },
+      "explain": {
+        "total": 3,
+        "passed": 0
+      },
+      "diagnose": {
+        "total": 2,
+        "passed": 0
+      },
+      "repair": {
+        "total": 2,
+        "passed": 0
+      },
+      "optimize": {
+        "total": 1,
+        "passed": 0
+      },
+      "chat": {
+        "total": 34,
+        "passed": 0
+      }
+    },
+    "cycle6_external": {
+      "generate": {
+        "total": 36,
+        "passed": 0,
+        "parser_valid": 25,
+        "vm_completed": 16
+      },
+      "chat": {
+        "total": 36,
+        "passed": 0
+      }
+    }
+  },
+  "training": {
+    "metadata": {
+      "experimental": true,
+      "literal_mode": "uvi-number-slots-v1",
+      "parent_sha256": "831b97664039ef8829d348b45d7ac5e71517d718108f20aac715a5fcd9166bb8",
+      "seed": 1111,
+      "torch": "2.8.0+cpu",
+      "device": "cpu",
+      "steps": 660,
+      "lr": 0.00016,
+      "batch": 8,
+      "threads": 7,
+      "eval_every": 165,
+      "optimizer": "AdamW, warmup over 40 steps then cosine",
+      "parameters": 26085376,
+      "sampling_weights": {
+        "generate": 41,
+        "chat": 49,
+        "diagnose": 3,
+        "repair": 3,
+        "explain": 3,
+        "optimize": 1
+      },
+      "data_sha256": "bfbaeca8d750e3bc0cd1010a939965c8d9351c1f4927adad188bcab27fc89ce2",
+      "external_sha256": "d42d2c9c775dfd6a7a584ab6d65222529463b593a204d4942c721b5823f949d4",
+      "split_tasks": {
+        "train": {
+          "generate": 4685,
+          "explain": 1290,
+          "diagnose": 776,
+          "repair": 776,
+          "optimize": 144,
+          "chat": 1234
+        },
+        "validation": {
+          "explain": 199,
+          "diagnose": 98,
+          "repair": 98,
+          "optimize": 18,
+          "generate": 160,
+          "chat": 160
+        },
+        "test": {
+          "generate": 110,
+          "explain": 110,
+          "diagnose": 92,
+          "repair": 92,
+          "optimize": 19,
+          "chat": 21
+        },
+        "external": {
+          "chat": 130,
+          "generate": 130,
+          "explain": 3,
+          "diagnose": 2,
+          "repair": 2,
+          "optimize": 1
+        }
+      },
+      "validation_rows_used": {
+        "generate": 160,
+        "chat": 160
+      },
+      "layout_mode": "uvi-indent-tokens-v1",
+      "plan_mode": "uvi-plan-v1",
+      "evidence_mode": true,
+      "constrained_plans": true,
+      "experimental_search_dialect": 2,
+      "experiment_vm_admission": true,
+      "resume_every": 55,
+      "test_partitions": {
+        "legacy": "7b17a2dfaf3809bce4b333b590711aec16f549bb23110174fd899457884b9d20",
+        "cycle2_external": "5b9c25f530c2f5591d025adc08af1eda330d346b7e3d8a58e68e1bc2437f4d10",
+        "cycle3_external": "801700a6c6004ffe61c9d05c0c2d022d2cd5adc7eb0eca7e6c471ac9b780ff82",
+        "cycle4_external": "f325d083dc25e66e089adb13c347fd34a5728b3a3a3ec71aa09214738f03aa90",
+        "cycle5_external": "4c437780e03de861dcbe916cac12dc0d17d93dbd61d2ba127b1e0706f52e5881",
+        "cycle6_external": "96e0e8644932b5216cf19b24ff82ae413c81e9e8be15d00988e5fe7b5fe0105b",
+        "cycle7_external": "855847fd40754a97189d5ccffb009c498820de4d7205fdb58463511e976b6164"
+      }
+    },
+    "config": {
+      "vocab": 1178,
+      "context": 512,
+      "width": 512,
+      "heads": 8,
+      "layers": 8
+    },
+    "curve": [
+      {
+        "step": 0,
+        "train_batch_loss": null,
+        "validation_loss": {
+          "generate": 0.2987654421957074,
+          "chat": 0.9665298170073893
+        },
+        "macro_validation_loss": 0.6326476296015483,
+        "supervised_tokens": 0,
+        "elapsed_s": 8.85
+      },
+      {
+        "step": 1,
+        "train_batch_loss": 0.06091177836060524,
+        "validation_loss": {
+          "generate": 0.2986306987896774,
+          "chat": 0.966229685114627
+        },
+        "macro_validation_loss": 0.6324301919521522,
+        "supervised_tokens": 461,
+        "elapsed_s": 18.22
+      },
+      {
+        "step": 165,
+        "train_batch_loss": 0.0774369016289711,
+        "validation_loss": {
+          "generate": 0.14485677944122494,
+          "chat": 0.9510147264884221
+        },
+        "macro_validation_loss": 0.5479357529648236,
+        "supervised_tokens": 55550,
+        "elapsed_s": 202.03
+      },
+      {
+        "step": 330,
+        "train_batch_loss": 0.06868696957826614,
+        "validation_loss": {
+          "generate": 0.08079271597786174,
+          "chat": 0.8964650566647162
+        },
+        "macro_validation_loss": 0.488628886321289,
+        "supervised_tokens": 113179,
+        "elapsed_s": 360.98
+      },
+      {
+        "step": 495,
+        "train_batch_loss": 0.036599136888980865,
+        "validation_loss": {
+          "generate": 0.059665979406195065,
+          "chat": 0.8852520256121623
+        },
+        "macro_validation_loss": 0.4724590025091787,
+        "supervised_tokens": 168326,
+        "elapsed_s": 522.53
+      },
+      {
+        "step": 660,
+        "train_batch_loss": 0.0396423302590847,
+        "validation_loss": {
+          "generate": 0.04800783732075535,
+          "chat": 0.8754622219014464
+        },
+        "macro_validation_loss": 0.46173502961110086,
+        "supervised_tokens": 225519,
+        "elapsed_s": 686.64
+      }
+    ],
+    "best": {
+      "step": 660,
+      "train_batch_loss": 0.0396423302590847,
+      "validation_loss": {
+        "generate": 0.04800783732075535,
+        "chat": 0.8754622219014464
+      },
+      "macro_validation_loss": 0.46173502961110086,
+      "supervised_tokens": 225519,
+      "elapsed_s": 686.64
+    }
+  },
+  "cycle6_control": {
+    "checkpoint_sha256": "831b97664039ef8829d348b45d7ac5e71517d718108f20aac715a5fcd9166bb8",
+    "test_sha256": {
+      "cycle5_external": "4c437780e03de861dcbe916cac12dc0d17d93dbd61d2ba127b1e0706f52e5881",
+      "cycle6_external": "96e0e8644932b5216cf19b24ff82ae413c81e9e8be15d00988e5fe7b5fe0105b",
+      "cycle7_external": "855847fd40754a97189d5ccffb009c498820de4d7205fdb58463511e976b6164"
+    },
+    "active": {
+      "cycle5_external": {
+        "generate": {
+          "total": 33,
+          "passed": 0,
+          "parser_valid": 22,
+          "vm_completed": 22
+        },
+        "explain": {
+          "total": 3,
+          "passed": 0
+        },
+        "diagnose": {
+          "total": 2,
+          "passed": 0
+        },
+        "repair": {
+          "total": 2,
+          "passed": 0
+        },
+        "optimize": {
+          "total": 1,
+          "passed": 0
+        },
+        "chat": {
+          "total": 34,
+          "passed": 0
+        }
+      },
+      "cycle6_external": {
+        "generate": {
+          "total": 36,
+          "passed": 0,
+          "parser_valid": 19,
+          "vm_completed": 19
+        },
+        "chat": {
+          "total": 36,
+          "passed": 0
+        }
+      },
+      "cycle7_external": {
+        "generate": {
+          "total": 30,
+          "passed": 0,
+          "parser_valid": 20,
+          "vm_completed": 20
+        },
+        "chat": {
+          "total": 30,
+          "passed": 0
+        }
+      }
+    },
+    "ablation_no_admission": {
+      "cycle5_external": {
+        "generate": {
+          "total": 33,
+          "passed": 0,
+          "parser_valid": 30,
+          "vm_completed": 16
+        }
+      },
+      "cycle6_external": {
+        "generate": {
+          "total": 36,
+          "passed": 0,
+          "parser_valid": 25,
+          "vm_completed": 16
+        }
+      },
+      "cycle7_external": {
+        "generate": {
+          "total": 30,
+          "passed": 0,
+          "parser_valid": 21,
+          "vm_completed": 16
+        }
+      }
+    },
+    "admission_stats": {
+      "executed": 237,
+      "admitted": 157,
+      "trapped": 80,
+      "refused": 0,
+      "cache_hits": 0,
+      "budget_refused": 156,
+      "calls": 99
+    }
+  },
+  "cycle7": {
+    "checkpoint_sha256": "df3f061ee2b0ea4052544134c724e673dd674bd01e5104f8cd37bcbb0010b1eb",
+    "test_sha256": {
+      "legacy": "7b17a2dfaf3809bce4b333b590711aec16f549bb23110174fd899457884b9d20",
+      "cycle2_external": "5b9c25f530c2f5591d025adc08af1eda330d346b7e3d8a58e68e1bc2437f4d10",
+      "cycle3_external": "801700a6c6004ffe61c9d05c0c2d022d2cd5adc7eb0eca7e6c471ac9b780ff82",
+      "cycle4_external": "f325d083dc25e66e089adb13c347fd34a5728b3a3a3ec71aa09214738f03aa90",
+      "cycle5_external": "4c437780e03de861dcbe916cac12dc0d17d93dbd61d2ba127b1e0706f52e5881",
+      "cycle6_external": "96e0e8644932b5216cf19b24ff82ae413c81e9e8be15d00988e5fe7b5fe0105b",
+      "cycle7_external": "855847fd40754a97189d5ccffb009c498820de4d7205fdb58463511e976b6164"
+    },
+    "active": {
+      "legacy": {
+        "generate": {
+          "total": 110,
+          "passed": 53,
+          "parser_valid": 110,
+          "vm_completed": 110
+        },
+        "explain": {
+          "total": 110,
+          "passed": 3
+        },
+        "diagnose": {
+          "total": 92,
+          "passed": 79
+        },
+        "repair": {
+          "total": 92,
+          "passed": 51,
+          "parser_valid": 82,
+          "vm_completed": 81
+        },
+        "optimize": {
+          "total": 19,
+          "passed": 16,
+          "parser_valid": 16,
+          "vm_completed": 16
+        },
+        "chat": {
+          "total": 21,
+          "passed": 1
+        }
+      },
+      "cycle2_external": {
+        "chat": {
+          "total": 12,
+          "passed": 0
+        },
+        "generate": {
+          "total": 8,
+          "passed": 0,
+          "parser_valid": 3,
+          "vm_completed": 3
+        }
+      },
+      "cycle3_external": {
+        "generate": {
+          "total": 11,
+          "passed": 0,
+          "parser_valid": 5,
+          "vm_completed": 5
+        },
+        "chat": {
+          "total": 12,
+          "passed": 0
+        }
+      },
+      "cycle4_external": {
+        "generate": {
+          "total": 12,
+          "passed": 0,
+          "parser_valid": 4,
+          "vm_completed": 4
+        },
+        "chat": {
+          "total": 6,
+          "passed": 0
+        }
+      },
+      "cycle5_external": {
+        "generate": {
+          "total": 33,
+          "passed": 0,
+          "parser_valid": 9,
+          "vm_completed": 9
+        },
+        "explain": {
+          "total": 3,
+          "passed": 0
+        },
+        "diagnose": {
+          "total": 2,
+          "passed": 0
+        },
+        "repair": {
+          "total": 2,
+          "passed": 0
+        },
+        "optimize": {
+          "total": 1,
+          "passed": 0
+        },
+        "chat": {
+          "total": 34,
+          "passed": 0
+        }
+      },
+      "cycle6_external": {
+        "generate": {
+          "total": 36,
+          "passed": 0,
+          "parser_valid": 18,
+          "vm_completed": 18
+        },
+        "chat": {
+          "total": 36,
+          "passed": 0
+        }
+      },
+      "cycle7_external": {
+        "generate": {
+          "total": 30,
+          "passed": 0,
+          "parser_valid": 11,
+          "vm_completed": 11
+        },
+        "chat": {
+          "total": 30,
+          "passed": 0
+        }
+      }
+    },
+    "ablation_no_admission": {
+      "cycle5_external": {
+        "generate": {
+          "total": 33,
+          "passed": 0,
+          "parser_valid": 15,
+          "vm_completed": 9
+        }
+      },
+      "cycle6_external": {
+        "generate": {
+          "total": 36,
+          "passed": 0,
+          "parser_valid": 20,
+          "vm_completed": 12
+        }
+      },
+      "cycle7_external": {
+        "generate": {
+          "total": 30,
+          "passed": 0,
+          "parser_valid": 22,
+          "vm_completed": 8
+        }
+      }
+    },
+    "admission_stats": {
+      "executed": 589,
+      "admitted": 438,
+      "trapped": 151,
+      "refused": 0,
+      "cache_hits": 0,
+      "budget_refused": 576,
+      "calls": 240
+    }
+  },
+  "quality": {
+    "passed": 1231,
+    "ignored": 0,
+    "vm_runs": 15
+  }
+}

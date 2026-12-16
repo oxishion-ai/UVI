@@ -115,7 +115,11 @@ def train(args, data, external, *, warm_start=continuation_model, prepare=_prepa
     device = args.device
     randomizer = random.Random(args.seed)
     model, tok = warm_start(args.init, args.seed, device)
-    args.out.mkdir(parents=True, exist_ok=False)
+    resume_every = getattr(args, "resume_every", 0)
+    if resume_every < 0:
+        raise ValueError("Intervalle de reprise négatif.")
+    resume_path = args.out / "resume.pt"
+    args.out.mkdir(parents=True, exist_ok=bool(resume_every and resume_path.is_file()))
     memory = defaultdict(list)
     for row in data["train"]:
         packed = pack(prepare(row), tok, model.cfg.context)
@@ -172,8 +176,35 @@ def train(args, data, external, *, warm_start=continuation_model, prepare=_prepa
             summary["best"] = rec
         (args.out / "metrics.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n")
 
-    record(0, None)
-    for step in range(1, args.steps + 1):
+    last_step = 0
+    elapsed_before_resume = 0.0
+    if resume_every and resume_path.is_file():
+        state = torch.load(resume_path, map_location="cpu", weights_only=True)
+        if state["format"] != "shion-native-optimizer-v1" or state["summary"]["metadata"] != meta:
+            raise ValueError("Incompatibilité du checkpoint de reprise.")
+        last_step = state["step"]
+        if not isinstance(last_step, int) or not 1 <= last_step <= args.steps:
+            raise ValueError("Pas de reprise invalide.")
+        model.load_state_dict(state["model"], strict=True)
+        optimizer.load_state_dict(state["optimizer"])
+        randomizer.setstate(state["python_random"])
+        torch.set_rng_state(state["torch_random"])
+        if device == "cuda":
+            torch.cuda.set_rng_state_all(state["cuda_random"])
+        curve.extend(state["summary"]["curve"])
+        if "best" in state["summary"]:
+            summary["best"] = state["summary"]["best"]
+            best = summary["best"]["macro_validation_loss"]
+            if not (args.out / "best.pt").is_file():
+                raise ValueError("Checkpoint de sélection manquant.")
+        tokens = state["tokens"]
+        elapsed_before_resume = state["elapsed"]
+        start -= elapsed_before_resume
+        del state
+        print(json.dumps({"resumed_step": last_step}, ensure_ascii=False), flush=True)
+    else:
+        record(0, None)
+    for step in range(last_step + 1, args.steps + 1):
         choice = randomizer.choices(list(mixture), weights=list(mixture.values()), k=args.batch)
         rows = [randomizer.choice(memory[t]) for t in choice]
         model.train()
@@ -192,6 +223,13 @@ def train(args, data, external, *, warm_start=continuation_model, prepare=_prepa
         tokens += n.item()
         if step == 1 or step % args.interval == 0 or step == args.steps:
             record(step, loss.item())
+        if resume_every and (step == 1 or step % resume_every == 0 or step == args.steps):
+            atomic_save({"format": "shion-native-optimizer-v1", "step": step,
+                         "summary": summary, "model": model.state_dict(),
+                         "optimizer": optimizer.state_dict(), "python_random": randomizer.getstate(),
+                         "torch_random": torch.get_rng_state(),
+                         "cuda_random": torch.cuda.get_rng_state_all() if device == "cuda" else (),
+                         "tokens": tokens, "elapsed": time.monotonic() - start}, resume_path)
 
 
 def report(path, data, external, focus=False):
