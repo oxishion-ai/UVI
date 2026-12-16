@@ -138,11 +138,11 @@ def gguf_generator(path, *, executable, threads, gpu_layers):
                     raise RuntimeError("Le serveur local n’annonce pas le modèle démarré.")
                 break
 
-        def generate(prompt):
+        def generate(prompt, *, message_builder=messages):
             if child.poll() is not None:
                 raise RuntimeError("Le llama-server s’est arrêté.")
             reply = request_json(port, "/v1/chat/completions",
-                                 {"model": alias, "messages": messages(prompt),
+                                 {"model": alias, "messages": message_builder(prompt),
                                   "max_tokens": LIMIT, "temperature": 0, "stream": False}, api_key=api_key)
             content = reply["choices"][0]["message"]["content"]
             if not isinstance(content, str):
