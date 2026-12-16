@@ -165,13 +165,17 @@ def suites():
     )
 
 
+def fixture_prompt(fixture):
+    return make_prompt(fixture["task"], fixture["prompt"], fixture.get("history", ()))
+
+
 def evaluate_contracts(generate, fixtures=None):
     records, totals = [], Counter()
     fixtures = tuple(suites() if fixtures is None else fixtures)
     for fixture in fixtures:
         task = fixture["task"]
         # The generator receives no target, case input, rules, or fixture ID.
-        reply = generate(make_prompt(task, fixture["prompt"]))
+        reply = generate(fixture_prompt(fixture))
         if task == "generate":
             contract = behavior(reply, fixture["cases"], requires=fixture.get("requires", ()))
             totals.update(code_programs=1, parser_valid=contract["parser_valid"],
@@ -189,6 +193,34 @@ def evaluate_contracts(generate, fixtures=None):
             "totals":dict(totals),"records":records}
 
 
+def checkpoint_report(path, fixtures, *, threads=2, max_tokens=160, max_forwards=384):
+    import torch
+    from .cycle2 import digest_file
+    torch.set_num_threads(threads)
+    torch.use_deterministic_algorithms(True)
+    from .model import load_model
+    from .plan_v2 import lower_plan_v2
+    from .plan_search import search_plan
+    model = load_model(path)
+    if not model.experimental or not model.constrained_plans:
+        raise ValueError("Checkpoint natif expérimental avec plans contraints attendu.")
+    def generate(prompt):
+        if prompt.startswith("Écris le programme UVI demandé.") and model.plan_mode:
+            # Decode with prefix parsing only; executing before the
+            # counterexample binds its inputs would test the wrong program.
+            candidate = search_plan(model,prompt,dialect=2,max_tokens=max_tokens,max_forwards=max_forwards)
+            return lower_plan_v2(candidate.plan) if candidate.plan else ""
+        if prompt.startswith("Conversation"):
+            from .cycle8 import _ground, restore_reply
+            facts = _ground(prompt)
+            return restore_reply(model.generate(facts.prompt,use_evidence=False,max_tokens=max_tokens),facts) or ""
+        return model.generate(prompt,max_tokens=max_tokens)
+    result = evaluate_contracts(generate, fixtures)
+    result["checkpoint_sha256"] = digest_file(path)
+    result["decode_budget"] = {"max_tokens": max_tokens, "max_forwards": max_forwards}
+    return result
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
     source = p.add_mutually_exclusive_group(required=True)
@@ -204,33 +236,13 @@ def main(argv=None):
         p.error("Le bac VM isolé de cette évaluation exige Linux.")
     if args.fixture_smoke:
         fixtures = suites()
-        refs = {make_prompt(f["task"],f["prompt"]):f["reference"] for f in fixtures}
+        refs = {fixture_prompt(f): f["reference"] for f in fixtures}
         result = evaluate_contracts(refs.__getitem__,fixtures)
         if any(not item.get("intent",item.get("passes",False)) for item in result["records"]):
             p.exit(1,json.dumps(result,ensure_ascii=False)+"\n")
     else:
-        import torch
-        from .cycle2 import digest_file
-        torch.set_num_threads(args.threads)
-        torch.use_deterministic_algorithms(True)
-        from .model import load_model
-        from .plan_v2 import lower_plan_v2
-        from .plan_search import search_plan
-        model = load_model(args.checkpoint)
-        def generate(prompt):
-            if prompt.startswith("Écris le programme UVI demandé.") and model.plan_mode:
-                # Decode with prefix parsing only; executing before the
-                # counterexample binds its inputs would test the wrong program.
-                candidate = search_plan(model,prompt,dialect=2,max_tokens=args.max_tokens,max_forwards=args.max_forwards)
-                return lower_plan_v2(candidate.plan) if candidate.plan else ""
-            if prompt.startswith("Conversation"):
-                from .cycle8 import _ground, restore_reply
-                facts = _ground(prompt)
-                return restore_reply(model.generate(facts.prompt,use_evidence=False,max_tokens=args.max_tokens),facts) or ""
-            return model.generate(prompt,max_tokens=args.max_tokens)
-        result = evaluate_contracts(generate)
-        result["checkpoint_sha256"] = digest_file(args.checkpoint)
-        result["decode_budget"] = {"max_tokens": args.max_tokens, "max_forwards": args.max_forwards}
+        result = checkpoint_report(args.checkpoint, suites(), threads=args.threads,
+                                   max_tokens=args.max_tokens, max_forwards=args.max_forwards)
     print(json.dumps(result,ensure_ascii=False,indent=2))
     return 0
 

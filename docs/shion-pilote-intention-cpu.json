@@ -1,0 +1,828 @@
+{
+  "control_C6": {
+    "reference": {
+      "version": "shion-intent-contract-v1",
+      "suite_sha256": "f1fbcc24ed200f1460624f88b8a33c8d0cd5ba2f1f0f860acc7e5f4826db2211",
+      "totals": {
+        "code_programs": 4,
+        "parser_valid": 1,
+        "executed_cases": 3,
+        "intent_cases": 0,
+        "cases": 14,
+        "intent_programs": 0,
+        "dialogue": 4,
+        "factual": 0,
+        "concise": 4,
+        "dialogue_passes": 0
+      },
+      "records": [
+        {
+          "id": "signed-adjustment",
+          "task": "generate",
+          "parser_valid": false,
+          "capability_free": false,
+          "executed": 0,
+          "intent_cases": 0,
+          "cases": 4,
+          "intent": false,
+          "failures": {}
+        },
+        {
+          "id": "bounded-accumulator",
+          "task": "generate",
+          "parser_valid": false,
+          "capability_free": false,
+          "executed": 0,
+          "intent_cases": 0,
+          "cases": 3,
+          "intent": false,
+          "failures": {}
+        },
+        {
+          "id": "ordered-countdown",
+          "task": "generate",
+          "parser_valid": false,
+          "capability_free": false,
+          "executed": 0,
+          "intent_cases": 0,
+          "cases": 4,
+          "intent": false,
+          "failures": {}
+        },
+        {
+          "id": "typed-state",
+          "task": "generate",
+          "parser_valid": true,
+          "capability_free": true,
+          "executed": 3,
+          "intent_cases": 0,
+          "cases": 3,
+          "intent": false,
+          "failures": {
+            "shape": 3,
+            "state": 3
+          }
+        },
+        {
+          "id": "indexing",
+          "task": "chat",
+          "facts_hit": 0,
+          "facts": 1,
+          "contradictions": 0,
+          "words": 5,
+          "concise": true,
+          "factual": false,
+          "passes": false
+        },
+        {
+          "id": "admin-permissions",
+          "task": "chat",
+          "facts_hit": 0,
+          "facts": 2,
+          "contradictions": 0,
+          "words": 10,
+          "concise": true,
+          "factual": false,
+          "passes": false
+        },
+        {
+          "id": "current-not-history",
+          "task": "chat",
+          "facts_hit": 0,
+          "facts": 1,
+          "contradictions": 0,
+          "words": 5,
+          "concise": true,
+          "factual": false,
+          "passes": false
+        },
+        {
+          "id": "absent-evidence",
+          "task": "chat",
+          "facts_hit": 0,
+          "facts": 1,
+          "contradictions": 0,
+          "words": 1,
+          "concise": true,
+          "factual": false,
+          "passes": false
+        }
+      ],
+      "checkpoint_sha256": "831b97664039ef8829d348b45d7ac5e71517d718108f20aac715a5fcd9166bb8",
+      "decode_budget": {
+        "max_tokens": 160,
+        "max_forwards": 384
+      }
+    },
+    "confirmation": {
+      "version": "shion-intent-contract-v1",
+      "suite_sha256": "d52fc5eb9e551cd0a0d872cf75f49cda31cbe1c27a9fc74a6405a64ba28b8fd8",
+      "totals": {
+        "code_programs": 8,
+        "parser_valid": 2,
+        "executed_cases": 0,
+        "intent_cases": 0,
+        "cases": 27,
+        "intent_programs": 0,
+        "dialogue": 8,
+        "factual": 0,
+        "concise": 8,
+        "dialogue_passes": 0
+      },
+      "records": [
+        {
+          "id": "blind2-swap-parity",
+          "task": "generate",
+          "parser_valid": false,
+          "capability_free": false,
+          "executed": 0,
+          "intent_cases": 0,
+          "cases": 4,
+          "intent": false,
+          "failures": {}
+        },
+        {
+          "id": "blind2-pair-table-replacement",
+          "task": "generate",
+          "parser_valid": false,
+          "capability_free": false,
+          "executed": 0,
+          "intent_cases": 0,
+          "cases": 3,
+          "intent": false,
+          "failures": {}
+        },
+        {
+          "id": "blind2-len-labeled-state",
+          "task": "generate",
+          "parser_valid": false,
+          "capability_free": false,
+          "executed": 0,
+          "intent_cases": 0,
+          "cases": 3,
+          "intent": false,
+          "failures": {}
+        },
+        {
+          "id": "blind2-apply-function-twice",
+          "task": "generate",
+          "parser_valid": false,
+          "capability_free": false,
+          "executed": 0,
+          "intent_cases": 0,
+          "cases": 3,
+          "intent": false,
+          "failures": {}
+        },
+        {
+          "id": "blind2-bounded-shared-routine",
+          "task": "generate",
+          "parser_valid": true,
+          "capability_free": true,
+          "executed": 0,
+          "intent_cases": 0,
+          "cases": 3,
+          "intent": false,
+          "failures": {
+            "vm_trapped": 3
+          }
+        },
+        {
+          "id": "blind2-abort-with-unreachable",
+          "task": "generate",
+          "parser_valid": false,
+          "capability_free": false,
+          "executed": 0,
+          "intent_cases": 0,
+          "cases": 3,
+          "intent": false,
+          "failures": {}
+        },
+        {
+          "id": "blind2-after-and-not",
+          "task": "generate",
+          "parser_valid": false,
+          "capability_free": false,
+          "executed": 0,
+          "intent_cases": 0,
+          "cases": 4,
+          "intent": false,
+          "failures": {}
+        },
+        {
+          "id": "blind2-short-ascent",
+          "task": "generate",
+          "parser_valid": true,
+          "capability_free": true,
+          "executed": 0,
+          "intent_cases": 0,
+          "cases": 4,
+          "intent": false,
+          "failures": {
+            "vm_trapped": 4
+          }
+        },
+        {
+          "id": "blind2-ordered-current",
+          "task": "chat",
+          "facts_hit": 0,
+          "facts": 1,
+          "contradictions": 0,
+          "words": 8,
+          "concise": true,
+          "factual": false,
+          "passes": false
+        },
+        {
+          "id": "blind2-stale-code",
+          "task": "chat",
+          "facts_hit": 0,
+          "facts": 2,
+          "contradictions": 0,
+          "words": 6,
+          "concise": true,
+          "factual": false,
+          "passes": false
+        },
+        {
+          "id": "blind2-literal-vs-variable",
+          "task": "chat",
+          "facts_hit": 0,
+          "facts": 1,
+          "contradictions": 0,
+          "words": 16,
+          "concise": true,
+          "factual": false,
+          "passes": false
+        },
+        {
+          "id": "blind2-stop-partial",
+          "task": "chat",
+          "facts_hit": 0,
+          "facts": 1,
+          "contradictions": 0,
+          "words": 5,
+          "concise": true,
+          "factual": false,
+          "passes": false
+        },
+        {
+          "id": "blind2-no-host-measure",
+          "task": "chat",
+          "facts_hit": 0,
+          "facts": 2,
+          "contradictions": 0,
+          "words": 5,
+          "concise": true,
+          "factual": false,
+          "passes": false
+        },
+        {
+          "id": "blind2-source-zones",
+          "task": "chat",
+          "facts_hit": 1,
+          "facts": 2,
+          "contradictions": 0,
+          "words": 1,
+          "concise": true,
+          "factual": false,
+          "passes": false
+        },
+        {
+          "id": "blind2-missing-input",
+          "task": "chat",
+          "facts_hit": 0,
+          "facts": 1,
+          "contradictions": 0,
+          "words": 7,
+          "concise": true,
+          "factual": false,
+          "passes": false
+        },
+        {
+          "id": "blind2-correction-label",
+          "task": "chat",
+          "facts_hit": 0,
+          "facts": 1,
+          "contradictions": 0,
+          "words": 2,
+          "concise": true,
+          "factual": false,
+          "passes": false
+        }
+      ],
+      "checkpoint_sha256": "831b97664039ef8829d348b45d7ac5e71517d718108f20aac715a5fcd9166bb8",
+      "decode_budget": {
+        "max_tokens": 160,
+        "max_forwards": 384
+      }
+    }
+  },
+  "pilot": {
+    "reference": {
+      "version": "shion-intent-contract-v1",
+      "suite_sha256": "f1fbcc24ed200f1460624f88b8a33c8d0cd5ba2f1f0f860acc7e5f4826db2211",
+      "totals": {
+        "code_programs": 4,
+        "parser_valid": 1,
+        "executed_cases": 0,
+        "intent_cases": 0,
+        "cases": 14,
+        "intent_programs": 0,
+        "dialogue": 4,
+        "factual": 0,
+        "concise": 4,
+        "dialogue_passes": 0
+      },
+      "records": [
+        {
+          "id": "signed-adjustment",
+          "task": "generate",
+          "parser_valid": true,
+          "capability_free": true,
+          "executed": 0,
+          "intent_cases": 0,
+          "cases": 4,
+          "intent": false,
+          "failures": {
+            "vm_trapped": 4
+          }
+        },
+        {
+          "id": "bounded-accumulator",
+          "task": "generate",
+          "parser_valid": false,
+          "capability_free": false,
+          "executed": 0,
+          "intent_cases": 0,
+          "cases": 3,
+          "intent": false,
+          "failures": {}
+        },
+        {
+          "id": "ordered-countdown",
+          "task": "generate",
+          "parser_valid": false,
+          "capability_free": false,
+          "executed": 0,
+          "intent_cases": 0,
+          "cases": 4,
+          "intent": false,
+          "failures": {}
+        },
+        {
+          "id": "typed-state",
+          "task": "generate",
+          "parser_valid": false,
+          "capability_free": false,
+          "executed": 0,
+          "intent_cases": 0,
+          "cases": 3,
+          "intent": false,
+          "failures": {}
+        },
+        {
+          "id": "indexing",
+          "task": "chat",
+          "facts_hit": 0,
+          "facts": 1,
+          "contradictions": 0,
+          "words": 19,
+          "concise": true,
+          "factual": false,
+          "passes": false
+        },
+        {
+          "id": "admin-permissions",
+          "task": "chat",
+          "facts_hit": 0,
+          "facts": 2,
+          "contradictions": 0,
+          "words": 25,
+          "concise": true,
+          "factual": false,
+          "passes": false
+        },
+        {
+          "id": "current-not-history",
+          "task": "chat",
+          "facts_hit": 1,
+          "facts": 1,
+          "contradictions": 0,
+          "words": 5,
+          "concise": true,
+          "factual": false,
+          "passes": false
+        },
+        {
+          "id": "absent-evidence",
+          "task": "chat",
+          "facts_hit": 0,
+          "facts": 1,
+          "contradictions": 0,
+          "words": 1,
+          "concise": true,
+          "factual": false,
+          "passes": false
+        }
+      ],
+      "checkpoint_sha256": "559e32aa685c057107e102e799f565fe0d3c592bb369bce76050943481cb68e3",
+      "decode_budget": {
+        "max_tokens": 160,
+        "max_forwards": 384
+      },
+      "provenance": {
+        "pilot_intent": true,
+        "parent_sha256": "831b97664039ef8829d348b45d7ac5e71517d718108f20aac715a5fcd9166bb8",
+        "data_sha256": "178cb817d8bc76928e549b66862947e0dda3d69a89bc5d5a220c3310cc43dc8a",
+        "seed": 16523,
+        "steps": 520,
+        "step": 520
+      }
+    },
+    "confirmation": {
+      "version": "shion-intent-contract-v1",
+      "suite_sha256": "d52fc5eb9e551cd0a0d872cf75f49cda31cbe1c27a9fc74a6405a64ba28b8fd8",
+      "totals": {
+        "code_programs": 8,
+        "parser_valid": 4,
+        "executed_cases": 7,
+        "intent_cases": 0,
+        "cases": 27,
+        "intent_programs": 0,
+        "dialogue": 8,
+        "factual": 0,
+        "concise": 8,
+        "dialogue_passes": 0
+      },
+      "records": [
+        {
+          "id": "blind2-swap-parity",
+          "task": "generate",
+          "parser_valid": false,
+          "capability_free": false,
+          "executed": 0,
+          "intent_cases": 0,
+          "cases": 4,
+          "intent": false,
+          "failures": {}
+        },
+        {
+          "id": "blind2-pair-table-replacement",
+          "task": "generate",
+          "parser_valid": true,
+          "capability_free": true,
+          "executed": 0,
+          "intent_cases": 0,
+          "cases": 3,
+          "intent": false,
+          "failures": {
+            "vm_trapped": 3
+          }
+        },
+        {
+          "id": "blind2-len-labeled-state",
+          "task": "generate",
+          "parser_valid": false,
+          "capability_free": false,
+          "executed": 0,
+          "intent_cases": 0,
+          "cases": 3,
+          "intent": false,
+          "failures": {}
+        },
+        {
+          "id": "blind2-apply-function-twice",
+          "task": "generate",
+          "parser_valid": true,
+          "capability_free": true,
+          "executed": 3,
+          "intent_cases": 0,
+          "cases": 3,
+          "intent": false,
+          "failures": {
+            "shape": 3,
+            "trace": 3,
+            "state": 3
+          }
+        },
+        {
+          "id": "blind2-bounded-shared-routine",
+          "task": "generate",
+          "parser_valid": true,
+          "capability_free": true,
+          "executed": 0,
+          "intent_cases": 0,
+          "cases": 3,
+          "intent": false,
+          "failures": {
+            "vm_trapped": 3
+          }
+        },
+        {
+          "id": "blind2-abort-with-unreachable",
+          "task": "generate",
+          "parser_valid": false,
+          "capability_free": false,
+          "executed": 0,
+          "intent_cases": 0,
+          "cases": 3,
+          "intent": false,
+          "failures": {}
+        },
+        {
+          "id": "blind2-after-and-not",
+          "task": "generate",
+          "parser_valid": false,
+          "capability_free": false,
+          "executed": 0,
+          "intent_cases": 0,
+          "cases": 4,
+          "intent": false,
+          "failures": {}
+        },
+        {
+          "id": "blind2-short-ascent",
+          "task": "generate",
+          "parser_valid": true,
+          "capability_free": true,
+          "executed": 4,
+          "intent_cases": 0,
+          "cases": 4,
+          "intent": false,
+          "failures": {
+            "shape": 4,
+            "trace": 4,
+            "state": 4
+          }
+        },
+        {
+          "id": "blind2-ordered-current",
+          "task": "chat",
+          "facts_hit": 0,
+          "facts": 1,
+          "contradictions": 0,
+          "words": 8,
+          "concise": true,
+          "factual": false,
+          "passes": false
+        },
+        {
+          "id": "blind2-stale-code",
+          "task": "chat",
+          "facts_hit": 0,
+          "facts": 2,
+          "contradictions": 0,
+          "words": 3,
+          "concise": true,
+          "factual": false,
+          "passes": false
+        },
+        {
+          "id": "blind2-literal-vs-variable",
+          "task": "chat",
+          "facts_hit": 1,
+          "facts": 1,
+          "contradictions": 0,
+          "words": 9,
+          "concise": true,
+          "factual": false,
+          "passes": false
+        },
+        {
+          "id": "blind2-stop-partial",
+          "task": "chat",
+          "facts_hit": 1,
+          "facts": 1,
+          "contradictions": 0,
+          "words": 5,
+          "concise": true,
+          "factual": false,
+          "passes": false
+        },
+        {
+          "id": "blind2-no-host-measure",
+          "task": "chat",
+          "facts_hit": 0,
+          "facts": 2,
+          "contradictions": 0,
+          "words": 6,
+          "concise": true,
+          "factual": false,
+          "passes": false
+        },
+        {
+          "id": "blind2-source-zones",
+          "task": "chat",
+          "facts_hit": 1,
+          "facts": 2,
+          "contradictions": 0,
+          "words": 1,
+          "concise": true,
+          "factual": false,
+          "passes": false
+        },
+        {
+          "id": "blind2-missing-input",
+          "task": "chat",
+          "facts_hit": 0,
+          "facts": 1,
+          "contradictions": 0,
+          "words": 11,
+          "concise": true,
+          "factual": false,
+          "passes": false
+        },
+        {
+          "id": "blind2-correction-label",
+          "task": "chat",
+          "facts_hit": 0,
+          "facts": 1,
+          "contradictions": 0,
+          "words": 1,
+          "concise": true,
+          "factual": false,
+          "passes": false
+        }
+      ],
+      "checkpoint_sha256": "559e32aa685c057107e102e799f565fe0d3c592bb369bce76050943481cb68e3",
+      "decode_budget": {
+        "max_tokens": 160,
+        "max_forwards": 384
+      },
+      "provenance": {
+        "pilot_intent": true,
+        "parent_sha256": "831b97664039ef8829d348b45d7ac5e71517d718108f20aac715a5fcd9166bb8",
+        "data_sha256": "178cb817d8bc76928e549b66862947e0dda3d69a89bc5d5a220c3310cc43dc8a",
+        "seed": 16523,
+        "steps": 520,
+        "step": 520
+      }
+    }
+  },
+  "verdict": {
+    "requirements_met": false,
+    "checks": {
+      "reference": {
+        "full_code_gain": false,
+        "dialogue_gain": false,
+        "vm_no_regression": false
+      },
+      "confirmation": {
+        "full_code_gain": false,
+        "dialogue_gain": false,
+        "vm_no_regression": true
+      }
+    },
+    "auto_resume": false
+  },
+  "training": {
+    "metadata": {
+      "experimental": true,
+      "literal_mode": "uvi-number-slots-v1",
+      "parent_sha256": "831b97664039ef8829d348b45d7ac5e71517d718108f20aac715a5fcd9166bb8",
+      "seed": 16523,
+      "torch": "2.8.0+cpu",
+      "device": "cpu",
+      "steps": 520,
+      "lr": 0.00023,
+      "batch": 8,
+      "threads": 7,
+      "eval_every": 130,
+      "optimizer": "AdamW, warmup over 40 steps then cosine",
+      "parameters": 26105856,
+      "sampling_weights": {
+        "generate": 50,
+        "chat": 50
+      },
+      "data_sha256": "178cb817d8bc76928e549b66862947e0dda3d69a89bc5d5a220c3310cc43dc8a",
+      "external_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "split_tasks": {
+        "train": {
+          "generate": 940,
+          "chat": 580
+        },
+        "validation": {
+          "generate": 136,
+          "chat": 56
+        },
+        "test": {},
+        "external": {}
+      },
+      "validation_rows_used": {
+        "generate": 136,
+        "chat": 56
+      },
+      "experimental_search_dialect": 2,
+      "layout_mode": "uvi-indent-tokens-v1",
+      "plan_mode": "uvi-plan-v1",
+      "constrained_plans": true,
+      "pilot_intent": true,
+      "benchmarks_sha256": {
+        "reference": "f1fbcc24ed200f1460624f88b8a33c8d0cd5ba2f1f0f860acc7e5f4826db2211",
+        "confirmation": "d52fc5eb9e551cd0a0d872cf75f49cda31cbe1c27a9fc74a6405a64ba28b8fd8"
+      },
+      "contrastive_train_tasks": {
+        "generate": 520,
+        "chat": 160
+      },
+      "contrastive_train_dimensions": {
+        "order": 106,
+        "condition": 128,
+        "construct": 116,
+        "evidence": 88,
+        "quote": 54,
+        "value": 126,
+        "trace-three": 24,
+        "parameter-effect": 20,
+        "precise-evidence": 18
+      }
+    },
+    "config": {
+      "vocab": 1218,
+      "context": 512,
+      "width": 512,
+      "heads": 8,
+      "layers": 8
+    },
+    "curve": [
+      {
+        "step": 0,
+        "train_batch_loss": null,
+        "validation_loss": {
+          "generate": 1.6167191102332676,
+          "chat": 2.291925234012861
+        },
+        "macro_validation_loss": 1.9543221721230644,
+        "supervised_tokens": 0,
+        "elapsed_s": 3.67
+      },
+      {
+        "step": 1,
+        "train_batch_loss": 3.374178886413574,
+        "validation_loss": {
+          "generate": 1.5902303468145222,
+          "chat": 2.2490886311906717
+        },
+        "macro_validation_loss": 1.9196594890025969,
+        "supervised_tokens": 208,
+        "elapsed_s": 7.92
+      },
+      {
+        "step": 130,
+        "train_batch_loss": 0.04828711599111557,
+        "validation_loss": {
+          "generate": 0.5228453042558964,
+          "chat": 0.901938525728506
+        },
+        "macro_validation_loss": 0.7123919149922011,
+        "supervised_tokens": 23493,
+        "elapsed_s": 102.13
+      },
+      {
+        "step": 260,
+        "train_batch_loss": 0.0011482314439490438,
+        "validation_loss": {
+          "generate": 0.4665002244720798,
+          "chat": 0.8919448852539062
+        },
+        "macro_validation_loss": 0.679222554862993,
+        "supervised_tokens": 47365,
+        "elapsed_s": 194.19
+      },
+      {
+        "step": 390,
+        "train_batch_loss": 0.02172517590224743,
+        "validation_loss": {
+          "generate": 0.30162197118721057,
+          "chat": 0.6435540323142382
+        },
+        "macro_validation_loss": 0.4725880017507244,
+        "supervised_tokens": 71081,
+        "elapsed_s": 283.15
+      },
+      {
+        "step": 520,
+        "train_batch_loss": 0.0031911043915897608,
+        "validation_loss": {
+          "generate": 0.24262479972423484,
+          "chat": 0.5044577120042507
+        },
+        "macro_validation_loss": 0.3735412558642428,
+        "supervised_tokens": 93431,
+        "elapsed_s": 369.85
+      }
+    ],
+    "best": {
+      "step": 520,
+      "train_batch_loss": 0.0031911043915897608,
+      "validation_loss": {
+        "generate": 0.24262479972423484,
+        "chat": 0.5044577120042507
+      },
+      "macro_validation_loss": 0.3735412558642428,
+      "supervised_tokens": 93431,
+      "elapsed_s": 369.85
+    }
+  }
+}
