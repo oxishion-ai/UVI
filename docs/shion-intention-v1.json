@@ -1,0 +1,341 @@
+{
+  "C6": {
+    "version": "shion-intent-contract-v1",
+    "suite_sha256": "f1fbcc24ed200f1460624f88b8a33c8d0cd5ba2f1f0f860acc7e5f4826db2211",
+    "totals": {
+      "code_programs": 4,
+      "parser_valid": 1,
+      "executed_cases": 3,
+      "intent_cases": 0,
+      "cases": 14,
+      "intent_programs": 0,
+      "dialogue": 4,
+      "factual": 0,
+      "concise": 4,
+      "dialogue_passes": 0
+    },
+    "records": [
+      {
+        "id": "signed-adjustment",
+        "task": "generate",
+        "parser_valid": false,
+        "capability_free": false,
+        "executed": 0,
+        "intent_cases": 0,
+        "cases": 4,
+        "intent": false,
+        "failures": {}
+      },
+      {
+        "id": "bounded-accumulator",
+        "task": "generate",
+        "parser_valid": false,
+        "capability_free": false,
+        "executed": 0,
+        "intent_cases": 0,
+        "cases": 3,
+        "intent": false,
+        "failures": {}
+      },
+      {
+        "id": "ordered-countdown",
+        "task": "generate",
+        "parser_valid": false,
+        "capability_free": false,
+        "executed": 0,
+        "intent_cases": 0,
+        "cases": 4,
+        "intent": false,
+        "failures": {}
+      },
+      {
+        "id": "typed-state",
+        "task": "generate",
+        "parser_valid": true,
+        "capability_free": true,
+        "executed": 3,
+        "intent_cases": 0,
+        "cases": 3,
+        "intent": false,
+        "failures": {
+          "shape": 3,
+          "state": 3
+        }
+      },
+      {
+        "id": "indexing",
+        "task": "chat",
+        "facts_hit": 0,
+        "facts": 1,
+        "contradictions": 0,
+        "words": 5,
+        "concise": true,
+        "factual": false,
+        "passes": false
+      },
+      {
+        "id": "admin-permissions",
+        "task": "chat",
+        "facts_hit": 0,
+        "facts": 2,
+        "contradictions": 0,
+        "words": 10,
+        "concise": true,
+        "factual": false,
+        "passes": false
+      },
+      {
+        "id": "current-not-history",
+        "task": "chat",
+        "facts_hit": 0,
+        "facts": 1,
+        "contradictions": 0,
+        "words": 5,
+        "concise": true,
+        "factual": false,
+        "passes": false
+      },
+      {
+        "id": "absent-evidence",
+        "task": "chat",
+        "facts_hit": 0,
+        "facts": 1,
+        "contradictions": 0,
+        "words": 1,
+        "concise": true,
+        "factual": false,
+        "passes": false
+      }
+    ],
+    "checkpoint_sha256": "831b97664039ef8829d348b45d7ac5e71517d718108f20aac715a5fcd9166bb8",
+    "decode_budget": {
+      "max_tokens": 160,
+      "max_forwards": 384
+    }
+  },
+  "C7": {
+    "version": "shion-intent-contract-v1",
+    "suite_sha256": "f1fbcc24ed200f1460624f88b8a33c8d0cd5ba2f1f0f860acc7e5f4826db2211",
+    "totals": {
+      "code_programs": 4,
+      "parser_valid": 0,
+      "executed_cases": 0,
+      "intent_cases": 0,
+      "cases": 14,
+      "intent_programs": 0,
+      "dialogue": 4,
+      "factual": 0,
+      "concise": 4,
+      "dialogue_passes": 0
+    },
+    "records": [
+      {
+        "id": "signed-adjustment",
+        "task": "generate",
+        "parser_valid": false,
+        "capability_free": false,
+        "executed": 0,
+        "intent_cases": 0,
+        "cases": 4,
+        "intent": false,
+        "failures": {}
+      },
+      {
+        "id": "bounded-accumulator",
+        "task": "generate",
+        "parser_valid": false,
+        "capability_free": false,
+        "executed": 0,
+        "intent_cases": 0,
+        "cases": 3,
+        "intent": false,
+        "failures": {}
+      },
+      {
+        "id": "ordered-countdown",
+        "task": "generate",
+        "parser_valid": false,
+        "capability_free": false,
+        "executed": 0,
+        "intent_cases": 0,
+        "cases": 4,
+        "intent": false,
+        "failures": {}
+      },
+      {
+        "id": "typed-state",
+        "task": "generate",
+        "parser_valid": false,
+        "capability_free": false,
+        "executed": 0,
+        "intent_cases": 0,
+        "cases": 3,
+        "intent": false,
+        "failures": {}
+      },
+      {
+        "id": "indexing",
+        "task": "chat",
+        "facts_hit": 0,
+        "facts": 1,
+        "contradictions": 0,
+        "words": 8,
+        "concise": true,
+        "factual": false,
+        "passes": false
+      },
+      {
+        "id": "admin-permissions",
+        "task": "chat",
+        "facts_hit": 0,
+        "facts": 2,
+        "contradictions": 0,
+        "words": 18,
+        "concise": true,
+        "factual": false,
+        "passes": false
+      },
+      {
+        "id": "current-not-history",
+        "task": "chat",
+        "facts_hit": 0,
+        "facts": 1,
+        "contradictions": 0,
+        "words": 6,
+        "concise": true,
+        "factual": false,
+        "passes": false
+      },
+      {
+        "id": "absent-evidence",
+        "task": "chat",
+        "facts_hit": 0,
+        "facts": 1,
+        "contradictions": 0,
+        "words": 1,
+        "concise": true,
+        "factual": false,
+        "passes": false
+      }
+    ],
+    "checkpoint_sha256": "df3f061ee2b0ea4052544134c724e673dd674bd01e5104f8cd37bcbb0010b1eb",
+    "decode_budget": {
+      "max_tokens": 160,
+      "max_forwards": 384
+    }
+  },
+  "C8": {
+    "version": "shion-intent-contract-v1",
+    "suite_sha256": "f1fbcc24ed200f1460624f88b8a33c8d0cd5ba2f1f0f860acc7e5f4826db2211",
+    "totals": {
+      "code_programs": 4,
+      "parser_valid": 1,
+      "executed_cases": 3,
+      "intent_cases": 0,
+      "cases": 14,
+      "intent_programs": 0,
+      "dialogue": 4,
+      "factual": 0,
+      "concise": 4,
+      "dialogue_passes": 0
+    },
+    "records": [
+      {
+        "id": "signed-adjustment",
+        "task": "generate",
+        "parser_valid": false,
+        "capability_free": false,
+        "executed": 0,
+        "intent_cases": 0,
+        "cases": 4,
+        "intent": false,
+        "failures": {}
+      },
+      {
+        "id": "bounded-accumulator",
+        "task": "generate",
+        "parser_valid": false,
+        "capability_free": false,
+        "executed": 0,
+        "intent_cases": 0,
+        "cases": 3,
+        "intent": false,
+        "failures": {}
+      },
+      {
+        "id": "ordered-countdown",
+        "task": "generate",
+        "parser_valid": false,
+        "capability_free": false,
+        "executed": 0,
+        "intent_cases": 0,
+        "cases": 4,
+        "intent": false,
+        "failures": {}
+      },
+      {
+        "id": "typed-state",
+        "task": "generate",
+        "parser_valid": true,
+        "capability_free": true,
+        "executed": 3,
+        "intent_cases": 0,
+        "cases": 3,
+        "intent": false,
+        "failures": {
+          "trace": 3,
+          "state": 3
+        }
+      },
+      {
+        "id": "indexing",
+        "task": "chat",
+        "facts_hit": 0,
+        "facts": 1,
+        "contradictions": 0,
+        "words": 8,
+        "concise": true,
+        "factual": false,
+        "passes": false
+      },
+      {
+        "id": "admin-permissions",
+        "task": "chat",
+        "facts_hit": 0,
+        "facts": 2,
+        "contradictions": 0,
+        "words": 7,
+        "concise": true,
+        "factual": false,
+        "passes": false
+      },
+      {
+        "id": "current-not-history",
+        "task": "chat",
+        "facts_hit": 1,
+        "facts": 1,
+        "contradictions": 0,
+        "words": 4,
+        "concise": true,
+        "factual": false,
+        "passes": false
+      },
+      {
+        "id": "absent-evidence",
+        "task": "chat",
+        "facts_hit": 0,
+        "facts": 1,
+        "contradictions": 0,
+        "words": 1,
+        "concise": true,
+        "factual": false,
+        "passes": false
+      }
+    ],
+    "checkpoint_sha256": "70d80b839bdfa61b7993544e99a2d21204db50615146d36c0d6b52ae4a7515f1",
+    "decode_budget": {
+      "max_tokens": 160,
+      "max_forwards": 384
+    }
+  }
+}
