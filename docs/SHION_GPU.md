@@ -12,14 +12,19 @@ L’adaptateur QLoRA seul n’est pas autonome.
 
 Ouvrir [le notebook](Shion_7B_Colab.ipynb) et sélectionner un runtime T4.
 Le notebook lance une session bornée à 100 pas et ne souscrit à aucun plan.
-L’équivalent en ligne de commande est :
+Créer d’abord un dossier privé dédié dans Mon Drive et vérifier le compte et
+les accès. Colab demande son autorisation de montage Google Drive ; le notebook
+n’utilise que ce dossier. Le test écrit un fichier éphémère, le relit et le retire
+avant le chargement du modèle. En cas d’échec, ne pas lancer l’entraînement.
+L’équivalent en ligne de commande sur un espace durable déjà monté est :
 
 ```bash
 python -m pip install -r requirements-shion-gpu.txt
 python -m shion_gpu.corpus --out ./shion-corpus
 python -m shion_gpu.train --train ./shion-corpus/train.jsonl \
     --validation ./shion-corpus/validation.jsonl --out ./shion-run \
-    --steps 100 --eval-every 25 --context 1024
+    --steps 100 --context 1024 --checkpoint-every 25 \
+    --checkpoint-dir "/chemin/prive/Shion-t4-100"
 ```
 
 Conserver le PyTorch CUDA du runtime. La version bitsandbytes épinglée
@@ -27,8 +32,14 @@ contient le binaire CUDA 13.0 ; le notebook vérifie une opération NF4 sur
 la T4 avant de charger le 7B et conserve un journal lisible. Prévoir environ 24 Gio libres
 pour l’entraînement. QLoRA NF4 double quantification, calcul FP16 (pas
 BF16 sur T4), lot unitaire, accumulation 16 et sauvegardes périodiques.
-La sélection utilise la perte de validation, jamais les deux bancs
-gelés. L’assistant est supervisé sur sa **dernière réponse seulement**,
+Les jalons 25, 50, 75 et 100 copient l’adaptateur, l’optimiseur, le
+planificateur, l’état Trainer, le RNG et le scaler FP16. Chaque copie est relue
+et vérifiée par SHA-256. Après une coupure, utiliser un nouveau `--out`, le même
+dossier durable, le même commit, les mêmes données et options, et ajouter
+`--resume`. Un jalon altéré ou incompatible est refusé, pas chargé. Ne pas
+lancer deux runtimes sur un même dossier.
+La perte de validation est mesurée après le 100ᵉ pas ; les deux bancs
+gelés ne servent pas à sélectionner les poids. L’assistant est supervisé sur sa **dernière réponse seulement**,
 EOS inclus ; historique, système et consigne sont masqués. Les traces
 et diagnostics de référence sont vérifiés par le moteur UVI, et les
 groupes des jeux de test sont écartés. Le manifeste hache les partitions
@@ -83,16 +94,17 @@ n’entérine aucune promotion automatique dans l’IDE.
 ```bash
 python -m shion_gpu.evaluate --backend hf --model ./Shion-Transformers > shion-hf.json
 python -m shion_gpu.evaluate --backend gguf --model ./Shion-GGUF/Shion-UVI-Q4_K_M.gguf \
-    --llama-server ./llama-build/bin/llama-server > shion-gguf.json
+    --llama-server ./llama-build/bin/llama-server --gpu-layers 0 > shion-gguf.json
 ```
 
 Les deux backends décodent sans échantillonnage et n’obtiennent que la
 consigne. Le moteur vérifie le code sur le vrai parseur et en VM isolée
 sans capacité hôte ; le dialogue est évalué sur faits, contradictions et
 concision. Le premier banc comprend 4 exercices/14 cas et 4 dialogues ;
-le second 8 exercices/27 cas et 8 dialogues. Évaluer **les deux formats**
-pour mesurer l’effet de la quantification, sans prendre les jeux de test
-comme validation d’entraînement. Conserver l’empreinte du GGUF testé et
+le second 8 exercices/27 cas et 8 dialogues. Le score livré est celui du **GGUF autonome sauvegardé hors Colab** ;
+vérifier son SHA-256 avant la mesure. L’inférence s’effectue sur CPU, sans
+autre modèle ni accès réseau externe ; le backend HF reste un contrôle
+facultatif de l’effet de la quantification. Conserver l’empreinte du GGUF testé et
 les JSON avec les résultats. Un modèle testé reste désactivé tant que ses
 résultats n’ont pas été validés. Ni le moteur UVI ni les règles @admin, VFS
 ou ports IO ne sont modifiés.

@@ -1,0 +1,73 @@
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+import pytest
+
+from shion_gpu import checkpoints as C
+
+
+def _payload(directory, step, *, scaler=True):
+    path=directory/f"checkpoint-{step}"
+    path.mkdir(parents=True)
+    for name in C._REQUIRED | ({"scaler.pt"} if scaler else set()):
+        (path/name).write_bytes((name+str(step)).encode())
+    (path/"trainer_state.json").write_text(json.dumps({"global_step":step,"max_steps":100}))
+    return path
+
+
+def test_preflight_cli(tmp_path):
+    archive=tmp_path/"private"
+    result=subprocess.run([sys.executable,"-m","shion_gpu.checkpoints","--probe",str(archive)],
+                          check=True,text=True,capture_output=True)
+    assert "aucun poids chargé" in result.stdout
+    assert archive.is_dir() and not list(archive.iterdir())
+
+
+def test_complete_checkpoint_fingerprints_and_resume(tmp_path):
+    identity={"steps":100,"checkpoint_every":25,"require_scaler":True,"train_sha256":"a"*64}
+    archive=C.probe(tmp_path/"drive")
+    for step in (25,50,75,100):
+        src=_payload(tmp_path/"trainer",step)
+        saved=C.save(src,archive,identity)
+        assert C.save(src,archive,identity)==saved
+    (archive/".shion-copy-interrupted").mkdir()
+    last=C.latest(archive,identity)
+    assert last.name=="checkpoint-100"
+    local=C.restore(last,tmp_path/"new-trainer",identity)
+    assert C.verify(local,identity)==C.verify(last,identity)
+    assert (local/"optimizer.pt").read_bytes()==b"optimizer.pt100"
+    with pytest.raises(ValueError,match="Provenance"):
+        C.latest(archive,{**identity,"train_sha256":"b"*64})
+    (last/"optimizer.pt").write_bytes(b"bad")
+    with pytest.raises(ValueError,match="SHA-256"):
+        C.latest(archive,identity)
+
+
+def test_refuse_partial_scaler_and_wrong_step(tmp_path):
+    identity={"steps":100,"checkpoint_every":25,"require_scaler":True}
+    archive=C.probe(tmp_path/"drive")
+    local=_payload(tmp_path/"trainer",25,scaler=False)
+    with pytest.raises(ValueError,match="scaler.pt"):
+        C.save(local,archive,identity)
+    assert C.latest(archive,identity) is None
+    local=_payload(tmp_path/"trainer",30)
+    with pytest.raises(ValueError,match="jalon"):
+        C.save(local,archive,identity)
+    (archive/"checkpoint-25").mkdir()
+    with pytest.raises(ValueError,match="Marqueur"):
+        C.latest(archive,identity)
+
+
+def test_symlink_cannot_substitute_checkpoint_file(tmp_path):
+    archive=C.probe(tmp_path/"drive")
+    identity={"steps":100,"checkpoint_every":25,"require_scaler":True}
+    remote=C.save(_payload(tmp_path/"trainer",25),archive,identity)
+    source=remote/"optimizer.pt"
+    elsewhere=tmp_path/"elsewhere"
+    elsewhere.write_bytes(source.read_bytes())
+    source.unlink()
+    source.symlink_to(elsewhere)
+    with pytest.raises(ValueError,match="réguliers"):
+        C.verify(remote,identity)

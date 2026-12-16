@@ -1,4 +1,4 @@
-"""Run opt-in, single-GPU QLoRA; saves only the adapter and provenance."""
+"""Run opt-in, single-GPU QLoRA; saves the adapter and optional resumable private snapshots."""
 import argparse
 import json
 import os
@@ -6,6 +6,7 @@ from pathlib import Path
 
 from . import BASE, REVISION
 from .data import check_splits, digest, encode, read_rows
+from . import checkpoints
 
 
 def train(args):
@@ -15,7 +16,7 @@ def train(args):
     import torch
     from peft import LoraConfig, get_peft_model, prepare_model_for_kbit_training
     from transformers import (AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig,
-                              Trainer, TrainingArguments, set_seed)
+                              Trainer, TrainerCallback, TrainingArguments, set_seed)
 
     if not torch.cuda.is_available():
         raise SystemExit("Une GPU CUDA est requise ; aucun entraînement CPU implicite.")
@@ -29,6 +30,24 @@ def train(args):
     set_seed(args.seed)
     train_raw, valid_raw = read_rows(args.train), read_rows(args.validation)
     check_splits(train_raw,valid_raw)
+    versions = {k:importlib.metadata.version(k) for k in
+                ("torch","transformers","accelerate","bitsandbytes","peft")}
+    identity = {"base":BASE,"revision":REVISION,"seed":args.seed,
+        "context":args.context,"accumulate":args.accumulate,"steps":args.steps,"lr":args.lr,
+        "checkpoint_every":args.checkpoint_every,"require_scaler":True,
+        "train_sha256":digest(args.train),"validation_sha256":digest(args.validation),
+        "versions":versions,"cuda":torch.version.cuda,"hardware":torch.cuda.get_device_name(0),
+        "code_sha256":{name:digest(Path(__file__).with_name(name))
+                         for name in ("train.py","data.py","checkpoints.py")}}
+    archive = checkpoints.probe(args.checkpoint_dir) if args.checkpoint_dir else None
+    remote = checkpoints.latest(archive,identity) if archive else None
+    if args.resume and remote is None:
+        raise ValueError("Aucun checkpoint vérifié à reprendre.")
+    if remote and not args.resume:
+        raise ValueError("Ce dossier contient déjà un run ; utilise --resume ou un autre dossier.")
+    out=Path(args.out)
+    out.mkdir(parents=True,exist_ok=False)
+    resume = checkpoints.restore(remote,out/"trainer",identity) if remote else None
     auth = dict(revision=REVISION, trust_remote_code=False)
     tok = AutoTokenizer.from_pretrained(BASE,use_fast=True,**auth)
     if tok.pad_token_id is None:
@@ -55,33 +74,38 @@ def train(args):
         pads = dict(input_ids=tok.pad_token_id, labels=-100, attention_mask=0)
         return {key:torch.tensor([r[key] + [pad]*(size-len(r[key])) for r in rows])
                 for key,pad in pads.items()}
-    out = Path(args.out)
-    out.mkdir(parents=True,exist_ok=False)
     config = TrainingArguments(output_dir=str(out/"trainer"),seed=args.seed,data_seed=args.seed,
         full_determinism=True,per_device_train_batch_size=1,per_device_eval_batch_size=1,
         gradient_accumulation_steps=args.accumulate, optim="paged_adamw_8bit",
         gradient_checkpointing=True,gradient_checkpointing_kwargs={"use_reentrant":False},
         fp16=True,bf16=False,tf32=False,learning_rate=args.lr,max_grad_norm=1.0,
-        warmup_ratio=0.03,max_steps=args.steps,eval_strategy="steps",save_strategy="steps",
-        eval_steps=args.eval_every,save_steps=args.eval_every,logging_steps=5,save_total_limit=2,
+        warmup_ratio=0.03,max_steps=args.steps,eval_strategy="no",save_strategy="steps",
+        save_steps=args.checkpoint_every,logging_steps=5,save_total_limit=2,
         prediction_loss_only=True,report_to=[],dataloader_num_workers=0,save_safetensors=True,
-        load_best_model_at_end=True,metric_for_best_model="eval_loss",greater_is_better=False)
+        load_best_model_at_end=False,save_only_model=False)
+    class DriveCheckpoint(TrainerCallback):
+        def on_save(self, config, state, control, **kwargs):
+            local=Path(config.output_dir)/f"checkpoint-{state.global_step}"
+            saved=checkpoints.save(local,archive,identity)
+            print(f"Checkpoint complet vérifié : {saved.name}",flush=True)
+
     trainer=Trainer(model=model,args=config,train_dataset=train_rows,eval_dataset=valid_rows,
-                    data_collator=collate)
-    before=trainer.evaluate()
-    trainer.train()
+                    data_collator=collate,callbacks=[DriveCheckpoint()] if archive else [])
+    trainer.train(resume_from_checkpoint=str(resume) if resume else None)
+    if trainer.state.global_step != args.steps:
+        raise RuntimeError("Budget complet de pas optimiseur non atteint.")
     after=trainer.evaluate()
     trainer.save_model(str(out/"adapter"))
     tok.save_pretrained(out/"adapter")
     info = {"base":BASE,"revision":REVISION,"base_license":"Apache-2.0","parameters":vars(args),
             "hardware":torch.cuda.get_device_name(0),"cuda":torch.version.cuda,
-            "versions":{k:importlib.metadata.version(k) for k in
-                        ("torch","transformers","accelerate","bitsandbytes","peft")},
-            "train_sha256":digest(args.train),"validation_sha256":digest(args.validation),
+            "versions":versions,"train_sha256":identity["train_sha256"],
+            "validation_sha256":identity["validation_sha256"],
+            "optimizer_steps":trainer.state.global_step,"resume_stage":resume.name if resume else None,
             "rows":{"train":len(train_rows),"validation":len(valid_rows),
                     "train_rejected_length":len(train_raw)-len(train_rows),
                     "validation_rejected_length":len(valid_raw)-len(valid_rows)},
-            "before":before,"after":after,"history":trainer.state.log_history}
+            "validation_strategy":"final-only","after":after,"history":trainer.state.log_history}
     (out/"training.json").write_text(json.dumps(info,ensure_ascii=False,indent=2,allow_nan=False)+"\n")
 
 
@@ -92,9 +116,14 @@ def main():
     for name,default in (("seed",2027),("context",1024),("accumulate",16),("steps",100),("eval-every",25)):
         p.add_argument("--"+name,type=int,default=default)
     p.add_argument("--lr",type=float,default=1e-4)
+    p.add_argument("--checkpoint-dir",help="Dossier privé dédié, persistant et accessible.")
+    p.add_argument("--checkpoint-every",type=int,default=25,choices=(25,50))
+    p.add_argument("--resume",action="store_true",help="Reprend le dernier jalon complet dans --checkpoint-dir.")
     args=p.parse_args()
+    if args.resume and not args.checkpoint_dir:
+        p.error("--resume nécessite --checkpoint-dir.")
     if not (64 <= args.context <= 1536 and 1 <= args.accumulate <= 64
-            and 1 <= args.eval_every <= args.steps <= 10000 and args.steps % args.eval_every == 0
+            and 1 <= args.eval_every <= args.steps <= 10000 and args.steps % args.eval_every == 0 and args.steps % args.checkpoint_every == 0
             and 0 < args.lr < .005):
         p.error("Budget hors limites ; --steps doit être un multiple de --eval-every.")
     train(args)
