@@ -140,17 +140,27 @@ class Decoder(nn.Module):
 
 
 class Shion:
-    def __init__(self, model, tokenizer, experimental=True, literal_mode=None, layout_mode=None, plan_mode=None, evidence_mode=False):
+    def __init__(self, model, tokenizer, experimental=True, literal_mode=None, layout_mode=None, plan_mode=None, evidence_mode=False, constrained_plans=False):
         self.model, self.tokenizer = model.eval(), tokenizer
         self.experimental = experimental
         self.literal_mode = literal_mode
         self.layout_mode = layout_mode
         self.plan_mode, self.evidence_mode = plan_mode, evidence_mode
+        self.constrained_plans = constrained_plans
 
     @torch.inference_mode()
     def generate(self, prompt: str, max_tokens: int = 160, temperature: float = 0.0,
-                 *, constrain_layout: bool = True, use_plan: bool = True, use_evidence: bool = True) -> str:
+                 *, constrain_layout: bool = True, use_plan: bool = True, use_evidence: bool = True,
+                 constrain_plan: bool | None = None) -> str:
         max_tokens = max(1, min(int(max_tokens), self.model.cfg.context // 2, 256))
+        constrained = self.constrained_plans if constrain_plan is None else constrain_plan
+        if constrained and use_plan and self.plan_mode == PLAN_MODE and prompt.startswith(GENERATION_HEADER):
+            from .constrained import generate_plan
+            plan = generate_plan(self, prompt, max_tokens=max_tokens, temperature=temperature)
+            try:
+                return lower_plan(plan) if plan else ""
+            except ValueError:
+                return ""
         cap = self.model.cfg.context - max_tokens - 2
         prompt, table = bind(prompt) if self.literal_mode == MODE else (prompt, {})
         planning = self.plan_mode == PLAN_MODE and use_plan and prompt.startswith(GENERATION_HEADER)
@@ -261,4 +271,5 @@ def load_model(path, device="cpu"):
         raise ValueError("Mode de plan inconnu")
     return Shion(model.to(device), tok, experimental=meta.get("experimental") is not False,
                  literal_mode=literal_mode, layout_mode=layout_mode, plan_mode=plan_mode,
-                 evidence_mode=meta.get("evidence_mode") is True)
+                 evidence_mode=meta.get("evidence_mode") is True,
+                 constrained_plans=meta.get("constrained_plans") is True)
