@@ -1,0 +1,465 @@
+{
+  "protocol": {
+    "data_sha256": "bf9be26e149cf0357f77cb782ef854b504a39d590ea1deb23f03d7a84afc59d2",
+    "test_sha256": {
+      "legacy": "7b17a2dfaf3809bce4b333b590711aec16f549bb23110174fd899457884b9d20",
+      "cycle2_external": "5b9c25f530c2f5591d025adc08af1eda330d346b7e3d8a58e68e1bc2437f4d10",
+      "cycle3_external": "801700a6c6004ffe61c9d05c0c2d022d2cd5adc7eb0eca7e6c471ac9b780ff82",
+      "cycle4_external": "f325d083dc25e66e089adb13c347fd34a5728b3a3a3ec71aa09214738f03aa90",
+      "cycle5_external": "4c437780e03de861dcbe916cac12dc0d17d93dbd61d2ba127b1e0706f52e5881",
+      "cycle6_external": "96e0e8644932b5216cf19b24ff82ae413c81e9e8be15d00988e5fe7b5fe0105b"
+    },
+    "counts": {
+      "legacy": {
+        "generate": 110,
+        "explain": 110,
+        "diagnose": 92,
+        "repair": 92,
+        "optimize": 19,
+        "chat": 21
+      },
+      "cycle2_external": {
+        "chat": 12,
+        "generate": 8
+      },
+      "cycle3_external": {
+        "generate": 11,
+        "chat": 12
+      },
+      "cycle4_external": {
+        "generate": 12,
+        "chat": 6
+      },
+      "cycle5_external": {
+        "generate": 33,
+        "explain": 3,
+        "diagnose": 2,
+        "repair": 2,
+        "optimize": 1,
+        "chat": 34
+      },
+      "cycle6_external": {
+        "generate": 36,
+        "chat": 36
+      }
+    }
+  },
+  "parent_comparator": {
+    "generate": {
+      "total": 33,
+      "passed": 0
+    },
+    "explain": {
+      "total": 3,
+      "passed": 0
+    },
+    "diagnose": {
+      "total": 2,
+      "passed": 0
+    },
+    "repair": {
+      "total": 2,
+      "passed": 0,
+      "parser_valid": 1,
+      "vm_completed": 1
+    },
+    "optimize": {
+      "total": 1,
+      "passed": 0
+    },
+    "chat": {
+      "total": 34,
+      "passed": 0
+    }
+  },
+  "training": {
+    "metadata": {
+      "experimental": true,
+      "literal_mode": "uvi-number-slots-v1",
+      "parent_sha256": "20955b7cc3089c66309b075e6d5c0ae6e287a78bfee6db2c93ba6c7241853f0f",
+      "seed": 1024,
+      "torch": "2.8.0+cpu",
+      "device": "cpu",
+      "steps": 800,
+      "lr": 0.00019,
+      "batch": 8,
+      "threads": 7,
+      "eval_every": 200,
+      "optimizer": "AdamW, warmup over 40 steps then cosine",
+      "parameters": 26085376,
+      "sampling_weights": {
+        "generate": 43,
+        "chat": 47,
+        "diagnose": 3,
+        "repair": 3,
+        "explain": 3,
+        "optimize": 1
+      },
+      "data_sha256": "bf9be26e149cf0357f77cb782ef854b504a39d590ea1deb23f03d7a84afc59d2",
+      "external_sha256": "c850ce224ee962d956d029460a2b24112194d94beada1af1c9e63d8755c7ed85",
+      "split_tasks": {
+        "train": {
+          "generate": 4625,
+          "explain": 1230,
+          "diagnose": 776,
+          "repair": 776,
+          "optimize": 144,
+          "chat": 1170
+        },
+        "validation": {
+          "explain": 187,
+          "diagnose": 98,
+          "repair": 98,
+          "optimize": 18,
+          "generate": 160,
+          "chat": 160
+        },
+        "test": {
+          "generate": 110,
+          "explain": 110,
+          "diagnose": 92,
+          "repair": 92,
+          "optimize": 19,
+          "chat": 21
+        },
+        "external": {
+          "chat": 100,
+          "generate": 100,
+          "explain": 3,
+          "diagnose": 2,
+          "repair": 2,
+          "optimize": 1
+        }
+      },
+      "validation_rows_used": {
+        "generate": 160,
+        "chat": 160
+      },
+      "layout_mode": "uvi-indent-tokens-v1",
+      "plan_mode": "uvi-plan-v1",
+      "evidence_mode": true,
+      "constrained_plans": true,
+      "contrastive_curriculum": true,
+      "experimental_search_dialect": 2,
+      "test_partitions": {
+        "legacy": "7b17a2dfaf3809bce4b333b590711aec16f549bb23110174fd899457884b9d20",
+        "cycle2_external": "5b9c25f530c2f5591d025adc08af1eda330d346b7e3d8a58e68e1bc2437f4d10",
+        "cycle3_external": "801700a6c6004ffe61c9d05c0c2d022d2cd5adc7eb0eca7e6c471ac9b780ff82",
+        "cycle4_external": "f325d083dc25e66e089adb13c347fd34a5728b3a3a3ec71aa09214738f03aa90",
+        "cycle5_external": "4c437780e03de861dcbe916cac12dc0d17d93dbd61d2ba127b1e0706f52e5881",
+        "cycle6_external": "96e0e8644932b5216cf19b24ff82ae413c81e9e8be15d00988e5fe7b5fe0105b"
+      }
+    },
+    "config": {
+      "vocab": 1178,
+      "context": 512,
+      "width": 512,
+      "heads": 8,
+      "layers": 8
+    },
+    "curve": [
+      {
+        "step": 0,
+        "train_batch_loss": null,
+        "validation_loss": {
+          "generate": 1.2545361899467835,
+          "chat": 1.4669798952518123
+        },
+        "macro_validation_loss": 1.360758042599298,
+        "supervised_tokens": 0,
+        "elapsed_s": 9.98
+      },
+      {
+        "step": 1,
+        "train_batch_loss": 2.093506336212158,
+        "validation_loss": {
+          "generate": 1.247008850626991,
+          "chat": 1.4581228378975746
+        },
+        "macro_validation_loss": 1.3525658442622828,
+        "supervised_tokens": 301,
+        "elapsed_s": 17.66
+      },
+      {
+        "step": 200,
+        "train_batch_loss": 0.9205269813537598,
+        "validation_loss": {
+          "generate": 0.1823208428142375,
+          "chat": 0.942720619522699
+        },
+        "macro_validation_loss": 0.5625207311684682,
+        "supervised_tokens": 68308,
+        "elapsed_s": 224.67
+      },
+      {
+        "step": 400,
+        "train_batch_loss": 0.0832124873995781,
+        "validation_loss": {
+          "generate": 0.10846390551336088,
+          "chat": 0.9321576165680838
+        },
+        "macro_validation_loss": 0.5203107610407224,
+        "supervised_tokens": 136624,
+        "elapsed_s": 431.15
+      },
+      {
+        "step": 600,
+        "train_batch_loss": 0.7814670205116272,
+        "validation_loss": {
+          "generate": 0.05443426351305554,
+          "chat": 0.898567268163851
+        },
+        "macro_validation_loss": 0.4765007658384533,
+        "supervised_tokens": 201877,
+        "elapsed_s": 659.69
+      },
+      {
+        "step": 800,
+        "train_batch_loss": 0.08300865441560745,
+        "validation_loss": {
+          "generate": 0.040993551873398065,
+          "chat": 0.9135055655300027
+        },
+        "macro_validation_loss": 0.4772495587017004,
+        "supervised_tokens": 269202,
+        "elapsed_s": 870.32
+      }
+    ],
+    "best": {
+      "step": 600,
+      "train_batch_loss": 0.7814670205116272,
+      "validation_loss": {
+        "generate": 0.05443426351305554,
+        "chat": 0.898567268163851
+      },
+      "macro_validation_loss": 0.4765007658384533,
+      "supervised_tokens": 201877,
+      "elapsed_s": 659.69
+    }
+  },
+  "cycle5_control": {
+    "checkpoint_sha256": "20955b7cc3089c66309b075e6d5c0ae6e287a78bfee6db2c93ba6c7241853f0f",
+    "test_sha256": {
+      "cycle5_external": "4c437780e03de861dcbe916cac12dc0d17d93dbd61d2ba127b1e0706f52e5881",
+      "cycle6_external": "96e0e8644932b5216cf19b24ff82ae413c81e9e8be15d00988e5fe7b5fe0105b"
+    },
+    "active": {
+      "cycle5_external": {
+        "generate": {
+          "total": 33,
+          "passed": 0,
+          "parser_valid": 8,
+          "vm_completed": 2
+        },
+        "explain": {
+          "total": 3,
+          "passed": 0
+        },
+        "diagnose": {
+          "total": 2,
+          "passed": 0
+        },
+        "repair": {
+          "total": 2,
+          "passed": 0,
+          "parser_valid": 1,
+          "vm_completed": 1
+        },
+        "optimize": {
+          "total": 1,
+          "passed": 0
+        },
+        "chat": {
+          "total": 34,
+          "passed": 0
+        }
+      },
+      "cycle6_external": {
+        "generate": {
+          "total": 36,
+          "passed": 0,
+          "parser_valid": 7,
+          "vm_completed": 4
+        },
+        "chat": {
+          "total": 36,
+          "passed": 0
+        }
+      }
+    },
+    "ablation_greedy": {
+      "cycle5_external": {
+        "generate": {
+          "total": 33,
+          "passed": 0
+        }
+      },
+      "cycle6_external": {
+        "generate": {
+          "total": 36,
+          "passed": 0
+        }
+      }
+    },
+    "search_budget_stats": {
+      "forwards": 21482,
+      "checks": 104462,
+      "rejected": 40553,
+      "dead_ends": 120,
+      "completed": 33,
+      "budget_exhausted": 29,
+      "calls": 69
+    }
+  },
+  "cycle6": {
+    "checkpoint_sha256": "831b97664039ef8829d348b45d7ac5e71517d718108f20aac715a5fcd9166bb8",
+    "test_sha256": {
+      "legacy": "7b17a2dfaf3809bce4b333b590711aec16f549bb23110174fd899457884b9d20",
+      "cycle2_external": "5b9c25f530c2f5591d025adc08af1eda330d346b7e3d8a58e68e1bc2437f4d10",
+      "cycle3_external": "801700a6c6004ffe61c9d05c0c2d022d2cd5adc7eb0eca7e6c471ac9b780ff82",
+      "cycle4_external": "f325d083dc25e66e089adb13c347fd34a5728b3a3a3ec71aa09214738f03aa90",
+      "cycle5_external": "4c437780e03de861dcbe916cac12dc0d17d93dbd61d2ba127b1e0706f52e5881",
+      "cycle6_external": "96e0e8644932b5216cf19b24ff82ae413c81e9e8be15d00988e5fe7b5fe0105b"
+    },
+    "active": {
+      "legacy": {
+        "generate": {
+          "total": 110,
+          "passed": 106,
+          "parser_valid": 110,
+          "vm_completed": 108
+        },
+        "explain": {
+          "total": 110,
+          "passed": 4
+        },
+        "diagnose": {
+          "total": 92,
+          "passed": 80
+        },
+        "repair": {
+          "total": 92,
+          "passed": 50,
+          "parser_valid": 80,
+          "vm_completed": 79
+        },
+        "optimize": {
+          "total": 19,
+          "passed": 15,
+          "parser_valid": 16,
+          "vm_completed": 16
+        },
+        "chat": {
+          "total": 21,
+          "passed": 0
+        }
+      },
+      "cycle2_external": {
+        "chat": {
+          "total": 12,
+          "passed": 0
+        },
+        "generate": {
+          "total": 8,
+          "passed": 0,
+          "parser_valid": 8,
+          "vm_completed": 5
+        }
+      },
+      "cycle3_external": {
+        "generate": {
+          "total": 11,
+          "passed": 0,
+          "parser_valid": 8,
+          "vm_completed": 4
+        },
+        "chat": {
+          "total": 12,
+          "passed": 0
+        }
+      },
+      "cycle4_external": {
+        "generate": {
+          "total": 12,
+          "passed": 0,
+          "parser_valid": 6,
+          "vm_completed": 2
+        },
+        "chat": {
+          "total": 6,
+          "passed": 0
+        }
+      },
+      "cycle5_external": {
+        "generate": {
+          "total": 33,
+          "passed": 0,
+          "parser_valid": 30,
+          "vm_completed": 16
+        },
+        "explain": {
+          "total": 3,
+          "passed": 0
+        },
+        "diagnose": {
+          "total": 2,
+          "passed": 0
+        },
+        "repair": {
+          "total": 2,
+          "passed": 0
+        },
+        "optimize": {
+          "total": 1,
+          "passed": 0
+        },
+        "chat": {
+          "total": 34,
+          "passed": 0
+        }
+      },
+      "cycle6_external": {
+        "generate": {
+          "total": 36,
+          "passed": 0,
+          "parser_valid": 25,
+          "vm_completed": 16
+        },
+        "chat": {
+          "total": 36,
+          "passed": 0
+        }
+      }
+    },
+    "ablation_greedy": {
+      "cycle5_external": {
+        "generate": {
+          "total": 33,
+          "passed": 0,
+          "parser_valid": 1
+        }
+      },
+      "cycle6_external": {
+        "generate": {
+          "total": 36,
+          "passed": 0,
+          "parser_valid": 1
+        }
+      }
+    },
+    "search_budget_stats": {
+      "forwards": 25402,
+      "checks": 141459,
+      "rejected": 65348,
+      "dead_ends": 43,
+      "completed": 842,
+      "budget_exhausted": 17,
+      "calls": 210
+    }
+  },
+  "quality": {
+    "passed": 1226,
+    "ignored": 0,
+    "vm_runs": 15
+  }
+}
