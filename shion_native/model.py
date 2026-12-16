@@ -11,6 +11,7 @@ from torch import nn
 from torch.nn import functional as F
 
 from .literals import GENERATION_HEADER, MODE, bind, restore
+from .plan import PLAN_MODE, plan_prompt, lower_plan
 from .layout import HEADER, LAYOUT_MODE, MARGINS, Layout, opens_block, unpack_layout
 
 PAD, BOS, RESPONSE, EOS = range(4)
@@ -139,20 +140,27 @@ class Decoder(nn.Module):
 
 
 class Shion:
-    def __init__(self, model, tokenizer, experimental=True, literal_mode=None, layout_mode=None):
+    def __init__(self, model, tokenizer, experimental=True, literal_mode=None, layout_mode=None, plan_mode=None, evidence_mode=False):
         self.model, self.tokenizer = model.eval(), tokenizer
         self.experimental = experimental
         self.literal_mode = literal_mode
         self.layout_mode = layout_mode
+        self.plan_mode, self.evidence_mode = plan_mode, evidence_mode
 
     @torch.inference_mode()
     def generate(self, prompt: str, max_tokens: int = 160, temperature: float = 0.0,
-                 *, constrain_layout: bool = True) -> str:
+                 *, constrain_layout: bool = True, use_plan: bool = True, use_evidence: bool = True) -> str:
         max_tokens = max(1, min(int(max_tokens), self.model.cfg.context // 2, 256))
         cap = self.model.cfg.context - max_tokens - 2
         prompt, table = bind(prompt) if self.literal_mode == MODE else (prompt, {})
+        planning = self.plan_mode == PLAN_MODE and use_plan and prompt.startswith(GENERATION_HEADER)
+        if planning:
+            prompt = plan_prompt(prompt)
+        elif self.evidence_mode and use_evidence and prompt.startswith("Conversation"):
+            from .cycle4_dialogue import with_evidence
+            prompt = with_evidence(prompt)
         tokens = self.tokenizer.encode(prompt)
-        encoded_layout = self.layout_mode == LAYOUT_MODE and prompt.startswith(GENERATION_HEADER)
+        encoded_layout = self.layout_mode == LAYOUT_MODE and not planning and prompt.startswith(GENERATION_HEADER)
         guide = Layout() if encoded_layout and constrain_layout else None
         prefix_code = self.tokenizer.encode(HEADER) if guide else []
         if guide and len(prefix_code) >= max_tokens:
@@ -220,7 +228,13 @@ class Shion:
         decoded = self.tokenizer.decode(answer).strip("\n ")
         if encoded_layout:
             decoded = unpack_layout(decoded)
-        return restore(decoded, table) if table else decoded
+        decoded = restore(decoded, table) if table else decoded
+        if planning:
+            try:
+                return lower_plan(decoded)
+            except ValueError:
+                return ""
+        return decoded
 
 
 def load_model(path, device="cpu"):
@@ -242,5 +256,9 @@ def load_model(path, device="cpu"):
         raise ValueError("Mode de retrait expérimental inconnu")
     if layout_mode and not all(m.encode() in tok.lookup for m in MARGINS):
         raise ValueError("Jetons d'indentation manquants")
+    plan_mode = meta.get("plan_mode")
+    if plan_mode not in (None, PLAN_MODE):
+        raise ValueError("Mode de plan inconnu")
     return Shion(model.to(device), tok, experimental=meta.get("experimental") is not False,
-                 literal_mode=literal_mode, layout_mode=layout_mode)
+                 literal_mode=literal_mode, layout_mode=layout_mode, plan_mode=plan_mode,
+                 evidence_mode=meta.get("evidence_mode") is True)
