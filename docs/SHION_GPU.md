@@ -1,0 +1,94 @@
+# Shion 7B : entraînement GPU et export autonome (expérimental)
+
+Base : [Qwen2.5-Coder-7B-Instruct](https://huggingface.co/Qwen/Qwen2.5-Coder-7B-Instruct),
+**7,61 milliards de paramètres**, [Apache 2.0 à la révision épinglée](https://huggingface.co/Qwen/Qwen2.5-Coder-7B-Instruct/blob/686220118f733b5fe32992d02604a41f3a45b585/LICENSE).
+Cette base ouverte sert à l’entraînement et à la fusion. Le modèle Shion
+est un dérivé attribué, pas un modèle tiers à installer en plus. La fusion
+donne un modèle Transformers complet ; la quantification donne un seul
+fichier de poids GGUF, qui ne nécessite que le moteur d’inférence local.
+L’adaptateur QLoRA seul n’est pas autonome.
+
+## Colab T4 16 Go
+
+Ouvrir [le notebook](Shion_7B_Colab.ipynb) et sélectionner un runtime T4.
+Le notebook lance une session bornée à 100 pas et ne souscrit à aucun plan.
+L’équivalent en ligne de commande est :
+
+```bash
+python -m pip install -r requirements-shion-gpu.txt
+python -m shion_gpu.corpus --out ./shion-corpus
+python -m shion_gpu.train --train ./shion-corpus/train.jsonl \
+    --validation ./shion-corpus/validation.jsonl --out ./shion-run \
+    --steps 100 --eval-every 25 --context 1024
+```
+
+Conserver le PyTorch CUDA du runtime et prévoir environ 24 Gio libres
+pour l’entraînement. QLoRA NF4 double quantification, calcul FP16 (pas
+BF16 sur T4), lot unitaire, accumulation 16 et sauvegardes périodiques.
+La sélection utilise la perte de validation, jamais les deux bancs
+gelés. L’assistant est supervisé sur sa **dernière réponse seulement**,
+EOS inclus ; historique, système et consigne sont masqués. Les traces
+et diagnostics de référence sont vérifiés par le moteur UVI, et les
+groupes des jeux de test sont écartés. Le manifeste hache les partitions
+et les bancs, sans prétendre détecter tout recoupement sémantique.
+Si le réglage de mémoire échoue, essayer `--context 512` dans une nouvelle
+exécution explicitement choisie. Ne pas supprimer le premier journal.
+Conserver `adapter/` et `training.json` ensemble, idéalement tout le dossier
+`shion-run/` dans un espace privé durable avant de fermer Colab.
+
+## Fusion et quantification sur Linux
+
+Prévoir une machine avec **24 à 32 Gio de RAM hôte et au moins 75 Gio libres**,
+en plus d’un runtime Python avec les dépendances GPU installées (CUDA
+n’est pas nécessaire à la fusion). Le runtime T4 gratuit ne garantit pas
+ces ressources hôte. Aucun export silencieux en demi-mesure.
+
+```bash
+python -m shion_gpu.export merge --adapter ./shion-run/adapter --out ./Shion-Transformers
+
+git clone https://github.com/ggml-org/llama.cpp.git
+git -C llama.cpp checkout --detach 1579b02545274244eb159d204218d8dfab37baf0
+cmake -S llama.cpp -B llama-build -DCMAKE_BUILD_TYPE=Release
+cmake --build llama-build --target llama-quantize llama-server -j 4
+python -m pip install ./llama.cpp/gguf-py 'sentencepiece<0.3.0'
+
+python -m shion_gpu.export gguf --model ./Shion-Transformers --llama-cpp ./llama.cpp \
+    --quantizer ./llama-build/bin/llama-quantize --out ./Shion-GGUF
+```
+
+Recharger les poids d’origine **non quantifiés** pour fusionner l’adaptateur
+en FP16, sans conserver de dépendance à PEFT. Le convertisseur produit
+un GGUF intermédiaire FP16, quantifié ensuite en **Q4_K_M** ; le script
+contrôle le type GGUF et les tenseurs quantifiés. Les manifestes identifient
+la révision amont, la licence, la modification et l’empreinte des poids
+GGUF. Garder la licence et la provenance avec l’export ; ce pipeline
+n’entérine aucune promotion automatique dans l’IDE.
+
+## Deux jeux d’évaluation gelés
+
+```bash
+python -m shion_gpu.evaluate --backend hf --model ./Shion-Transformers > shion-hf.json
+python -m shion_gpu.evaluate --backend gguf --model ./Shion-GGUF/Shion-UVI-Q4_K_M.gguf \
+    --llama-server ./llama-build/bin/llama-server > shion-gguf.json
+```
+
+Les deux backends décodent sans échantillonnage et n’obtiennent que la
+consigne. Le moteur vérifie le code sur le vrai parseur et en VM isolée
+sans capacité hôte ; le dialogue est évalué sur faits, contradictions et
+concision. Le premier banc comprend 4 exercices/14 cas et 4 dialogues ;
+le second 8 exercices/27 cas et 8 dialogues. Évaluer **les deux formats**
+pour mesurer l’effet de la quantification, sans prendre les jeux de test
+comme validation d’entraînement. Conserver l’empreinte du GGUF testé et
+les JSON avec les résultats. Un modèle testé reste désactivé tant que ses
+résultats n’ont pas été validés. Ni le moteur UVI ni les règles @admin, VFS
+ou ports IO ne sont modifiés.
+
+## Vérifications réalisées
+
+Le contrôle local a encodé les **9 898 exemples d’entraînement et 931
+de validation** avec le vrai tokenizer à la révision choisie, sans
+troncature à 1 024 jetons. Un essai CPU sur de petits poids **synthétiques**
+a validé la fusion, le chargement Transformers hors ligne, la conversion
+et quantification GGUF Q4_K_M et une requête locale à llama.cpp. Ce n’est
+pas un entraînement ni une évaluation du 7B. L’environnement disponible ici n’a pas de GPU CUDA ;
+aucun score GPU ou score du Shion 7B n’est publié dans ce guide.
