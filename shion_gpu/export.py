@@ -30,6 +30,15 @@ def _atomic_dir(out, operation):
         staged.rename(out)
 
 
+def _model_card(stage):
+    (stage / "MODEL_CARD.md").write_text(
+        "# Shion UVI (experimental)\n\n"
+        f"Derived from [{BASE}](https://huggingface.co/{BASE}/tree/{REVISION}). "
+        "Modifications: UVI supervised LoRA adaptation and merge into full local weights. "
+        "The original Apache-2.0 license is bundled. Not activated or endorsed for production.\n",
+        encoding="utf-8")
+
+
 def _merged_checks(model_dir):
     config=json.loads((model_dir/"config.json").read_text())
     manifest=json.loads((model_dir/"shion-export.json").read_text())
@@ -66,12 +75,7 @@ def merge(args):
         tokenizer.save_pretrained(staged)
         license_file = hf_hub_download(BASE,"LICENSE",revision=REVISION,local_files_only=args.offline)
         shutil.copyfile(license_file,staged/"LICENSE")
-        (staged / "MODEL_CARD.md").write_text(
-            "# Shion UVI (experimental)\n\n"
-            f"Derived from [{BASE}](https://huggingface.co/{BASE}/tree/{REVISION}). "
-            "Modifications: UVI supervised LoRA adaptation and merge into full local weights. "
-            "The original Apache-2.0 license is bundled. Not activated or endorsed for production.\n",
-            encoding="utf-8")
+        _model_card(staged)
         _write(staged/"shion-export.json",{"format":"shion-merged-v1","base":BASE,
             "base_revision":REVISION,"license":"Apache-2.0","dtype":"float16",
             "adapter_sha256":digest(adapter/"adapter_model.safetensors"),

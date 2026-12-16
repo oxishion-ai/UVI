@@ -40,8 +40,20 @@ Conserver `adapter/` et `training.json` ensemble, idéalement tout le dossier
 
 Prévoir une machine avec **24 à 32 Gio de RAM hôte et au moins 75 Gio libres**,
 en plus d’un runtime Python avec les dépendances GPU installées (CUDA
-n’est pas nécessaire à la fusion). Le runtime T4 gratuit ne garantit pas
-ces ressources hôte. Aucun export silencieux en demi-mesure.
+n’est pas nécessaire à la fusion intégrale FP16). Sur un runtime T4 avec
+environ 12 Gio de RAM hôte, l’alternative suivante traite les shards
+safetensors par fragments et conserve le type natif des poids d’origine :
+
+```bash
+python -m shion_gpu.stream_merge --adapter ./shion-run/adapter \
+  --out ./Shion-Transformers --threads 2 --chunk-rows 256
+```
+
+Utiliser l’une des deux fusions, pas les deux. La fusion par fragments
+préserve les poids non modifiés et a été comparée bit à bit à PEFT sur
+un petit modèle de test (FP32, FP16 et BF16). Cela ne mesure pas encore
+le pic mémoire du vrai 7B. Le budget de disque de 75 Gio s’applique
+toujours à l’ensemble fusion et conversion GGUF.
 
 ```bash
 python -m shion_gpu.export merge --adapter ./shion-run/adapter --out ./Shion-Transformers
