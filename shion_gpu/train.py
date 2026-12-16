@@ -32,7 +32,8 @@ def train(args):
                 ("torch","transformers","accelerate","bitsandbytes","peft")}
     identity = {"base":BASE,"revision":REVISION,"seed":args.seed,
         "context":args.context,"accumulate":args.accumulate,"steps":args.steps,"lr":args.lr,
-        "checkpoint_every":args.checkpoint_every,"require_scaler":False,
+        "checkpoint_every":args.checkpoint_every,"first_checkpoint":numerics.SMOKE_STEPS,
+        "require_scaler":False,
         "precision":numerics.PRECISION,"require_smoke":True,
         "train_sha256":digest(args.train),"validation_sha256":digest(args.validation),
         "versions":versions,"cuda":torch.version.cuda,"hardware":torch.cuda.get_device_name(0),
@@ -85,7 +86,7 @@ def train(args):
         lr_scheduler_type="cosine",warmup_steps=0,max_steps=args.steps,
         eval_strategy="no",save_strategy="steps",logging_nan_inf_filter=False,
         save_steps=args.checkpoint_every,logging_steps=5,save_total_limit=2,
-        prediction_loss_only=True,report_to=[],dataloader_num_workers=0,save_safetensors=True,
+        prediction_loss_only=True,label_names=["labels"],report_to=[],dataloader_num_workers=0,save_safetensors=True,
         load_best_model_at_end=False,save_only_model=False)
     gate = numerics.UpdateGate()
     params = [p for p in model.parameters() if p.requires_grad]
@@ -129,21 +130,16 @@ def train(args):
                     proof.parent.mkdir(parents=True, exist_ok=True)
                     proof.write_text(json.dumps(smoke, allow_nan=False) + "\n")
                     print("SHION_SMOKE_OK 5/5", flush=True)
+            checkpoints.log_event("SHION_UPDATE_OK", **result)
 
-    class DriveCheckpoint(TrainerCallback):
-        def on_save(self, config, state, control, **kwargs):
-            gate.require(state.global_step)
-            local=Path(config.output_dir)/f"checkpoint-{state.global_step}"
-            proof = Path(config.output_dir) / "shion-smoke.json"
-            (local / proof.name).write_bytes(proof.read_bytes())
-            saved=checkpoints.save(local,archive,identity)
-            print(f"Checkpoint complet vérifié : {saved.name}",flush=True)
+    class DurableCheckpoint(checkpoints.PrivateCheckpoint, TrainerCallback):
+        pass
 
     if resume:
         (out / "trainer" / "shion-smoke.json").write_bytes((resume / "shion-smoke.json").read_bytes())
     callbacks = [NumericalGuard()]
     if archive:
-        callbacks.append(DriveCheckpoint())
+        callbacks.append(DurableCheckpoint(archive, identity, gate))
     trainer=CheckedTrainer(model=model,args=config,train_dataset=train_rows,eval_dataset=valid_rows,
                     data_collator=collate,callbacks=callbacks)
     trainer.train(resume_from_checkpoint=str(resume) if resume else None)

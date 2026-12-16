@@ -91,3 +91,26 @@ def test_fp32_checkpoint_requires_five_effective_steps(tmp_path):
     saved=C.save(local,archive,identity)
     assert "scaler.pt" not in C.verify(saved,identity)
     assert "shion-smoke.json" in C.verify(saved,identity)
+
+
+def test_early_checkpoint_preserves_periodic_schedule_and_requires_proof(tmp_path):
+    identity = {"steps": 100, "checkpoint_every": 25, "first_checkpoint": 5,
+                "require_scaler": False, "require_smoke": True}
+    assert [i for i in range(102) if C.is_checkpoint_step(i, identity)] == [5, 25, 50, 75, 100]
+    archive = C.probe(tmp_path / "private")
+    local = _payload(tmp_path / "trainer", 5, scaler=False)
+    with pytest.raises(ValueError, match="shion-smoke.json"):
+        C.save(local, archive, identity)
+    (local / "shion-smoke.json").write_text(json.dumps([
+        dict(step=i, loss_min=0.4, loss_max=0.6, learning_rate=0.0001,
+             grad_norm=0.2, adapter_max_delta=0.01) for i in range(1, 6)
+    ]))
+    saved = C.save(local, archive, identity)
+    restored = C.restore(C.latest(archive, identity), tmp_path / "fresh", identity)
+    assert restored.name == "checkpoint-5"
+    assert C.verify(restored, identity) == C.verify(saved, identity)
+    with pytest.raises(ValueError, match="Provenance"):
+        C.verify(restored, {**identity, "first_checkpoint": 6})
+    (saved / "scheduler.pt").write_bytes(b"partial")
+    with pytest.raises(ValueError, match="SHA-256"):
+        C.latest(archive, identity)

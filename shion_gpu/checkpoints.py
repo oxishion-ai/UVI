@@ -1,5 +1,6 @@
 """Private, resumable Trainer snapshots. Never unpickle files for verification."""
 import argparse
+from datetime import datetime, timezone
 import json
 import math
 from pathlib import Path
@@ -41,6 +42,42 @@ def _files(path):
             if p.name != _MARKER}
 
 
+def is_checkpoint_step(step, identity):
+    """The early save is additive; it must not shift periodic saves."""
+    return 0 < step <= identity["steps"] and (
+        step == identity.get("first_checkpoint") or step % identity["checkpoint_every"] == 0
+    )
+
+
+def log_event(event, **details):
+    row = {"utc": datetime.now(timezone.utc).isoformat(timespec="seconds"), **details}
+    print(event + " " + json.dumps(row, allow_nan=False, sort_keys=True), flush=True)
+
+
+class PrivateCheckpoint:
+    """Trainer callback mixin, kept importable without ML dependencies."""
+
+    def __init__(self, archive, identity, gate):
+        self.archive, self.identity, self.gate = archive, identity, gate
+
+    def on_step_end(self, args, state, control, **kwargs):
+        if is_checkpoint_step(state.global_step, self.identity):
+            self.gate.require(state.global_step)
+            log_event("SHION_CHECKPOINT_START", step=state.global_step)
+            control.should_save = True
+        return control
+
+    def on_save(self, args, state, control, **kwargs):
+        step = state.global_step
+        self.gate.require(step)
+        output = Path(args.output_dir)
+        local = output / f"checkpoint-{step}"
+        proof = output / "shion-smoke.json"
+        (local / proof.name).write_bytes(proof.read_bytes())
+        saved = save(local, self.archive, self.identity)
+        log_event("SHION_CHECKPOINT_OK", step=step, checkpoint=saved.name)
+
+
 def _validate_payload(path, step, identity, files):
     required=_REQUIRED | ({"scaler.pt"} if identity["require_scaler"] else set())
     if identity.get("require_smoke"):
@@ -67,7 +104,7 @@ def _validate_payload(path, step, identity, files):
     state=json.loads((path/"trainer_state.json").read_text(encoding="utf-8"))
     if state.get("global_step") != step or state.get("max_steps") != identity["steps"]:
         raise ValueError("Numéro de pas Trainer ou budget incohérent.")
-    if step > identity["steps"] or step % identity["checkpoint_every"]:
+    if not is_checkpoint_step(step, identity):
         raise ValueError("Checkpoint hors jalon déclaré.")
 
 

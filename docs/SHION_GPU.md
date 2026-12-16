@@ -46,12 +46,19 @@ Aucun pas ignoré ne compte. Les mêmes contrôles restent actifs ensuite ;
 export et sauvegardes sont interdits en cas d’échec. La validation finale
 doit aussi produire une perte finie.
 
-Les jalons 25, 50, 75 et 100 copient l’adaptateur, l’optimiseur, le
+Le premier jalon est enregistré dès le **pas 5** si les cinq mises à jour
+sont validées. Les jalons suivants restent 25, 50, 75 et 100. Ils copient l’adaptateur, l’optimiseur, le
 planificateur, l’état Trainer, le RNG et la preuve des cinq premiers pas.
 Chaque copie est relue et vérifiée par SHA-256. Après une coupure, utiliser
 un nouveau `--out`, le même dossier durable et les mêmes code, données et
 options, puis ajouter `--resume`. **Les anciens checkpoints FP16 ne sont
 pas réutilisables**. Ne pas lancer deux runtimes sur un même dossier.
+Démarrer la nouvelle version du pipeline dans un dossier privé neuf : l'identité
+du run inclut le code et son calendrier de sauvegarde.
+Les lignes horodatées `SHION_UPDATE_OK`, `SHION_CHECKPOINT_START` et
+`SHION_CHECKPOINT_OK` distinguent le dernier pas vérifié du dernier
+checkpoint vérifié. Conserver le journal et les sauvegardes hors du disque
+éphémère de la machine louée.
 La perte de validation est mesurée après le 100ᵉ pas ; les deux bancs
 gelés ne servent pas à sélectionner les poids. L’assistant est supervisé sur sa **dernière réponse seulement**,
 EOS inclus ; historique, système et consigne sont masqués. Les traces
@@ -62,6 +69,32 @@ Si le réglage de mémoire échoue, essayer `--context 512` dans une nouvelle
 exécution explicitement choisie. Ne pas supprimer le premier journal.
 Conserver `adapter/` et `training.json` ensemble, idéalement tout le dossier
 `shion-run/` dans un espace privé durable avant de fermer Colab.
+
+## Préparation Linux hors Colab
+
+Avant de louer une GPU, vérifier le mécanisme de reprise sur CPU, sans
+téléchargement de modèle, avec Python et PyTorch 2.8 plus les dépendances
+Transformers/PEFT épinglées :
+
+```bash
+python -m shion_gpu.resume_selftest
+```
+
+Le test coupe un processus juste après la sauvegarde du pas 5, reprend dans
+un processus neuf et compare au pas 6 avec un entraînement ininterrompu.
+Il compare l'adaptateur LoRA, l'optimiseur, le planificateur et les états RNG.
+Ce test utilise un modèle synthétique et AdamW sur CPU : il ne valide pas
+le plein 7B, l'état de l'optimiseur paginé CUDA ou le disque de l'hébergeur.
+
+Sur la machine GPU, employer une image Linux dont PyTorch CUDA reconnaît
+la carte (par exemple des roues CUDA 12.8 ou compatibles pour RTX 50).
+Vérifier l'espace libre réellement alloué, les versions PyTorch/CUDA et
+l'écriture sur l'espace privé durable avant de charger le 7B. Le même
+exemple `shion_gpu.train` ci-dessus s'applique hors Colab. Réserver au moins
+75 Gio libres pour entraîner puis exporter sur la même machine (en pratique,
+allouer environ 100 Go pour garder de la marge) ; sinon séparer les deux.
+Les poids exportés et leur somme SHA-256 doivent être copiés et vérifiés
+hors de la machine louée avant de la libérer.
 
 ## Fusion et quantification sur Linux
 
