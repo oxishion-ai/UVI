@@ -1,0 +1,322 @@
+{
+  "training": {
+    "metadata": {
+      "experimental": true,
+      "literal_mode": "uvi-number-slots-v1",
+      "parent_sha256": "ee1ff8ae8b725d1f18c948850b0f0a39dfe4876bfa513eac52630e62731ac584",
+      "seed": 829,
+      "torch": "2.8.0+cpu",
+      "device": "cpu",
+      "steps": 800,
+      "lr": 0.00022,
+      "batch": 8,
+      "threads": 8,
+      "eval_every": 200,
+      "optimizer": "AdamW, warmup over 40 steps then cosine",
+      "parameters": 26085376,
+      "sampling_weights": {
+        "generate": 44,
+        "chat": 38,
+        "diagnose": 5,
+        "repair": 5,
+        "explain": 5,
+        "optimize": 3
+      },
+      "data_sha256": "c1bd56e9c0d1ae69649cdfa605917627b1c67bdaa1a86b579a8a858166c4ce8c",
+      "external_sha256": "037380207300d7c7a33705ea15358f7f770a47b2cdc144ff4eb83f84e284b373",
+      "split_tasks": {
+        "train": {
+          "generate": 4296,
+          "explain": 901,
+          "diagnose": 720,
+          "repair": 720,
+          "optimize": 144,
+          "chat": 1052
+        },
+        "validation": {
+          "generate": 524,
+          "explain": 108,
+          "diagnose": 90,
+          "repair": 90,
+          "optimize": 18,
+          "chat": 154
+        },
+        "test": {
+          "generate": 110,
+          "explain": 110,
+          "diagnose": 92,
+          "repair": 92,
+          "optimize": 19,
+          "chat": 21
+        },
+        "external": {
+          "chat": 30,
+          "generate": 31
+        }
+      },
+      "validation_rows_used": {
+        "generate": 160,
+        "chat": 154
+      },
+      "layout_mode": "uvi-indent-tokens-v1",
+      "plan_mode": "uvi-plan-v1",
+      "evidence_mode": true,
+      "test_partitions": {
+        "legacy": "7b17a2dfaf3809bce4b333b590711aec16f549bb23110174fd899457884b9d20",
+        "cycle2_external": "5b9c25f530c2f5591d025adc08af1eda330d346b7e3d8a58e68e1bc2437f4d10",
+        "cycle3_external": "801700a6c6004ffe61c9d05c0c2d022d2cd5adc7eb0eca7e6c471ac9b780ff82",
+        "cycle4_external": "f325d083dc25e66e089adb13c347fd34a5728b3a3a3ec71aa09214738f03aa90"
+      }
+    },
+    "config": {
+      "vocab": 1178,
+      "context": 512,
+      "width": 512,
+      "heads": 8,
+      "layers": 8
+    },
+    "curve": [
+      {
+        "step": 0,
+        "train_batch_loss": null,
+        "validation_loss": {
+          "generate": 3.730837102292579,
+          "chat": 1.780288988536291
+        },
+        "macro_validation_loss": 2.755563045414435,
+        "supervised_tokens": 0,
+        "elapsed_s": 12.2
+      },
+      {
+        "step": 1,
+        "train_batch_loss": 2.136646270751953,
+        "validation_loss": {
+          "generate": 3.714474093023435,
+          "chat": 1.7691773511866276
+        },
+        "macro_validation_loss": 2.7418257221050313,
+        "supervised_tokens": 541,
+        "elapsed_s": 21.36
+      },
+      {
+        "step": 200,
+        "train_batch_loss": 0.5437384247779846,
+        "validation_loss": {
+          "generate": 0.4009638927504165,
+          "chat": 1.105164824494972
+        },
+        "macro_validation_loss": 0.7530643586226943,
+        "supervised_tokens": 80620,
+        "elapsed_s": 208.88
+      },
+      {
+        "step": 400,
+        "train_batch_loss": 0.3726511001586914,
+        "validation_loss": {
+          "generate": 0.17071679334594747,
+          "chat": 1.0290484058258196
+        },
+        "macro_validation_loss": 0.5998825995858835,
+        "supervised_tokens": 158939,
+        "elapsed_s": 387.31
+      },
+      {
+        "step": 600,
+        "train_batch_loss": 0.7243326306343079,
+        "validation_loss": {
+          "generate": 0.07120053959350377,
+          "chat": 0.9765727813929728
+        },
+        "macro_validation_loss": 0.5238866604932383,
+        "supervised_tokens": 239949,
+        "elapsed_s": 568.42
+      },
+      {
+        "step": 800,
+        "train_batch_loss": 0.0559832789003849,
+        "validation_loss": {
+          "generate": 0.04288357994669181,
+          "chat": 0.9854436768667763
+        },
+        "macro_validation_loss": 0.514163628406734,
+        "supervised_tokens": 319654,
+        "elapsed_s": 742.3
+      }
+    ],
+    "best": {
+      "step": 800,
+      "train_batch_loss": 0.0559832789003849,
+      "validation_loss": {
+        "generate": 0.04288357994669181,
+        "chat": 0.9854436768667763
+      },
+      "macro_validation_loss": 0.514163628406734,
+      "supervised_tokens": 319654,
+      "elapsed_s": 742.3
+    }
+  },
+  "cycle3_reference": {
+    "legacy": {
+      "generate": {
+        "total": 110,
+        "passed": 93,
+        "parser_valid": 108,
+        "vm_completed": 106
+      },
+      "explain": {
+        "total": 110,
+        "passed": 4
+      },
+      "diagnose": {
+        "total": 92,
+        "passed": 73
+      },
+      "repair": {
+        "total": 92,
+        "passed": 56,
+        "parser_valid": 80,
+        "vm_completed": 80
+      },
+      "optimize": {
+        "total": 19,
+        "passed": 16,
+        "parser_valid": 17,
+        "vm_completed": 16
+      },
+      "chat": {
+        "total": 21,
+        "passed": 0
+      }
+    },
+    "cycle2_external": {
+      "chat": {
+        "total": 12,
+        "passed": 0
+      },
+      "generate": {
+        "total": 8,
+        "passed": 0
+      }
+    },
+    "cycle3_external": {
+      "generate": {
+        "total": 11,
+        "passed": 0,
+        "parser_valid": 1
+      },
+      "chat": {
+        "total": 12,
+        "passed": 0
+      }
+    },
+    "cycle4_external": {
+      "generate": {
+        "total": 12,
+        "passed": 0
+      },
+      "chat": {
+        "total": 6,
+        "passed": 1
+      }
+    }
+  },
+  "candidate": {
+    "checkpoint_sha256": "da0c3abb3bd1dc801082da77a897c6c461c697873a8c3ff29a2a5eedb543e06a",
+    "plan_mode": "uvi-plan-v1",
+    "test_sha256": {
+      "legacy": "7b17a2dfaf3809bce4b333b590711aec16f549bb23110174fd899457884b9d20",
+      "cycle2_external": "5b9c25f530c2f5591d025adc08af1eda330d346b7e3d8a58e68e1bc2437f4d10",
+      "cycle3_external": "801700a6c6004ffe61c9d05c0c2d022d2cd5adc7eb0eca7e6c471ac9b780ff82",
+      "cycle4_external": "f325d083dc25e66e089adb13c347fd34a5728b3a3a3ec71aa09214738f03aa90"
+    },
+    "active": {
+      "legacy": {
+        "generate": {
+          "total": 110,
+          "passed": 99,
+          "parser_valid": 108,
+          "vm_completed": 107
+        },
+        "explain": {
+          "total": 110,
+          "passed": 5
+        },
+        "diagnose": {
+          "total": 92,
+          "passed": 77
+        },
+        "repair": {
+          "total": 92,
+          "passed": 55,
+          "parser_valid": 80,
+          "vm_completed": 80
+        },
+        "optimize": {
+          "total": 19,
+          "passed": 16,
+          "parser_valid": 16,
+          "vm_completed": 16
+        },
+        "chat": {
+          "total": 21,
+          "passed": 0
+        }
+      },
+      "cycle2_external": {
+        "chat": {
+          "total": 12,
+          "passed": 0
+        },
+        "generate": {
+          "total": 8,
+          "passed": 0
+        }
+      },
+      "cycle3_external": {
+        "generate": {
+          "total": 11,
+          "passed": 0
+        },
+        "chat": {
+          "total": 12,
+          "passed": 1
+        }
+      },
+      "cycle4_external": {
+        "generate": {
+          "total": 12,
+          "passed": 0
+        },
+        "chat": {
+          "total": 6,
+          "passed": 0
+        }
+      }
+    },
+    "ablation": {
+      "direct_code": {
+        "legacy": {
+          "generate": {
+            "total": 110,
+            "passed": 100,
+            "parser_valid": 108,
+            "vm_completed": 103
+          }
+        },
+        "cycle4_external": {
+          "generate": {
+            "total": 12,
+            "passed": 0,
+            "parser_valid": 1
+          }
+        }
+      },
+      "chat_without_evidence": {
+        "chat": {
+          "total": 6,
+          "passed": 0
+        }
+      }
+    }
+  }
+}
