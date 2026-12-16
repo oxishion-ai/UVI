@@ -22,7 +22,9 @@ python -m shion_gpu.train --train ./shion-corpus/train.jsonl \
     --steps 100 --eval-every 25 --context 1024
 ```
 
-Conserver le PyTorch CUDA du runtime et prévoir environ 24 Gio libres
+Conserver le PyTorch CUDA du runtime. La version bitsandbytes épinglée
+contient le binaire CUDA 13.0 ; le notebook vérifie une opération NF4 sur
+la T4 avant de charger le 7B et conserve un journal lisible. Prévoir environ 24 Gio libres
 pour l’entraînement. QLoRA NF4 double quantification, calcul FP16 (pas
 BF16 sur T4), lot unitaire, accumulation 16 et sauvegardes périodiques.
 La sélection utilise la perte de validation, jamais les deux bancs
