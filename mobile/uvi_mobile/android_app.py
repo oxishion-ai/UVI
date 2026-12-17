@@ -282,8 +282,13 @@ class UVIAndroidApp(UVIMobileApp):
         banner = BoxLayout(size_hint_y=None, height=dp(52), spacing=dp(8))
         self._avatar = Avatar(size_hint_x=None, width=dp(46))
         banner.add_widget(self._avatar)
-        banner.add_widget(label(self.assistant.status_text, 12, T.TEXTE_FAIBLE))
+        self._model_status = label(self.assistant.status_text, 12, T.TEXTE_FAIBLE)
+        banner.add_widget(self._model_status)
         chat.add_widget(banner)
+        self._model_toggle = Pill("Activer le modèle expérimental", self._toggle_model,
+                                  size_hint_y=None, height=dp(44))
+        if self.assistant.model_available:
+            chat.add_widget(self._model_toggle)
         self._scroll = ScrollView(do_scroll_x=False)
         self._messages = BoxLayout(orientation="vertical", spacing=dp(8), size_hint_y=None,
                                    padding=(dp(2), dp(3)))
@@ -306,6 +311,16 @@ class UVIAndroidApp(UVIMobileApp):
         composer.add_widget(self._send_btn)
         chat.add_widget(composer)
         return chat
+
+    def _toggle_model(self):
+        self._turns += 1  # Discard any result from a mode that has since been changed.
+        try:
+            self.assistant.set_enabled(not self.assistant.enabled)
+        except AssistantError as exc:
+            self._add_message("Shion", str(exc), error=True)
+        self._model_status.text = self.assistant.status_text
+        self._model_toggle.text = ("Désactiver le modèle" if self.assistant.enabled
+                                   else "Activer le modèle expérimental")
 
     def _toggle_attachment(self):
         if self._attached is None:
@@ -345,6 +360,7 @@ class UVIAndroidApp(UVIMobileApp):
 
     def _reset_chat(self):
         self._turns += 1
+        self.assistant.reset_history()
         self._stop_voice()
         self._messages.clear_widgets()
         self._attached = None
@@ -429,3 +445,5 @@ class UVIAndroidApp(UVIMobileApp):
         self._close_shion = True
         self._avatar.animate(False)
         self.voice.close()
+        # A pending decode may take several seconds; never block Android's UI.
+        Thread(target=self.assistant.close, daemon=True).start()

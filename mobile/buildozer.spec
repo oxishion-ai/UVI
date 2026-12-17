@@ -14,11 +14,11 @@ package.domain = ai.oxishion
 # (voir sa docstring : une copie automatisée plutôt qu'un doublon versionné,
 # qui divergerait au premier correctif appliqué d'un seul côté).
 source.dir = .
-source.include_exts = py,png,jpg,kv,atlas,uvi,json,txt,xml
+source.include_exts = py,png,jpg,kv,atlas,uvi,json,txt,xml,bin
 source.include_patterns = UVI_Storage/*.uvi
 source.exclude_dirs = .venv,__pycache__,.buildozer,bin,tests
 
-version = 9.1.0
+version = 9.2.0
 
 # --- Dépendances ------------------------------------------------------------
 # Volontairement minimal : le moteur UVI n'utilise que la bibliothèque
@@ -60,6 +60,7 @@ android.minapi = 24
 # vendus depuis ~2017 ; ajouter armeabi-v7a est un choix a faire au moment
 # de publier sur le Play Store, pas pour produire un APK de test.
 android.archs = arm64-v8a
+android.add_libs_arm64_v8a = shion_android_libs/libshion_mobile.so
 android.allow_backup = True
 
 # --- iOS --------------------------------------------------------------------

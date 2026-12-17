@@ -215,3 +215,41 @@ des réponses requiert une voix française installée et marquée hors ligne par
 Android. Pas de repli réseau. Sur téléphone, tester la saisie et le retour
 au curseur entre les deux onglets, l'affichage/masquage de la console, la
 sauvegarde, le refus de permission micro et l'utilisation en mode avion.
+
+## APK Android 9.2 : pilote Shion natif en option
+
+Le build expérimental peut inclure le véritable checkpoint du pilote
+d'intention de Shion (26 105 856 paramètres, 520 étapes), entraîné sans
+LLM tiers. Ce n'est pas le Qwen utilisé pour le comparatif de contexte,
+ni le projet de fusion 7B non abouti. Ce checkpoint n'a pas franchi la
+validation d'intention hors corpus : les réponses peuvent être incohérentes et
+le modèle ne doit pas servir de référence pour une correction de script.
+
+Dans l'onglet Shion, choisir **Activer le modèle expérimental**. À chaque
+lancement complet, le modèle est désactivé ; l'analyse statique reste
+disponible. Lorsque le modèle est activé, la conversation et l'explication
+d'un petit script joint appellent le décodeur natif directement sur
+l'appareil. Les propositions restent étiquetées « non vérifiées ». Aucun
+script n'est exécuté ou modifié par cet onglet. Ni serveur, ni téléchargement,
+ni API de LLM ne sont nécessaires une fois l'APK installé. Le décodage est
+limité à 96 jetons, en tâche de fond. La dictée et la lecture dépendent des
+services Android hors ligne décrits ci-dessus.
+
+### Compiler le build expérimental ARM64
+
+L'export accepte seulement le fichier `best.pt` original du pilote
+(SHA-256 `559e32aa685c057107e102e799f565fe0d3c592bb369bce76050943481cb68e3`).
+Les poids stockés en FP16 sont étendus exactement en FP32 pour le kernel C,
+sans entraîner ni quantifier de nouveau. Les poids et le binaire générés sont
+exclus de Git. Exécuter depuis la racine (PyTorch sert seulement à l'export) :
+
+```sh
+python mobile/tools/export_shion_android.py /chemin/pilote-shion/best.pt
+bash mobile/tools/build_shion_android_lib.sh /chemin/android-ndk-r28c
+python mobile/prepare_build.py
+(cd mobile && buildozer android debug)
+```
+
+Sans les poids générés, la compilation standard conserve l'analyse locale,
+sans proposer d'activation du modèle. La version PC n'utilise ni ce port ni
+ces fichiers.
