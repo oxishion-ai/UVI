@@ -8,17 +8,17 @@ package.domain = ai.oxishion
 # --- Sources ----------------------------------------------------------------
 # source.dir est CE dossier (mobile/) et non la racine du dépôt : empaqueter
 # la racine embarquerait models/ (plusieurs Go de poids GGUF), packaging/dist
-# (le build Windows) et shion/weights -- l'APK ferait des gigaoctets pour rien.
+# (le build Windows) et shion/weights : l'APK ferait des gigaoctets pour rien.
 # uvi_engine.py et uvi_auth.py, qui vivent à la racine et sont PARTAGÉS avec
 # l'IDE de bureau, sont copiés ici par prepare_build.py juste avant le build
 # (voir sa docstring : une copie automatisée plutôt qu'un doublon versionné,
 # qui divergerait au premier correctif appliqué d'un seul côté).
 source.dir = .
-source.include_exts = py,png,jpg,kv,atlas,uvi,json,txt
+source.include_exts = py,png,jpg,kv,atlas,uvi,json,txt,xml
 source.include_patterns = UVI_Storage/*.uvi
 source.exclude_dirs = .venv,__pycache__,.buildozer,bin,tests
 
-version = 9.0.0
+version = 9.1.0
 
 # --- Dépendances ------------------------------------------------------------
 # Volontairement minimal : le moteur UVI n'utilise que la bibliothèque
@@ -44,11 +44,13 @@ icon.filename = %(source.dir)s/uvi_icon_512.png
 
 # --- Android ----------------------------------------------------------------
 # INTERNET est nécessaire à SHION.ASK et à la connexion au compte UVI
-# (uvi_auth.py). Aucune autre permission : UVI écrit ses scripts dans le
+# (uvi_auth.py). RECORD_AUDIO est demandé uniquement au premier appui
+# sur Micro. UVI écrit ses scripts dans le
 # stockage privé de l'application (App.user_data_dir), ce qui ne demande
 # AUCUNE permission depuis Android 10 -- demander l'accès au stockage
 # partagé serait à la fois inutile et un motif de rejet sur le Play Store.
-android.permissions = android.permission.INTERNET
+android.permissions = android.permission.INTERNET, android.permission.RECORD_AUDIO
+android.extra_manifest_xml = ./shion_queries.xml
 
 android.api = 34
 android.minapi = 24

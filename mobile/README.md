@@ -193,3 +193,25 @@ dessins seraient retournés.
 - **Débogueur pas-à-pas** et **panneaux Variables/Modules/Tests** : utiles sur
   un grand écran, difficilement lisibles sur un téléphone. À reprendre avec
   une ergonomie pensée pour le tactile plutôt qu'un portage direct.
+
+## APK Android 9.1 : Atelier et Shion
+
+Android ouvre l'Atelier : éditeur à numéros de ligne (en-tête `@UVI` non
+numéroté), console repliable, fichiers dans le stockage privé de l'app et
+accès au canevas et à la VM depuis le menu. L'onglet Shion ne remplace ni
+l'éditeur ni son contenu. Son avatar lavande respire au repos et pulse
+pendant une analyse ; l'animation s'arrête hors de l'onglet.
+
+L'APK ne contient **pas** de poids Shion conversationnels. Joindre un script
+lance une analyse statique par le parseur UVI réel, hors ligne, sans exécuter
+ni modifier le script. Une question sans script indique que le modèle
+conversationnel n'est pas installé. Aucun modèle distant ni autre LLM ne
+prend le relais. Cet écran est propre à Android : ni l'IDE de bureau ni le
+moteur partagé ne sont modifiés.
+
+La dictée requiert Android 12+ et un service de reconnaissance hors ligne
+compatible installé ; le microphone est demandé au premier appui. La lecture
+des réponses requiert une voix française installée et marquée hors ligne par
+Android. Pas de repli réseau. Sur téléphone, tester la saisie et le retour
+au curseur entre les deux onglets, l'affichage/masquage de la console, la
+sauvegarde, le refus de permission micro et l'utilisation en mode avion.

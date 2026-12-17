@@ -31,7 +31,12 @@ if _ICI not in sys.path:
 
 def main():
     from uvi_mobile.app import UVIMobileApp
-    UVIMobileApp().run()
+    from kivy.utils import platform
+    if platform == "android":
+        from uvi_mobile.android_app import UVIAndroidApp
+        UVIAndroidApp().run()
+    else:
+        UVIMobileApp().run()
 
 
 if __name__ == "__main__":

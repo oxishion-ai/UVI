@@ -94,6 +94,37 @@ class T:
     SYN_OPERATEUR = "#F472B6"
 
 
+# La maquette claire est sélectionnée uniquement dans l’APK Android.
+import os as _os
+import sys as _sys
+
+if _sys.platform == "android" or "ANDROID_ARGUMENT" in _os.environ:
+    T.FOND = "#F5FAF8"
+    T.PANNEAU = "#E8F3EF"
+    T.PANNEAU_HAUT = "#F3F9F6"
+    T.CHAMP = "#FCFFFD"
+    T.SURVOL = "#D6EEE4"
+    T.BORDURE = "#CADCD4"
+    T.BORDURE_VIVE = "#8EAEA1"
+    T.TEXTE = "#182B24"
+    T.TEXTE_FORT = "#142421"
+    T.TEXTE_FAIBLE = "#496358"
+    T.CYAN = "#0A6555"
+    T.BLEU = "#126858"
+    T.BLEU_VIF = "#126858"
+    T.VIOLET = "#674297"
+    T.ROSE = "#854867"
+    T.VERT = "#126046"
+    T.AMBRE = "#805120"
+    T.ROUGE = "#A02D3C"
+    T.SYN_MOTCLE = "#66329B"
+    T.SYN_CHAINE = "#75521B"
+    T.SYN_NOMBRE = "#126858"
+    T.SYN_COMMENT = "#566D62"
+    T.SYN_FONCTION = "#225C80"
+    T.SYN_OPERATEUR = "#863662"
+
+
 #: Couleur associée à chaque niveau de log du moteur (voir HeadlessHost.log :
 #: les niveaux sont "info", "err", "sys", "ok").
 COULEURS_NIVEAU = {
