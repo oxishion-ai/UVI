@@ -102,3 +102,23 @@ Les tests unitaires rejouent notamment le cas où la VM affiche quatre fois
 python -m shion_gpu.contract_experiment --model /chemin/base-q4.gguf \
   --llama-server /chemin/llama-server --threads 7 --output resultats-contrat
 ```
+
+## Corpus ciblé : portée, retour de fonction et preuves
+
+```sh
+python -m shion_gpu.contrast_scope --out contrast-scope-local
+```
+
+Le corpus ciblé contient 64 paires réparties par scénario avant la génération
+des variantes. Deux scripts d'une même paire diffèrent sur le comportement,
+par exemple afficher à chaque tour ou seulement après la boucle. Le moteur
+UVI vérifie les traces, les constructions attendues et la conservation des
+entrées. Le script de la variante opposée doit échouer à au moins un contrôle,
+dans les deux sens. Les dialogues opposent une sortie exacte prouvée par la
+VM à l’abstention motivée si le script courant manque.
+
+L'export produit 104 exemples d'entraînement et 24 de validation. Les fichiers
+`preferences-*.jsonl` sont des paires correct/incorrect pour un futur
+entraînement par préférences ; le pilote SFT n'en a pas besoin. Les jeux
+figés de fidélité et les jeux inédits restent des évaluations externes, pas
+des exemples à donner au modèle. Ce corpus ne déploie pas de modèle dans UVI.
