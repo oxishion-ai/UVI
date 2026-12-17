@@ -9,22 +9,36 @@
 
 - **Commit de référence** : `0eaa05354ddd0c9e5468069829239da1c79537aa`
   (`uvi/v7-dev` au moment de la génération ; voir `manifest.json`).
-- **Grammaire** : indentée v7 uniquement. Chaque programme attendu
-  commence par `@UVI` / `@SYNTAX INDENT`, blocs indentés de quatre
-  espaces.
+- **Grammaire** : indentée v7 uniquement, blocs indentés de quatre
+  espaces. Les programmes de référence commencent par
+  `@UVI` / `@SYNTAX INDENT`, mais le harnais accepte aussi `@UVI`
+  seul (qui sélectionne l'indentation par défaut sur v7-dev), en
+  script brut ou dans un bloc Markdown UVI unique ; la directive
+  explicite `@SYNTAX INDENT` reste acceptée comme compatibilité.
+  `@SYNTAX LEGACY` et toute autre directive sont refusés, de même
+  que plusieurs blocs de code.
 - **200 tâches**, réparties ainsi (tableaux et boucles présents sans
   dominer) :
   - `composed_instructions` : 50 — consignes composées enchaînant
     calcul, condition, fonction, tableau ou chaîne, une seule trace ;
   - `state_conservation` : 40 — état d'entrée fourni, seule la
-    modification demandée est permise, la trace finale prouve que le
-    reste est intact (lignes à préserver vérifiées telles quelles) ;
+    modification demandée est permise. La conservation est une
+    métrique séparée : valeurs **et types** des variables à
+    préserver comparés en fin d'exécution (tree-walker et VM), et
+    programme ré-exécuté sur deux autres entrées distinctes
+    (valeurs initiales perturbées) dont l'état final doit suivre
+    l'entrée — la seule présence des lignes initiales dans le texte
+    ne suffit pas et n'est rapportée qu'à titre d'information ;
   - `ordered_traces` : 40 — l'ordre exact des affichages est le
     critère (boucles imbriquées, étiquettes de seuil, appels
     séquentiels, compte à rebours) ;
   - `diagnostics` : 40 — code fautif à diagnostiquer (type de
     diagnostic du moteur + ligne dans le corps, première ligne après
-    l'en-tête = ligne 1) puis à corriger ;
+    l'en-tête = ligne 1) puis à corriger. Le rapport distingue la
+    réparation (code corrigé exécuté, trace conforme) de
+    l'identification du diagnostic : sans le fichier privé des
+    réponses, ce second critère est rapporté **non vérifié** et
+    n'est jamais compté comme vérifié (`fully_verified` reste faux) ;
   - `write_fix_complete` : 30 — écrire / corriger / compléter en
     syntaxe v7.
 - **Vérification par exécution** : chaque tâche acceptée a un programme
@@ -33,6 +47,19 @@
   la sortie égale exactement la trace attendue calculée
   indépendamment en Python. Pour les diagnostics, le code cassé produit
   bien le type et la ligne de diagnostic attendus dans le moteur.
+  Cette parité VM/interpréteur des *références* reste vérifiée côté
+  générateur, séparément de la notation des sorties de modèle, où la
+  parité est une métrique rapportée à part et ne conditionne pas la
+  réussite du modèle.
+- **Exécution contrainte des sorties de modèle** : le code candidat
+  n'est jamais exécuté dans le processus du harnais. Une allowlist
+  AST (nœuds purs uniquement : affectation, affichage, conditions,
+  boucles, fonctions/routines, tableaux et chaînes en mémoire) est
+  appliquée avant exécution ; entrée clavier, disque, ports, dessin,
+  import/module, paquets, `@admin`, Shion et tout effet d'hôte sont
+  refusés. L'exécution a lieu dans un sous-processus frais borné en
+  temps mural et CPU, mémoire, taille de sortie et pas VM, avec un
+  VFS en mémoire et un hôte sans capacités.
 - **Séparation entraînement/évaluation** : empreintes SHA-256 des
   consignes disjointes de celles du dataset d'entraînement phase 2
   (1 500 exemples, grammaire main/phase 1) et de son jeu held-out —
@@ -46,6 +73,17 @@
   poids). La graine de génération n'est pas dans le dépôt ; le
   générateur est déterministe à graine donnée et `manifest.json`
   contient les agrégats et les empreintes du jeu.
+- **Les empreintes sont des engagements, pas un secret** : une
+  empreinte SHA-256 engage sur la trace attendue et permet de noter
+  sans publier la réponse, mais elle ne la rend pas confidentielle —
+  une trace courte ou prévisible peut être retrouvée par essais.
+  Ce jeu public sert donc au développement et à la comparaison, pas
+  comme preuve finale. Le prochain vrai lot de **confirmation** doit
+  rester **privé** (consignes, réponses et graine hors dépôt),
+  séparé de tout réglage (entraînement, distillation, prompt) :
+  aucun ajustement ne doit être fait en le regardant, et il ne doit
+  être ouvert que pour la mesure de confirmation, puis retiré/renouvelé
+  s'il a servi à décider quoi que ce soit.
 
 ## Fichiers
 
@@ -58,9 +96,13 @@
   `complete(prompt, remember=False) -> str`. La trace produite est
   comparée par empreinte ; le critère diagnostic (type + ligne) n'est
   vérifié que si le fichier privé des réponses est fourni
-  (`--answers`), sinon il est rapporté comme non vérifié.
+  (`--answers`), sinon il est rapporté comme non vérifié et distingué
+  de la réparation dans le rapport. La conservation d'état et la
+  parité VM sont des métriques séparées.
   Exemple : `python -m eval_v7.harness --tasks
   eval_v7/tasks_public.jsonl --backend stub`.
+- `constrained.py` — allowlist AST et exécution du code candidat en
+  sous-processus borné (voir « Exécution contrainte » ci-dessus).
 - `tasks_public.jsonl` — les 200 tâches publiques (consignes +
   empreintes).
 - `manifest.json` — agrégats de génération : comptes par catégorie et

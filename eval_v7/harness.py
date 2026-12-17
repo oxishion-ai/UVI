@@ -1,45 +1,279 @@
 """Harnais de notation du jeu d'évaluation UVI v7 (EVAL-ONLY).
 
-Notation par exécution, pas par ressemblance textuelle : le code extrait
-de la réponse du backend doit être en grammaire indentée v7 (en-tête
-`@UVI` / `@SYNTAX INDENT`), parser sans nœud inconnu, s'exécuter dans
-le tree-walker et la VM avec la même sortie, et produire exactement la
-trace attendue (comparée par empreinte SHA-256, les réponses attendues
-n'ont pas besoin d'être publiées). Critères supplémentaires :
+Notation par exécution, pas par ressemblance textuelle. Réponse
+acceptée : le script UVI brut, ou un bloc Markdown UVI unique (la
+prose autour est tolérée dans ce cas). L'en-tête est ``@UVI`` seul —
+qui sélectionne la grammaire indentée par défaut sur v7-dev — ou
+``@UVI`` suivi de la directive explicite de compatibilité
+``@SYNTAX INDENT``. ``@SYNTAX LEGACY`` (et toute autre directive)
+est refusé, de même que plusieurs blocs de code.
 
-- conservation d'état : les lignes d'état d'entrée à préserver doivent
-  apparaître telles quelles dans le programme proposé ;
-- diagnostics : si le fichier privé des réponses est fourni, la réponse
-  doit nommer le type de diagnostic et sa ligne ; sans lui, ce critère
-  est rapporté comme non vérifié (`diagnostic_check: null`) et seul le
-  code corrigé est noté.
+Le code candidat, non fiable, n'est jamais exécuté dans ce
+processus : il passe par ``eval_v7.constrained`` (allowlist AST,
+sous-processus borné en temps/mémoire/sortie, effets d'hôte
+interdits). La parité tree-walker/VM est rapportée comme métrique
+séparée (``vm_agree``) et ne conditionne pas la réussite : un
+divergence moteur ne doit pas être imputée au modèle. La parité des
+programmes de référence reste vérifiée séparément, côté générateur.
 
-Backend attendu : tout objet exposant `complete(prompt, remember=False)
--> str`. Backends intégrés : `stub` (réponse vide, sanity check) et
-`shion-nano` (modèle local livré dans le dépôt, si NumPy est présent).
+Critères :
+
+- sortie : empreinte SHA-256 de la trace produite comparée à
+  l'empreinte attendue (engagement, pas un secret — voir README) ;
+- conservation d'état : métrique séparée (``state_preserved``).
+  Les valeurs ET les types des variables à préserver sont comparés
+  en fin d'exécution (tree-walker et VM), pas la présence des
+  lignes initiales dans le texte (rapportée à part,
+  ``state_lines_present``). Quand les lignes initiales sont
+  substituables, le programme est ré-exécuté sur deux autres
+  entrées distinctes (valeurs perturbées, même type) et l'état
+  final doit suivre l'entrée : un programme qui réinitialise ou
+  restaure une constante échoue. ``state_inputs_checked`` compte
+  les entrées effectivement vérifiées ;
+- diagnostics : la réparation (code corrigé qui s'exécute et
+  produit la trace attendue, ``repair_passed``) est distinguée de
+  l'identification du diagnostic (type + ligne,
+  ``diagnostic_check``). Sans le fichier privé des réponses, ce
+  dernier critère est ``null`` / non vérifié et n'est jamais compté
+  comme vérifié ; ``fully_verified`` ne vaut vrai que si tous les
+  critères applicables ont été vérifiés.
+
+Backend attendu : tout objet exposant `complete(prompt,
+remember=False) -> str`. Backends intégrés : `stub` (réponse vide,
+sanity check) et `shion-nano` (modèle local livré dans le dépôt, si
+NumPy est présent).
 """
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import re
 import time
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
-from eval_v7.generator import (
-    diagnostic_digest, output_digest, read_jsonl, verify_code)
+from eval_v7.constrained import encode_value, run_constrained
+from eval_v7.generator import output_digest, read_jsonl
 
-_CODE_BLOCK = re.compile(
-    r"```(?:uvi)?[ \t]*\r?\n(.*?)```", re.IGNORECASE | re.DOTALL)
+_FENCE = re.compile(r"^```([A-Za-z0-9_-]*)[ \t]*\r?\n(.*?)^```[ \t]*$",
+                    re.MULTILINE | re.DOTALL)
+_PRESERVE_SCALAR = re.compile(
+    r"^((?:[^\W\d]|_)\w*)\s*=\s*(.+)$", re.UNICODE)
+_PRESERVE_TAB = re.compile(
+    r"^TAB\s+((?:[^\W\d]|_)\w*)\s*=\s*(.+)$", re.UNICODE)
+
+
+def _header_error(code: str) -> str:
+    lines = code.splitlines()
+    if not lines or lines[0] != "@UVI":
+        return "en-tête @UVI attendu en première ligne"
+    if len(lines) > 1 and lines[1].startswith("@SYNTAX"):
+        if lines[1] == "@SYNTAX LEGACY":
+            return "@SYNTAX LEGACY refusé : grammaire indentée v7 requise"
+        if lines[1] != "@SYNTAX INDENT":
+            return "directive @SYNTAX inconnue refusée"
+    return ""
 
 
 def extract_code(response: str) -> Optional[str]:
-    blocks = _CODE_BLOCK.findall(response or "")
-    for block in blocks:
-        if "@SYNTAX INDENT" in block:
-            return block.strip("\n") + "\n"
-    return None
+    """Script brut ou bloc UVI unique ; None si absent/ambigu/refusé."""
+    code, _error = _extract(response or "")
+    return code
 
+
+def _extract(response: str) -> Tuple[Optional[str], str]:
+    blocks = _FENCE.findall(response)
+    if blocks:
+        if len(blocks) > 1:
+            return None, "plusieurs blocs de code : un bloc UVI unique requis"
+        language, body = blocks[0]
+        if language.lower() not in ("", "uvi"):
+            return None, "bloc de code non-UVI refusé"
+        code = body.strip("\n") + "\n"
+    else:
+        if "```" in response:
+            return None, "bloc de code mal formé"
+        code = response.strip("\n").strip() + "\n" if response.strip() \
+            else ""
+        if not code:
+            return None, "réponse vide : aucun programme UVI"
+    error = _header_error(code)
+    if error:
+        return None, error
+    return code, ""
+
+
+# ---------------------------------------------------------------------------
+# Conservation d'état : valeurs + types en fin d'exécution, entrées multiples.
+# ---------------------------------------------------------------------------
+
+def _literal(text: str):
+    return ast.literal_eval(text.strip())
+
+
+def _preserve_spec(task: dict) -> List[dict]:
+    """Variables à préserver, dérivées des lignes publiques de la tâche.
+
+    Chaque entrée : nom, valeur initiale attendue, préfixe seulement
+    (tableau initial d'une tâche d'ajout : les éléments existants
+    doivent survivre, la taille peut croître)."""
+    spec = []
+    for line in task.get("must_preserve_lines") or []:
+        tab = _PRESERVE_TAB.match(line.strip())
+        scalar = _PRESERVE_SCALAR.match(line.strip())
+        try:
+            if tab:
+                spec.append({"name": tab.group(1), "prefix": False,
+                             "value": [_literal(part) for part in
+                                       _split_top(tab.group(2))]})
+            elif scalar:
+                spec.append({"name": scalar.group(1), "prefix": False,
+                             "value": _literal(scalar.group(2))})
+        except (ValueError, SyntaxError):
+            continue
+    if task.get("category") == "state_conservation":
+        known = {entry["name"] for entry in spec}
+        for line in (task.get("context_code") or "").splitlines():
+            tab = _PRESERVE_TAB.match(line.strip())
+            if tab and tab.group(1) not in known:
+                try:
+                    spec.append({"name": tab.group(1), "prefix": True,
+                                 "value": [_literal(part) for part in
+                                           _split_top(tab.group(2))]})
+                except (ValueError, SyntaxError):
+                    continue
+    return spec
+
+
+def _split_top(text: str) -> List[str]:
+    parts, depth, quote, start = [], 0, "", 0
+    for i, ch in enumerate(text):
+        if quote:
+            if ch == quote:
+                quote = ""
+        elif ch in "\"'":
+            quote = ch
+        elif ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+        elif ch == "," and depth == 0:
+            parts.append(text[start:i])
+            start = i + 1
+    parts.append(text[start:])
+    return [part.strip() for part in parts if part.strip()]
+
+
+def _typed_equal(actual, expected) -> bool:
+    """Comparaison valeur + type sur l'encodage de constrained."""
+    return actual == encode_value(expected)
+
+
+def _state_matches(variables: dict, spec: List[dict]) -> bool:
+    for entry in spec:
+        actual = variables.get(entry["name"])
+        if actual is None:
+            return False
+        if entry["prefix"]:
+            if actual.get("type") != "list":
+                return False
+            prefix = encode_value(entry["value"])["value"]
+            if actual["value"][:len(prefix)] != prefix:
+                return False
+        elif not _typed_equal(actual, entry["value"]):
+            return False
+    return True
+
+
+def _perturbed(value, variant: int):
+    if type(value) is bool:
+        return not value
+    if type(value) is int:
+        return value + (7 if variant == 1 else 13)
+    if type(value) is float:
+        return value + (0.5 if variant == 1 else 1.25)
+    if type(value) is str:
+        return value + ("-bis" if variant == 1 else "-ter")
+    if isinstance(value, list):
+        return [_perturbed(item, variant) for item in value]
+    return value
+
+
+def _uvi_literal(value) -> str:
+    if type(value) is bool:
+        return "True" if value else "False"
+    if type(value) is str:
+        return json.dumps(value, ensure_ascii=False)
+    return repr(value)
+
+
+def _substitute_inputs(code: str, spec: List[dict],
+                       variant: int) -> Optional[Tuple[str, List[dict]]]:
+    """Réécrit les lignes initiales avec des valeurs distinctes.
+
+    None si une ligne initiale substituable est introuvable : cette
+    entrée supplémentaire n'est alors pas comptée comme vérifiée."""
+    lines = code.splitlines()
+    new_spec = []
+    for entry in spec:
+        new_value = _perturbed(entry["value"], variant)
+        if isinstance(entry["value"], list):
+            pattern = re.compile(
+                r"^(\s*)TAB\s+%s\s*=.*$" % re.escape(entry["name"]))
+            replacement = "TAB %s = %s" % (
+                entry["name"],
+                ", ".join(_uvi_literal(v) for v in new_value))
+        else:
+            pattern = re.compile(
+                r"^(\s*)%s\s*=.*$" % re.escape(entry["name"]))
+            replacement = "%s = %s" % (entry["name"],
+                                       _uvi_literal(new_value))
+        for i, line in enumerate(lines):
+            match = pattern.match(line)
+            if match:
+                lines[i] = match.group(1) + replacement
+                break
+        else:
+            return None
+        new_spec.append({"name": entry["name"], "prefix": entry["prefix"],
+                         "value": new_value})
+    return "\n".join(lines) + "\n", new_spec
+
+
+def _check_state(task: dict, code: str, first_run: dict) -> dict:
+    spec = _preserve_spec(task)
+    if not spec:
+        return {"state_preserved": None, "state_lines_present": None,
+                "state_inputs_checked": 0}
+    preserve = task.get("must_preserve_lines") or []
+    lines_present = all(line in code for line in preserve) \
+        if preserve else None
+    ok = _state_matches(first_run.get("variables") or {}, spec)
+    if first_run.get("vm_trapped") is None:
+        ok = ok and _state_matches(first_run.get("vm_variables") or {},
+                                   spec)
+    checked = 1
+    if ok:
+        for variant in (1, 2):
+            substituted = _substitute_inputs(code, spec, variant)
+            if substituted is None:
+                break
+            variant_code, variant_spec = substituted
+            run = run_constrained(variant_code)
+            if not run["run"] or not _state_matches(
+                    run.get("variables") or {}, variant_spec):
+                ok = False
+                checked += 1
+                break
+            checked += 1
+    return {"state_preserved": ok,
+            "state_lines_present": lines_present,
+            "state_inputs_checked": checked}
+
+
+# ---------------------------------------------------------------------------
+# Notation d'une réponse.
+# ---------------------------------------------------------------------------
 
 def score_response(task: dict, response: str,
                    answer: Optional[dict] = None) -> dict:
@@ -47,50 +281,60 @@ def score_response(task: dict, response: str,
         "id": task["id"], "category": task["category"],
         "subcategory": task.get("subcategory", ""),
         "has_code": False, "v7_header": False, "parse": False,
-        "run": False, "vm_agree": False, "output_match": False,
-        "state_preserved": None, "diagnostic_check": None,
+        "allowlisted": False, "constrained": True, "run": False,
+        "vm_agree": False, "output_match": False,
+        "state_preserved": None, "state_lines_present": None,
+        "state_inputs_checked": 0,
+        "repair_passed": None, "diagnostic_check": None,
+        "diagnostic_verified": False, "fully_verified": False,
         "passed": False, "error": "",
     }
-    code = extract_code(response or "")
+    code, error = _extract(response or "")
     if code is None:
-        result["error"] = "aucun bloc ```uvi en grammaire indentée v7"
+        result["error"] = error
+        if task["category"] == "diagnostics":
+            result["repair_passed"] = False
         return result
     result["has_code"] = True
-    result["v7_header"] = code.startswith("@UVI\n@SYNTAX INDENT")
-    # La trace attendue n'est connue que par empreinte côté public :
-    # on exécute, puis on compare l'empreinte de la sortie réelle.
-    from eval_v7.generator import parse_ok, run_tree_walker, run_vm
-    ok, msg = parse_ok(code)
-    result["parse"] = ok
-    if not ok:
-        result["error"] = msg[:200]
-        return result
-    sortie, diagnostics = run_tree_walker(code)
-    vm_sortie, trapped = run_vm(code)
-    result["run"] = not diagnostics
-    result["vm_agree"] = trapped is None and vm_sortie == sortie
-    result["output_match"] = (
-        output_digest(sortie) == task["expected_output_sha256"])
-    if diagnostics:
-        result["error"] = diagnostics[0]["message"][:200]
-    preserve = task.get("must_preserve_lines") or []
-    if preserve:
-        result["state_preserved"] = all(line in code for line in preserve)
-    if task["category"] == "diagnostics" and answer is not None \
-            and answer.get("diagnostic"):
-        diag = answer["diagnostic"]
-        text = response or ""
-        result["diagnostic_check"] = bool(
-            diag["kind"] in text
-            and re.search(r"ligne\s*%d\b" % diag["line"], text,
-                          re.IGNORECASE))
-    checks = [result["v7_header"], result["parse"], result["run"],
-              result["vm_agree"], result["output_match"]]
-    if result["state_preserved"] is not None:
-        checks.append(result["state_preserved"])
-    if result["diagnostic_check"] is not None:
-        checks.append(result["diagnostic_check"])
-    result["passed"] = all(checks)
+    result["v7_header"] = True  # _extract a validé @UVI (+ INDENT optionnel)
+
+    run = run_constrained(code)
+    result["parse"] = bool(run["parse"])
+    result["allowlisted"] = bool(run["allowlisted"])
+    result["run"] = bool(run["run"])
+    result["vm_agree"] = bool(
+        run["vm_trapped"] is None and run["vm_output"] == run["output"])
+    result["output_match"] = bool(
+        run["run"]
+        and output_digest(run["output"]) == task["expected_output_sha256"])
+    if run["error"]:
+        result["error"] = str(run["error"])[:200]
+    elif run["diagnostics"]:
+        result["error"] = str(run["diagnostics"][0]["message"])[:200]
+
+    if run["run"]:
+        result.update(_check_state(task, code, run))
+    elif _preserve_spec(task):
+        result["state_preserved"] = False
+
+    code_ok = bool(result["parse"] and result["allowlisted"]
+                   and result["run"] and result["output_match"]
+                   and result["state_preserved"] is not False)
+    if task["category"] == "diagnostics":
+        result["repair_passed"] = code_ok
+        if answer is not None and answer.get("diagnostic"):
+            diag = answer["diagnostic"]
+            text = response or ""
+            result["diagnostic_check"] = bool(
+                diag["kind"] in text
+                and re.search(r"ligne\s*%d\b" % diag["line"], text,
+                              re.IGNORECASE))
+            result["diagnostic_verified"] = True
+    result["passed"] = code_ok and result["diagnostic_check"] is not False
+    result["fully_verified"] = bool(
+        result["passed"]
+        and (task["category"] != "diagnostics"
+             or result["diagnostic_verified"]))
     return result
 
 
@@ -134,12 +378,27 @@ def run_eval(backend, tasks: List[dict],
                                       answers.get(task["id"])))
     by_category: Dict[str, dict] = {}
     for r in results:
-        bucket = by_category.setdefault(
-            r["category"], {"total": 0, "passed": 0, "parse": 0,
-                            "run": 0, "output_match": 0})
+        bucket = by_category.setdefault(r["category"], {
+            "total": 0, "passed": 0, "fully_verified": 0, "parse": 0,
+            "allowlisted": 0, "run": 0, "output_match": 0,
+            "vm_agree": 0, "state_checked": 0, "state_preserved": 0,
+            "repair_passed": 0, "diagnostic_checked": 0,
+            "diagnostic_passed": 0, "diagnostic_unverified": 0})
         bucket["total"] += 1
-        for key in ("passed", "parse", "run", "output_match"):
+        for key in ("passed", "fully_verified", "parse", "allowlisted",
+                    "run", "output_match", "vm_agree"):
             bucket[key] += 1 if r[key] else 0
+        if r["state_preserved"] is not None:
+            bucket["state_checked"] += 1
+            bucket["state_preserved"] += 1 if r["state_preserved"] else 0
+        if r["category"] == "diagnostics":
+            bucket["repair_passed"] += 1 if r["repair_passed"] else 0
+            if r["diagnostic_verified"]:
+                bucket["diagnostic_checked"] += 1
+                bucket["diagnostic_passed"] += \
+                    1 if r["diagnostic_check"] else 0
+            else:
+                bucket["diagnostic_unverified"] += 1
     for bucket in by_category.values():
         bucket["pass_rate"] = bucket["passed"] / bucket["total"]
     total = len(results)
@@ -149,6 +408,7 @@ def run_eval(backend, tasks: List[dict],
                            type(backend).__name__),
         "total": total, "passed": passed,
         "pass_rate": passed / total if total else 0.0,
+        "fully_verified": sum(1 for r in results if r["fully_verified"]),
         "by_category": by_category,
         "duration_s": round(time.time() - started, 2),
         "results": results,
@@ -157,16 +417,29 @@ def run_eval(backend, tasks: List[dict],
 
 def format_report(report: dict) -> str:
     lines = ["Éval UVI v7 — backend : %s" % report["backend"],
-             "Global : %d/%d réussies (%.1f %%) en %.2f s"
+             "Global : %d/%d réussies (%.1f %%) en %.2f s — "
+             "%d entièrement vérifiées"
              % (report["passed"], report["total"],
-                100 * report["pass_rate"], report["duration_s"])]
+                100 * report["pass_rate"], report["duration_s"],
+                report.get("fully_verified", report["passed"]))]
     for cat in sorted(report["by_category"]):
         b = report["by_category"][cat]
         lines.append("  %-24s %3d/%3d  (%.1f %%)  parse=%d run=%d "
-                     "sortie=%d"
+                     "sortie=%d parité_VM=%d"
                      % (cat, b["passed"], b["total"],
                         100 * b["pass_rate"], b["parse"], b["run"],
-                        b["output_match"]))
+                        b["output_match"], b["vm_agree"]))
+        if b.get("state_checked"):
+            lines.append("      conservation d'état (valeurs+types, "
+                         "entrées multiples) : %d/%d"
+                         % (b["state_preserved"], b["state_checked"]))
+        if cat == "diagnostics":
+            lines.append("      réparation : %d/%d ; diagnostic "
+                         "(type+ligne) : %d/%d vérifiés, %d non vérifiés"
+                         % (b["repair_passed"], b["total"],
+                            b["diagnostic_passed"],
+                            b["diagnostic_checked"],
+                            b["diagnostic_unverified"]))
     return "\n".join(lines)
 
 

@@ -9,8 +9,11 @@ et cohérence du manifeste publié.
 import json
 import os
 
-from eval_v7.generator import QUOTAS, generate_eval_set, read_jsonl
-from eval_v7.harness import StubBackend, run_eval, score_response
+from eval_v7.constrained import run_constrained
+from eval_v7.generator import (QUOTAS, generate_eval_set, output_digest,
+                               read_jsonl)
+from eval_v7.harness import (StubBackend, extract_code, format_report,
+                             run_eval, score_response)
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -82,3 +85,164 @@ def test_published_manifest_matches_tasks():
         assert "expected_output" not in task
         assert "reference_code" not in task
     assert counts == QUOTAS
+
+
+def _task(category, output, preserve=(), context="", subcategory="test"):
+    return {"id": "test-1", "category": category,
+            "subcategory": subcategory, "instruction": "…",
+            "context_code": context,
+            "must_preserve_lines": list(preserve),
+            "expected_output_sha256": output_digest(output)}
+
+
+# Point 1 (revue PR #3) : @UVI seul = grammaire indentée par défaut.
+def test_raw_and_block_uvi_alone_or_indent_accepted():
+    task = _task("write_fix_complete", ["3"])
+    for response in (
+            "@UVI\nx = 1 + 2\n! x\n",                       # brut, @UVI seul
+            "@UVI\n@SYNTAX INDENT\nx = 1 + 2\n! x\n",      # brut explicite
+            "Voici :\n```uvi\n@UVI\nx = 1 + 2\n! x\n```\n",
+            "```uvi\n@UVI\n@SYNTAX INDENT\nx = 1 + 2\n! x\n```"):
+        scored = score_response(task, response)
+        assert scored["passed"], (response, scored)
+        assert scored["v7_header"] is True
+
+
+def test_legacy_and_ambiguous_responses_rejected():
+    task = _task("write_fix_complete", ["3"])
+    for response in (
+            "@UVI\n@SYNTAX LEGACY\nx = 3\n! x\n",
+            "```uvi\n@UVI\n@SYNTAX LEGACY\nx = 3\n! x\n```",
+            "```uvi\n@UVI\nx = 3\n! x\n```\n```uvi\n@UVI\nx = 3\n! x\n```",
+            "```python\n@UVI\nx = 3\n! x\n```",
+            "x = 3\n! x\n"):
+        scored = score_response(task, response)
+        assert scored["passed"] is False, (response, scored)
+        assert scored["has_code"] is False
+    assert extract_code("@UVI\n@SYNTAX LEGACY\nx = 3\n") is None
+
+
+# Point 2 : conservation = valeurs + types finaux, entrées multiples.
+def test_state_conservation_values_types_and_multiple_inputs():
+    task = _task("state_conservation", ["alpha=15 beta=47 gamma=15"],
+                 preserve=["beta = 47", "gamma = 15"],
+                 context="@UVI\nalpha = 10\nbeta = 47\ngamma = 15\n")
+    honest = ("@UVI\nalpha = 10\nbeta = 47\ngamma = 15\n"
+              "alpha = alpha + 5\n"
+              '! "alpha={alpha} beta={beta} gamma={gamma}"\n')
+    scored = score_response(task, honest)
+    assert scored["passed"] and scored["state_preserved"] is True
+    assert scored["state_inputs_checked"] == 3  # entrée + 2 variantes
+
+    # Lignes présentes mais type changé en cours de route : échec.
+    type_changed = honest.replace("alpha = alpha + 5",
+                                  "alpha = alpha + 5\nbeta = beta / 1")
+    scored = score_response(task, type_changed)
+    assert scored["state_lines_present"] is True
+    assert scored["state_preserved"] is False
+    assert scored["passed"] is False
+
+    # Restaurer la constante d'origine ne suffit pas : sur une entrée
+    # perturbée, l'état final doit suivre l'entrée.
+    restored = honest.replace("alpha = alpha + 5",
+                              "beta = 99\nbeta = 47\nalpha = alpha + 5")
+    scored = score_response(task, restored)
+    assert scored["output_match"] is True
+    assert scored["state_preserved"] is False
+    assert scored["state_inputs_checked"] >= 2
+    assert scored["passed"] is False
+
+
+def test_state_conservation_array_prefix():
+    task = _task("state_conservation", ["n=4 premier=4 témoin=667"],
+                 preserve=["témoin = 667"],
+                 context="@UVI\nTAB relevés = 4, 30, 59\ntémoin = 667\n",
+                 subcategory="append_preserve_existing")
+    honest = ("@UVI\nTAB relevés = 4, 30, 59\ntémoin = 667\n"
+              "TAB.PUSH relevés -> 12\nTAB.LEN relevés -> n\n"
+              "TAB.GET relevés -> 0 -> premier\n"
+              '! "n={n} premier={premier} témoin={témoin}"\n')
+    scored = score_response(task, honest)
+    assert scored["passed"] and scored["state_preserved"] is True, scored
+    assert scored["state_inputs_checked"] == 3
+    tampered = honest.replace("TAB.PUSH relevés -> 12",
+                              "TAB.SET relevés -> 1 -> 0\n"
+                              "TAB.PUSH relevés -> 12")
+    scored = score_response(task, tampered)
+    assert scored["output_match"] is True
+    assert scored["state_preserved"] is False
+
+
+# Point 3 : allowlist AST + processus contraint, effets d'hôte interdits.
+def test_host_effects_rejected_by_allowlist():
+    task = _task("write_fix_complete", ["3"])
+    for body in ('SHION.ASK "salut" -> r\n! r',
+                 'IMPORT -> "autre.uvi"\n! 3',
+                 "? nom\n! 3",
+                 "DRAW.RECT 0 -> 0 -> 1 -> 1\n! 3",
+                 "@admin ->\n    x = 3\n! 3"):
+        scored = score_response(task, "@UVI\n%s\n" % body)
+        assert scored["allowlisted"] is False, (body, scored)
+        assert scored["run"] is False
+        assert scored["passed"] is False
+        assert scored["constrained"] is True
+
+
+def test_constrained_process_bounds():
+    flood = run_constrained("@UVI\n% 500 ->\n    ! \"x\"\n")
+    assert flood["run"] is False
+    assert len(flood["output"]) <= 200
+    huge = run_constrained("@UVI\nx = 100000000\n! x\n")
+    assert huge["allowlisted"] is False and huge["run"] is False
+    loop = run_constrained("@UVI\n%% 1 ->\n    x = 1\n", timeout_s=1.5)
+    assert loop["run"] is False and loop["error"]
+
+
+# Point 4 : réparation ≠ diagnostic ; non vérifié jamais compté vérifié.
+def test_diagnostic_repair_distinguished_from_identification():
+    task = _task("diagnostics", ["admis"])
+    fixed = ('@UVI\nscore = 80\n~ score >= 50 ->\n    ! "admis"\n')
+    answer = {"diagnostic": {"kind": "INDENT_SYNTAX", "line": 3}}
+
+    unverified = score_response(task, fixed)  # pas de réponses privées
+    assert unverified["repair_passed"] is True
+    assert unverified["diagnostic_check"] is None
+    assert unverified["diagnostic_verified"] is False
+    assert unverified["fully_verified"] is False
+
+    wrong = score_response(
+        task, "Diagnostic autre ligne 1.\n```uvi\n" + fixed + "```",
+        answer)
+    assert wrong["repair_passed"] is True
+    assert wrong["diagnostic_check"] is False
+    assert wrong["passed"] is False
+
+    right = score_response(
+        task,
+        "Diagnostic INDENT_SYNTAX ligne 3.\n```uvi\n" + fixed + "```",
+        answer)
+    assert right["diagnostic_check"] is True
+    assert right["passed"] is True and right["fully_verified"] is True
+
+    class _Backend:
+        nom_affichage = "fixe"
+
+        def complete(self, prompt, remember=False):
+            return fixed
+
+    report = run_eval(_Backend(), [task])  # sans réponses privées
+    bucket = report["by_category"]["diagnostics"]
+    assert bucket["repair_passed"] == 1
+    assert bucket["diagnostic_checked"] == 0
+    assert bucket["diagnostic_unverified"] == 1
+    assert report["fully_verified"] == 0
+    text = format_report(report)
+    assert "réparation : 1/1" in text and "1 non vérifiés" in text
+
+
+def test_readme_documents_hash_commitments_and_confirmation_set():
+    with open(os.path.join(_ROOT, "eval_v7", "README.md"),
+              encoding="utf-8") as handle:
+        readme = handle.read()
+    assert "engagements, pas un secret" in readme
+    assert "confirmation" in readme and "privé" in readme
