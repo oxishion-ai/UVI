@@ -81,3 +81,24 @@ d'afficher une fois `17`. Les 3 scripts entièrement fidèles s'exécutent sur
 leurs essais synthétiques sans les faux diagnostics du pilote à vide, mais
 des traces utiles ne suffisent pas à faire choisir une correction fidèle.
 Cette option reste réservée au banc expérimental.
+
+## Pilote expérimental : écrire le contrat avant le code
+
+Shion demande d'abord au modèle de formuler un contrat depuis la consigne :
+entrées déjà fournies, constructions attendues et traces exactes de deux à
+trois exemples synthétiques. Si le contrat est indéterminé ou mal formé,
+le pilote s'abstient sans générer de script. La génération n'est retenue
+qu'après contrôle par le vrai parseur et la VM isolée : les essais vérifient
+la trace, les nœuds demandés et la préservation des entrées.
+
+Le contrat synthétique peut être faux ou incomplet. Pour mesurer la fidélité,
+le comparatif utilise ensuite les deux jeux figés, sans jamais fournir leurs
+corrigés au modèle. Ce pilote est hors APK, sans nouvel entraînement, et ne
+modifie pas les droits de l'hôte. Il mesure seulement la génération de code.
+Les tests unitaires rejouent notamment le cas où la VM affiche quatre fois
+`5` au lieu d'un seul `17`.
+
+```sh
+python -m shion_gpu.contract_experiment --model /chemin/base-q4.gguf \
+  --llama-server /chemin/llama-server --threads 7 --output resultats-contrat
+```
