@@ -19,3 +19,25 @@ Le seul changement est l'aide-mémoire, dérivé du manuel, de la migration et d
 Les résultats distinguent la validité du parseur, l'exécution sans erreur, la fidélité aux sorties et constructions attendues, et le dialogue factuel et concis.
 L'exécution est limitée à la VM d'évaluation sans capacités ; le test ne change pas les protections de l'hôte.
 Les mesures sont descriptives sur ces deux petits jeux et ne justifient pas à elles seules de déployer le modèle.
+
+## Pilote : une autocorrection bornée
+
+```bash
+python -m shion_gpu.repair_experiment --model /chemin/qwen2.5-coder-7b-instruct-q4_k_m.gguf \
+  --llama-server /chemin/llama-server --threads 7 --output ./shion-revision-cpu
+```
+
+Chaque brouillon est généré avec le même aide-mémoire que le comparatif.
+Un seul appel de révision reçoit la consigne d'origine, le brouillon et le
+diagnostic du vrai parseur ou de la VM isolée (ou sa sortie brute si elle
+termine). Le diagnostic ne dépend jamais des assertions, entrées, sorties,
+états cibles ou corrigés des jeux d'évaluation. La VM de révision démarre
+sans entrées : une exécution à vide n'est pas une preuve de fidélité et son
+résultat peut ne pas s'appliquer à un script qui attend des entrées.
+
+Le brouillon est gardé si la proposition ne peut pas être parsée, n'est
+pas autorisée dans la VM sans capacités ou affaiblit un résultat VM
+vérifiable. Le choix n'utilise pas le score final. Les deux jeux figés
+vérifient ensuite séparément les deux versions des 12 programmes, sur
+41 cas. Le dialogue est hors du périmètre de ce pilote. Aucun changement
+dans le parseur, l'IDE, `@admin`, le VFS ou les ports d'E/S.

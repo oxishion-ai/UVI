@@ -43,7 +43,7 @@ def _worker():
         result = run_pure(source)
         data = {"output": [str(v) for v in result.output], "variables": result.variables,
                 "trapped": None if result.trapped is None else str(result.trapped),
-                "steps": result.steps}
+                "trap_message": result.trap_message, "steps": result.steps}
         payload = json.dumps(data, ensure_ascii=False, allow_nan=False)
         if len(payload.encode("utf-8")) > 31_000:
             return 1
