@@ -9,7 +9,8 @@ eval-only).
 ## Pièces
 
 1. **Données synthétiques UVI v7** — `synthetic.py` génère
-   `data/train_v7.jsonl` (4 000 exemples, graine 20261219) en grammaire
+   `data/train_v7.jsonl` (4 000 exemples, graine 20261219 ; fichier généré
+   de 8,3 Mo non commité, régénérable byte pour byte, empreinte au manifeste) en grammaire
    indentée v7, catégories complémentaires de l'évaluation
    (écrire/corriger/compléter/expliquer/proposer une édition). Chaque
    exemple est vérifié par exécution : parse sans nœud inconnu,

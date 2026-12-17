@@ -74,4 +74,6 @@ python3 -m shion_data.synthetic \
 Cela réécrit `data/train_v7.jsonl`,
 `data/train_v7_manifest.json` et ce README. À graine égale, le
 fichier JSONL régénéré est identique (empreinte dans le
-manifeste).
+manifeste). Le JSONL généré (8,3 Mo) n'est pas commité dans le
+dépôt : le générateur déterministe + l'empreinte du manifeste
+suffisent à le reproduire et à le vérifier byte pour byte.

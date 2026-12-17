@@ -1388,7 +1388,9 @@ def render_readme(manifest: dict) -> str:
         "Cela réécrit `data/train_v7.jsonl`,",
         "`data/train_v7_manifest.json` et ce README. À graine égale, le",
         "fichier JSONL régénéré est identique (empreinte dans le",
-        "manifeste).",
+        "manifeste). Le JSONL généré (8,3 Mo) n'est pas commité dans le",
+        "dépôt : le générateur déterministe + l'empreinte du manifeste",
+        "suffisent à le reproduire et à le vérifier byte pour byte.",
         "",
     ]
     return "\n".join(lines)
