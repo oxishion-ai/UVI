@@ -41,3 +41,43 @@ vérifiable. Le choix n'utilise pas le score final. Les deux jeux figés
 vérifient ensuite séparément les deux versions des 12 programmes, sur
 41 cas. Le dialogue est hors du périmètre de ce pilote. Aucun changement
 dans le parseur, l'IDE, `@admin`, le VFS ou les ports d'E/S.
+
+## Pilote de révision avec entrées synthétiques
+
+Sur la même base GGUF, comparer un brouillon produit avec le guide UVI à ce
+même brouillon après **une** révision. Une requête distincte fabrique au plus
+trois jeux d'entrées à partir de la seule consigne, sans voir le brouillon.
+Les noms doivent apparaître dans la consigne et les valeurs sont des littéraux
+bornés. Si le plan ne contient pas d'entrées utilisables, ne pas présenter une
+exécution à vide comme un diagnostic : seul le parseur est consulté.
+
+La VM isolée, sans capacités, produit les traces et indique quelles entrées
+ont été modifiées. La révision voit ces observations, mais reçoit les traces
+attendues d'aucun banc. Une correction qui dégrade un essai synthétique ou
+modifie une entrée jusque-là préservée est rejetée. Une trace sans erreur ne
+prouve pas à elle seule le respect de la consigne : après le choix du script,
+les deux jeux figés mesurent indépendamment la trace exacte, l'état final et
+les constructions exigées. Aucun score n'intervient dans le choix du script.
+Ce pilote mesure la génération de code uniquement, pas le dialogue.
+
+```sh
+python -m shion_gpu.repair_experiment --guided --model /chemin/base-q4.gguf \
+  --llama-server /chemin/llama-server --threads 7 --output resultats-guides
+```
+
+Résultat CPU (7 threads, 522 s ; brouillon → révision) :
+
+| Jeu figé | Syntaxe valide | Exécutions | Cas fidèles | Scripts entièrement fidèles |
+| --- | ---: | ---: | ---: | ---: |
+| Référence | 3/4 → 3/4 | 11/14 → 11/14 | 4/14 → 4/14 | 1/4 → 1/4 |
+| Confirmation | 6/8 → 6/8 | 21/27 → 21/27 | 7/27 → 7/27 | 2/8 → 2/8 |
+
+Aucun script gagné ni perdu. Le planificateur a produit des entrées au format
+accepté pour 11/12 consignes, mais a parfois confondu une variable résultat
+avec une entrée ou donné un texte pour un entier. La seule révision retenue
+a supprimé deux arrêts par limite d'instructions sur ses essais synthétiques.
+Pour l'entrée `debut=5, ajout=3, tours=4`, elle affiche quatre fois `5` au lieu
+d'afficher une fois `17`. Les 3 scripts entièrement fidèles s'exécutent sur
+leurs essais synthétiques sans les faux diagnostics du pilote à vide, mais
+des traces utiles ne suffisent pas à faire choisir une correction fidèle.
+Cette option reste réservée au banc expérimental.
