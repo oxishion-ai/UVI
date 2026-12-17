@@ -7,14 +7,19 @@ ecrire directement dans le tampon de l'utilisateur.
 Le contrat de securite est volontairement simple et testable :
 
 1. Le modele repond en texte (eventuellement avec un bloc ```uvi ... ```).
-2. `make_proposal` transforme cette reponse en `EditProposal` : texte
-   actuel (base), texte propose, empreinte SHA-256 de la base, et diff
-   unifie lisible par un humain.
-3. L'IDE affiche le diff et demande confirmation. Rien n'est applique
-   sans `approved=True` explicite (`apply_proposal` leve sinon).
-4. Si l'utilisateur a modifie le tampon entre la proposition et
-   l'approbation, l'empreinte ne correspond plus et l'application est
-   refusee (base perimee) plutot que d'ecraser son travail.
+2. A l'ENVOI de la demande, l'IDE capture un `DocumentSnapshot`
+   (identite du document + texte + empreinte SHA-256). La reponse du
+   modele est liee a cette capture, jamais au tampon actif a l'arrivee
+   de la reponse : `make_proposal_from_snapshot` en fait une
+   `EditProposal` (base capturee, texte propose, diff unifie complet).
+3. L'IDE affiche le diff COMPLET (zone defilante, jamais tronque) et
+   demande confirmation. Rien n'est applique sans `approved=True`
+   explicite (`apply_proposal` leve sinon).
+4. Avant l'apercu comme avant l'application, `verify_proposal_current`
+   exige la meme identite de document ET la meme empreinte qu'a
+   l'envoi. Modifier pendant l'attente, ou basculer vers un autre
+   document -- meme au contenu identique -- refuse la proposition
+   plutot que d'ecraser du travail ou le mauvais fichier.
 
 Ce module ne depend ni de Tkinter ni du modele : l'IDE de bureau
 (uvi_core.py), l'app mobile et les tests partagent exactement la meme
@@ -64,11 +69,37 @@ def extract_proposed_code(response: str) -> Optional[str]:
 
 
 @dataclass(frozen=True)
+class DocumentSnapshot:
+    """Capture du document a l'envoi d'une demande au modele.
+
+    `document_id` identifie le DOCUMENT (pas son contenu ni son nom) :
+    deux tampons au contenu identique ont des identites differentes,
+    et rouvrir le meme fichier en cree une nouvelle. C'est ce qui
+    permet de refuser une proposition arrivee apres un changement de
+    document, la ou une simple empreinte de contenu laisserait passer."""
+    document_id: str
+    filename: str
+    text: str
+    sha256: str
+
+
+def capture_document(document_id: str, filename: str, text: str) -> DocumentSnapshot:
+    """Fige identite + contenu + empreinte, a appeler a l'envoi."""
+    text = text or ""
+    return DocumentSnapshot(document_id=document_id,
+                            filename=filename or "main.uvi",
+                            text=text, sha256=_sha256(text))
+
+
+@dataclass(frozen=True)
 class EditProposal:
     filename: str
     base_text: str
     proposed_text: str
     base_sha256: str
+    # Identite du document capture a l'envoi ; None seulement pour les
+    # propositions construites hors capture (anciens appels/tests).
+    document_id: Optional[str] = None
 
     @property
     def is_noop(self) -> bool:
@@ -95,11 +126,15 @@ class StaleProposalError(ValueError):
     """La base a change depuis la proposition : appliquer ecraserait du travail."""
 
 
-def make_proposal(filename: str, current_text: str, model_response: str) -> Optional[EditProposal]:
+def make_proposal(filename: str, current_text: str, model_response: str,
+                  document_id: Optional[str] = None) -> Optional[EditProposal]:
     """Construit une proposition depuis une reponse du modele.
 
     Retourne None si la reponse ne contient pas de bloc de code, ou si le
-    code propose est identique au texte actuel (rien a appliquer)."""
+    code propose est identique au texte de base (rien a appliquer).
+    `current_text` doit etre le texte capture a l'envoi, pas le tampon
+    actif a l'arrivee de la reponse -- preferer
+    `make_proposal_from_snapshot`, qui rend cette confusion impossible."""
     proposed = extract_proposed_code(model_response)
     if proposed is None:
         return None
@@ -109,10 +144,47 @@ def make_proposal(filename: str, current_text: str, model_response: str) -> Opti
     if proposed == base:
         return None
     return EditProposal(filename=filename or "main.uvi", base_text=base,
-                        proposed_text=proposed, base_sha256=_sha256(base))
+                        proposed_text=proposed, base_sha256=_sha256(base),
+                        document_id=document_id)
 
 
-def apply_proposal(proposal: EditProposal, current_text: str, *, approved: bool) -> str:
+def make_proposal_from_snapshot(snapshot: DocumentSnapshot,
+                                model_response: str) -> Optional[EditProposal]:
+    """Proposition liee a la capture faite a l'envoi de la demande."""
+    return make_proposal(snapshot.filename, snapshot.text, model_response,
+                         document_id=snapshot.document_id)
+
+
+def verify_proposal_current(proposal: EditProposal,
+                            document_id: Optional[str],
+                            current_text: str) -> None:
+    """Leve StaleProposalError si le document actif n'est plus celui
+    capture a l'envoi, ou si son contenu a change depuis. A appeler
+    avant l'apercu ET avant l'application. Une proposition liee a un
+    document exige cette identite exacte : l'absence d'identite, ou un
+    autre document au contenu identique, est refusee aussi."""
+    if proposal.document_id is not None and document_id != proposal.document_id:
+        raise StaleProposalError(
+            "Le document actif n'est plus celui vise par la demande "
+            "Shion ; demandez une nouvelle proposition avant d'appliquer.")
+    if _sha256(current_text or "") != proposal.base_sha256:
+        raise StaleProposalError(
+            "Le code a change depuis l'envoi de la demande Shion ; "
+            "demandez une nouvelle proposition avant d'appliquer.")
+
+
+def proposal_preview_text(proposal: EditProposal) -> str:
+    """Texte d'apercu : le diff COMPLET, jamais tronque.
+
+    Appliquer ce que l'utilisateur n'a pas pu voir est interdit : l'IDE
+    affiche ce texte dans une zone defilante, quelle que soit sa
+    taille, plutot que de couper le diff a N caracteres."""
+    return (proposal.diff
+            + "\n\nAppliquer ? (Ctrl+Z pour annuler)")
+
+
+def apply_proposal(proposal: EditProposal, current_text: str, *, approved: bool,
+                   document_id: Optional[str] = None) -> str:
     """Retourne le nouveau texte du tampon, ou leve.
 
     `approved` doit etre True : c'est la confirmation explicite de
@@ -120,10 +192,7 @@ def apply_proposal(proposal: EditProposal, current_text: str, *, approved: bool)
     appeler ceci avec approved=True automatiquement."""
     if not approved:
         raise PermissionError("Proposition Shion non approuvee : application refusee.")
-    if _sha256(current_text or "") != proposal.base_sha256:
-        raise StaleProposalError(
-            "Le code a change depuis la proposition Shion ; "
-            "demandez une nouvelle proposition avant d'appliquer.")
+    verify_proposal_current(proposal, document_id, current_text)
     return proposal.proposed_text
 
 
@@ -162,14 +231,16 @@ def editor_text(editor) -> str:
         return editor.get("1.0", "end").rstrip("\n")
 
 
-def apply_to_editor(proposal: EditProposal, editor, *, approved: bool) -> str:
+def apply_to_editor(proposal: EditProposal, editor, *, approved: bool,
+                    document_id: Optional[str] = None) -> str:
     """Applique une proposition approuvee dans l'editeur, en UNE unite
     d'annulation (undo) : autoseparators coupe pendant delete+insert,
     edit_separator avant/apres. Refuse sans approbation explicite et si
     le document a change depuis la proposition (base perimee)."""
     current = editor_text(editor)
     # apply_proposal leve PermissionError / StaleProposalError si besoin.
-    new_text = apply_proposal(proposal, current, approved=approved)
+    new_text = apply_proposal(proposal, current, approved=approved,
+                              document_id=document_id)
     config = getattr(editor, "config", None)
     previous = None
     if callable(config):

@@ -135,3 +135,79 @@ def test_editor_context_read_side():
     ctx = A.build_editor_context("jeu.uvi", BASE, selection="! x",
                                  diagnostics="[ERREUR] test", max_chars=1000)
     assert "jeu.uvi" in ctx and "[Selection" in ctx and "[Erreurs" in ctx
+
+
+# 5. Capture a l'envoi, pas a l'arrivee de la reponse (revue PR #2) ---------
+
+def test_edit_during_wait_is_refused():
+    # Capture a l'envoi de la demande...
+    editor = FakeEditor(BASE)
+    capture = A.capture_document("doc-1", "main.uvi", A.editor_text(editor))
+    # ...l'utilisateur modifie pendant que le modele repond...
+    editor._text = "@UVI\nx = 99\n! x\n"
+    # ...la proposition reste basee sur la capture, pas sur le tampon actif.
+    proposal = A.make_proposal_from_snapshot(capture, RESPONSE)
+    assert proposal is not None
+    assert proposal.document_id == "doc-1"
+    assert "x = 1" in proposal.base_text and "x = 99" not in proposal.base_text
+    # Refusee des la verification (avant apercu) et a l'application.
+    with pytest.raises(A.StaleProposalError):
+        A.verify_proposal_current(proposal, "doc-1", A.editor_text(editor))
+    with pytest.raises(A.StaleProposalError):
+        A.apply_to_editor(proposal, editor, approved=True,
+                          document_id="doc-1")
+    assert "x = 99" in A.editor_text(editor)  # travail preserve
+
+
+def test_switch_to_identical_content_document_is_refused():
+    editor = FakeEditor(BASE)
+    capture = A.capture_document("doc-1", "main.uvi", A.editor_text(editor))
+    proposal = A.make_proposal_from_snapshot(capture, RESPONSE)
+    assert proposal is not None
+    # Autre document, contenu strictement identique : l'empreinte seule
+    # laisserait passer, l'identite doit refuser.
+    autre = FakeEditor(BASE)
+    assert A.editor_text(autre) == A.editor_text(editor)
+    with pytest.raises(A.StaleProposalError):
+        A.verify_proposal_current(proposal, "doc-2", A.editor_text(autre))
+    with pytest.raises(A.StaleProposalError):
+        A.apply_to_editor(proposal, autre, approved=True,
+                          document_id="doc-2")
+    # Et sans identite fournie, une proposition liee est refusee aussi.
+    with pytest.raises(A.StaleProposalError):
+        A.apply_to_editor(proposal, autre, approved=True)
+    assert A.editor_text(autre) == BASE.rstrip("\n")
+
+
+def test_same_document_unchanged_still_applies():
+    editor = FakeEditor(BASE)
+    capture = A.capture_document("doc-1", "main.uvi", A.editor_text(editor))
+    proposal = A.make_proposal_from_snapshot(capture, RESPONSE)
+    A.verify_proposal_current(proposal, "doc-1", A.editor_text(editor))
+    A.apply_to_editor(proposal, editor, approved=True, document_id="doc-1")
+    assert "x = 2" in A.editor_text(editor)
+
+
+# 6. Apercu complet, jamais tronque (revue PR #2) -----------------------------
+
+def test_large_diff_preview_is_complete_including_tail_change():
+    # Grand fichier : la modification importante est a la toute fin,
+    # bien au-dela des 4 000 caracteres de l'ancien apercu tronque.
+    lignes = ["@UVI"] + ["v%d = %d" % (i, i) for i in range(400)]
+    base = "\n".join(lignes + ["resultat = 1", "! resultat"]) + "\n"
+    # Chaque ligne change : le diff depasse largement 4 000 caracteres
+    # et le changement important final arrive tout a la fin du diff.
+    propose_lignes = ["@UVI"] + ["v%d = %d" % (i, i + 1000)
+                                 for i in range(400)]
+    propose = "\n".join(
+        propose_lignes + ["resultat = 424242", "! resultat"]) + "\n"
+    proposal = A.make_proposal(
+        "main.uvi", base, "```uvi\n%s```" % propose, document_id="doc-1")
+    assert proposal is not None
+    assert len(proposal.diff) > 4000
+    apercu = A.proposal_preview_text(proposal)
+    # Le diff entier est present, y compris le changement final.
+    assert proposal.diff in apercu
+    assert "-resultat = 1" in apercu
+    assert "+resultat = 424242" in apercu
+    assert "tronque" not in apercu
