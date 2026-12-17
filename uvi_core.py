@@ -29,6 +29,7 @@ import tempfile
 import urllib.request
 import urllib.error
 import uvi_auth
+import uvi_assistant
 import uvi_updater
 from uvi_syntax import editor_diagnostic_line, editor_script_lines, source_header_lines
 from uvi_host import vm_host_callbacks
@@ -4567,6 +4568,21 @@ class UVIIDE:
         self.btn_shion_send.pack(side=tk.RIGHT, padx=(8, 0), ipady=4)
         self.frame_shion_panneau = cadre
 
+        # --- proposition d'edition (lot Piko, issue #1) ----------------
+        # Le modele ne touche jamais l'editeur : sa reponse peut devenir
+        # une proposition (diff), appliquee uniquement apres confirmation
+        # explicite, refusee si le document a change, annulable (undo).
+        # Voir uvi_assistant.py + tests/test_edit_proposal.py.
+        self._proposition_shion = None
+        self.btn_appliquer_proposition = tk.Button(
+            cadre, text="APPLIQUER LA PROPOSITION DE SHION…",
+            bg=T.PANNEAU, fg=T.TEXTE_FAIBLE, relief=tk.FLAT, bd=0,
+            highlightthickness=0, font=("Segoe UI", 8, "bold"),
+            cursor="hand2", state=tk.DISABLED,
+            command=self._appliquer_proposition_shion,
+        )
+        self.btn_appliquer_proposition.pack(fill=tk.X, padx=12, pady=(0, 10))
+
         # --- actions rapides ----------------------------------------
         # Elles ne font qu'assembler un prompt autour du code de l'éditeur.
         # C'est modeste, et c'est justement ce qui manquait : SHION savait
@@ -5352,6 +5368,8 @@ class UVIIDE:
                         self.shion_avatar.react("ERROR_OCCURRED")
                 else:
                     self._chat_append(prefixe, reponse, "assistant", entete=nom_repondeur + " :")
+                    if prefixe == "shion":
+                        self._detecter_proposition_shion(reponse)
                     if getattr(self, "shion_avatar", None) is not None:
                         self.shion_avatar.react("USER_MESSAGE_RECEIVED")
                 saisie.config(state=tk.NORMAL)
@@ -5377,6 +5395,64 @@ class UVIIDE:
     # utilisée) les appelle toujours -- voir _build_colonne_shion.
     def _shion_send_message(self):
         self._chat_send("shion", self.engine.llm_client_prioritaire(), "SHION")
+
+    def _detecter_proposition_shion(self, reponse):
+        """Transforme une reponse Shion contenant un bloc ```uvi en
+        proposition d'edition relisible. N'ecrit rien dans l'editeur."""
+        actuel = uvi_assistant.editor_text(self.editor)
+        chemin = getattr(self, "_chemin_disque_courant", None)
+        nom = os.path.basename(chemin) if chemin else "main.uvi"
+        proposition = uvi_assistant.make_proposal(nom, actuel, reponse or "")
+        bouton = getattr(self, "btn_appliquer_proposition", None)
+        if proposition is None:
+            self._proposition_shion = None
+            if bouton is not None:
+                bouton.config(state=tk.DISABLED,
+                              text="APPLIQUER LA PROPOSITION DE SHION…")
+            return
+        ok, erreur = uvi_assistant.validate_uvi_syntax(proposition.proposed_text)
+        if not ok:
+            self._proposition_shion = None
+            if bouton is not None:
+                bouton.config(state=tk.DISABLED,
+                              text="APPLIQUER LA PROPOSITION DE SHION…")
+            self.log("Proposition Shion refusee (syntaxe) : %s" % erreur, "err")
+            return
+        self._proposition_shion = proposition
+        if bouton is not None:
+            bouton.config(
+                state=tk.NORMAL,
+                text="APPLIQUER LA PROPOSITION (%d ligne(s) modifiee(s))…"
+                     % proposition.changed_lines)
+        self.log("Shion propose une modification : cliquez "
+                 "« APPLIQUER LA PROPOSITION » pour voir le diff et confirmer.",
+                 "sys")
+
+    def _appliquer_proposition_shion(self):
+        proposition = getattr(self, "_proposition_shion", None)
+        if proposition is None:
+            return
+        diff = proposition.diff
+        if len(diff) > 4000:
+            diff = diff[:4000] + "\n... (diff tronque)"
+        if not messagebox.askyesno(
+                "Appliquer la proposition de Shion ?",
+                diff + "\n\nAppliquer ? (Ctrl+Z pour annuler)"):
+            return
+        try:
+            uvi_assistant.apply_to_editor(
+                proposition, self.editor, approved=True)
+        except uvi_assistant.StaleProposalError as e:
+            messagebox.showwarning("Proposition perimee", str(e))
+            self._proposition_shion = None
+            self.btn_appliquer_proposition.config(
+                state=tk.DISABLED, text="APPLIQUER LA PROPOSITION DE SHION…")
+            return
+        self._proposition_shion = None
+        self.btn_appliquer_proposition.config(
+            state=tk.DISABLED, text="APPLIQUER LA PROPOSITION DE SHION…")
+        self._update_line_numbers()
+        self.log("Proposition Shion appliquee (Ctrl+Z pour annuler).", "ok")
 
     def _shion_reset_conversation(self):
         if self.engine.shion_client is not None:
