@@ -102,6 +102,30 @@
   terminée sans trap, sa propre trace conforme à l'empreinte
   attendue et état final VM conforme à chaque entrée. Un
   interpréteur vert avec une VM divergente ne passe pas.
+- **Conformité structurelle (indicateur séparé)** : `vm_faithful`
+  et `fully_verified` décrivent le comportement exécuté vérifié
+  (sorties et état), pas le respect de toutes les consignes : le
+  contrôle de portée de Ylan (revue PR #3, 18 déc. 2026) a montré
+  10 scripts sans la fonction demandée et 10 sans la boucle
+  demandée passant `vm_faithful`/`fully_verified` avec les mêmes
+  sorties et états que les 20 conformes. Les anciens scores ne
+  doivent donc pas être relus comme des scores de conformité aux
+  consignes, ni mélangés avec cet indicateur.
+  `structural_compliance` rapporte à part, par détection AST dans
+  le worker contraint, si les constructions explicitement
+  imposées sont présentes : champ optionnel `required_constructs`
+  de la tâche quand il est présent (jeux futurs/privés), sinon
+  dérivation depuis la sous-catégorie et la consigne publiques du
+  jeu figé (boucle, boucle WHILE, boucles imbriquées, fonction
+  définie et appelée — du nom imposé quand il est nommé ; sur les
+  200 tâches figées : 88 avec construction imposée, 112 non
+  applicables). `null` (non applicable) si rien n'est imposé ;
+  `false` si la construction imposée est absente, y compris code
+  absent ou non parsable. Il ne conditionne ni `vm_faithful`, ni
+  `passed`, ni `fully_verified`, dont les définitions sont
+  inchangées ; tâches et empreintes figées aussi. Limite propre :
+  présence des nœuds AST, pas usage sémantique (fonction appelée
+  dont le résultat est ignoré = présente).
 - **Exécution contrainte des sorties de modèle** : le code candidat
   n'est jamais exécuté dans le processus du harnais. Une allowlist
   AST (nœuds purs uniquement : affectation, affichage, conditions,

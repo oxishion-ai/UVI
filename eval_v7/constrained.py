@@ -248,7 +248,7 @@ def _run_in_worker(code: str) -> dict:
     result = {"parse": False, "allowlisted": False, "run": False,
               "output": [], "diagnostics": [], "variables": {},
               "vm_output": [], "vm_trapped": None, "vm_variables": {},
-              "error": ""}
+              "constructs": {}, "error": ""}
     try:
         nodes = engine.UVIParser(engine.UVILexer()).parse_program(
             code.splitlines())
@@ -261,6 +261,7 @@ def _run_in_worker(code: str) -> dict:
         result["error"] = "UnknownNode: %r" % getattr(unknown[0], "raw", "")
         return result
     result["parse"] = True
+    result["constructs"] = _constructs(engine, nodes)
     refusal = allowlist_error(nodes)
     if refusal:
         result["error"] = refusal
@@ -310,6 +311,40 @@ def _run_in_worker(code: str) -> dict:
     return result
 
 
+def _constructs(engine, nodes) -> dict:
+    """Constructions présentes dans l'AST (indicateur structurel
+    séparé, revue Ylan PR #3) : boucles (dont imbrication réelle),
+    définitions et appels de fonction par nom. Purement descriptif :
+    ne conditionne ni l'exécution ni aucun verdict de fidélité."""
+    found = {"loop": False, "for_loop": False, "while_loop": False,
+             "nested_loops": False, "function_defs": [],
+             "function_calls": []}
+
+    def visit(children, loop_depth):
+        for node in children or []:
+            depth = loop_depth
+            if isinstance(node, (engine.ForNode, engine.WhileNode)):
+                found["loop"] = True
+                found["for_loop" if isinstance(node, engine.ForNode)
+                      else "while_loop"] = True
+                if loop_depth:
+                    found["nested_loops"] = True
+                depth = loop_depth + 1
+            elif isinstance(node, engine.DefNode):
+                if node.name not in found["function_defs"]:
+                    found["function_defs"].append(node.name)
+            elif isinstance(node, engine.CallNode):
+                if node.name not in found["function_calls"]:
+                    found["function_calls"].append(node.name)
+            for field in ("then_block", "else_block", "body"):
+                sub = getattr(node, field, None)
+                if isinstance(sub, list):
+                    visit(sub, depth)
+
+    visit(nodes, 0)
+    return found
+
+
 def _walk(nodes):
     stack = list(nodes or [])
     while stack:
@@ -349,7 +384,7 @@ def run_constrained(code: str,
     failure = {"parse": False, "allowlisted": False, "run": False,
                "output": [], "diagnostics": [], "variables": {},
                "vm_output": [], "vm_trapped": None, "vm_variables": {},
-               "error": "", "constrained": True}
+               "constructs": {}, "error": "", "constrained": True}
     if not isinstance(code, str) or len(code) > MAX_CODE_CHARS \
             or code.count("\n") > MAX_CODE_LINES:
         failure["error"] = "code trop grand pour le harnais contraint"

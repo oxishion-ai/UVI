@@ -484,3 +484,126 @@ def test_bench_injection_never_deletes_forbidden_mutation():
     assert constant["variant_output_match"] is False
     assert constant["vm_faithful"] is False
     assert constant["passed"] is False
+
+
+# Revue Ylan PR #3 (18 déc.) : indicateur structurel séparé.
+def test_structural_compliance_separate_from_vm_faithful():
+    # Boucle imposée : sortie déroulée à la main = fidèle VM mais
+    # non conforme structurellement ; avec boucle = les deux.
+    task = _task("composed_instructions", ["2", "4", "6"],
+                 subcategory="loop_filter_count")
+    task["instruction"] = ("Écris un programme UVI qui parcourt les "
+                           "nombres de 1 à 6, affiche chaque nombre pair.")
+    unrolled = score_response(task, "@UVI\n! 2\n! 4\n! 6\n")
+    assert unrolled["vm_faithful"] is True
+    assert unrolled["passed"] is True  # définition inchangée
+    assert unrolled["required_constructs"] == ["loop"]
+    assert unrolled["structural_compliance"] is False
+    assert unrolled["required_construct_used"] is False
+    looped = score_response(
+        task, "@UVI\ni = 0\n% 6 ->\n    i = i + 1\n"
+              "    ~ i % 2 == 0 ->\n        ! i\n")
+    assert looped["vm_faithful"] is True
+    assert looped["structural_compliance"] is True
+
+    # Fonction nommée imposée : définition + appel du nom requis.
+    task = _task("write_fix_complete", ["12"],
+                 subcategory="write_function")
+    task["instruction"] = ("Écris un programme UVI avec une fonction "
+                           "`Transformer` qui multiplie son argument "
+                           "par 3, appelle-la avec 4.")
+    direct = score_response(task, "@UVI\n! 12\n")
+    assert direct["vm_faithful"] is True and direct["passed"] is True
+    assert direct["structural_compliance"] is False
+    wrong_name = score_response(
+        task, "@UVI\nDEF Autre(n) ->\n    _retour = n * 3\n"
+              "CALL Autre(4) -> r\n! r\n")
+    assert wrong_name["vm_faithful"] is True
+    assert wrong_name["structural_compliance"] is False
+    defined_not_called = score_response(
+        task, "@UVI\nDEF Transformer(n) ->\n    _retour = n * 3\n! 12\n")
+    assert defined_not_called["structural_compliance"] is False
+    compliant = score_response(
+        task, "@UVI\nDEF Transformer(n) ->\n    _retour = n * 3\n"
+              "CALL Transformer(4) -> r\n! r\n")
+    assert compliant["vm_faithful"] is True
+    assert compliant["structural_compliance"] is True
+
+    # Boucles imbriquées : deux boucles côte à côte ne suffisent pas.
+    task = _task("ordered_traces", ["1-1", "1-2", "2-1", "2-2"],
+                 subcategory="nested_loops_pairs")
+    task["instruction"] = "… (boucles imbriquées)."
+    flat = score_response(
+        task, '@UVI\n! "1-1"\n! "1-2"\n! "2-1"\n! "2-2"\n')
+    assert flat["vm_faithful"] is True
+    assert flat["structural_compliance"] is False
+    nested = score_response(
+        task, "@UVI\ni = 0\n% 2 ->\n    i = i + 1\n    j = 0\n"
+              "    % 2 ->\n        j = j + 1\n"
+              '        ! "{i}-{j}"\n')
+    assert nested["vm_faithful"] is True, nested
+    assert nested["structural_compliance"] is True
+
+    # Rien d'imposé : indicateur null, jamais compté.
+    task = _task("write_fix_complete", ["3"], subcategory="fix_operator")
+    task["instruction"] = "Corrige ce programme."
+    scored = score_response(task, "@UVI\n! 3\n")
+    assert scored["required_constructs"] == []
+    assert scored["structural_compliance"] is None
+    # Réponse vide ou non parsable sur tâche à construction
+    # imposée : false (comptée au dénominateur), pas null.
+    task = _task("write_fix_complete", ["12"],
+                 subcategory="write_function")
+    task["instruction"] = "avec une fonction `Transformer`"
+    assert score_response(task, "")["structural_compliance"] is False
+    assert score_response(
+        task, "@UVI\nDEF Transformer(\n")[
+            "structural_compliance"] is False
+
+    # Boucle WHILE imposée : une boucle fixe ne suffit pas.
+    task = _task("ordered_traces", ["1", "2"],
+                 subcategory="while_threshold_labels")
+    task["instruction"] = "Écris un programme avec une boucle WHILE."
+    for_loop = score_response(
+        task, "@UVI\ni = 0\n% 2 ->\n    i = i + 1\n    ! i\n")
+    assert for_loop["vm_faithful"] is True
+    assert for_loop["structural_compliance"] is False
+    while_loop = score_response(
+        task, "@UVI\ni = 0\n%% i < 2 ->\n    i = i + 1\n    ! i\n")
+    assert while_loop["structural_compliance"] is True
+
+    # Champ explicite required_constructs : prioritaire sur la
+    # dérivation (jeux futurs/privés), vide = rien d'imposé.
+    task = _task("write_fix_complete", ["3"],
+                 subcategory="fix_operator")
+    task["instruction"] = "Corrige ce programme."
+    task["required_constructs"] = ["loop"]
+    scored = score_response(task, "@UVI\n! 3\n")
+    assert scored["required_constructs"] == ["loop"]
+    assert scored["structural_compliance"] is False
+    task["required_constructs"] = []
+    scored = score_response(task, "@UVI\n! 3\n")
+    assert scored["structural_compliance"] is None
+
+    # Agrégation du rapport : dénominateur = tâches où une
+    # construction est imposée, N/A exclu, verdicts inchangés.
+    imposed = _task("composed_instructions", ["2"],
+                    subcategory="loop_filter_count")
+    imposed["instruction"] = "parcourt les nombres"
+    free = _task("write_fix_complete", ["3"],
+                 subcategory="fix_operator")
+    free["instruction"] = "Corrige ce programme."
+
+    class _Backend:
+        nom_affichage = "fixe"
+
+        def complete(self, prompt, remember=False):
+            return "@UVI\n! 2\n" if "parcourt" in prompt \
+                else "@UVI\n! 3\n"
+
+    report = run_eval(_Backend(), [imposed, free])
+    bucket = report["by_category"]["composed_instructions"]
+    assert bucket["structural_required"] == 1
+    assert bucket["structural_compliant"] == 0
+    assert bucket["passed"] == 1  # déroulé mais fidèle : inchangé
+    assert "conformité structurelle" in format_report(report)

@@ -68,6 +68,35 @@ Critères :
   comme vérifié ; ``fully_verified`` ne vaut vrai que si tous les
   critères applicables ont été vérifiés.
 
+- conformité structurelle : indicateur SÉPARÉ
+  (``structural_compliance``), ajouté après la revue Ylan de la
+  PR #3 (18 déc. 2026, contrôle de portée : 10 scripts sans la
+  fonction demandée et 10 sans la boucle demandée passaient
+  ``vm_faithful``/``fully_verified`` avec les mêmes sorties et
+  états que les 20 conformes). ``vm_faithful`` et
+  ``fully_verified`` décrivent le comportement exécuté vérifié
+  (sorties, état, diagnostic le cas échéant), PAS le respect de
+  toutes les consignes : un programme déroulé à la main avec la
+  bonne trace reste fidèle au sens VM, et les anciens scores ne
+  doivent pas être relus comme des scores de conformité aux
+  consignes. Les constructions requises viennent du champ
+  explicite optionnel ``required_constructs`` de la tâche quand
+  il est présent (jeux futurs/privés), sinon elles sont dérivées
+  de la sous-catégorie et de la consigne publiques (tâches et
+  empreintes figées inchangées) : ``loop``, ``while_loop``,
+  ``nested_loops``, ``function`` (définition ET appel, du nom
+  imposé quand la consigne le nomme). Détection sur l'AST dans le
+  worker contraint (les entrées injectées par le banc ne
+  contiennent ni boucle ni fonction). ``structural_compliance``
+  vaut ``null`` (non applicable) quand aucune construction n'est
+  imposée, ``false`` quand elle est imposée mais absente — y
+  compris code absent ou non parsable, compté au dénominateur.
+  Il ne conditionne ni ``vm_faithful``, ni ``passed``, ni
+  ``fully_verified``, dont les définitions sont inchangées. Sa
+  limite propre : il atteste la présence des nœuds, pas leur
+  usage sémantique (une fonction définie et appelée dont le
+  résultat est ignoré reste « présente »).
+
 Backend attendu : tout objet exposant `complete(prompt,
 remember=False) -> str`. Backends intégrés : `stub` (réponse vide,
 sanity check) et `shion-nano` (modèle local livré dans le dépôt, si
@@ -451,6 +480,82 @@ def _check_state(task: dict, code: str, first_run: dict,
 
 
 # ---------------------------------------------------------------------------
+# Conformité structurelle (indicateur séparé, revue Ylan PR #3).
+# ---------------------------------------------------------------------------
+
+# Constructions imposées par sous-catégorie du jeu figé. Dérivées
+# des consignes publiques, sans modifier tâches ni empreintes.
+_REQUIRED_BY_SUBCATEGORY = {
+    "function_loop_accumulate": ("function", "loop"),
+    "loop_filter_count": ("loop",),
+    "decrement_preserve_identity": ("loop",),
+    "function_reads_state": ("function",),
+    "nested_loops_pairs": ("nested_loops",),
+    "sequential_calls": ("function",),
+    "while_threshold_labels": ("while_loop",),
+    "duplicate_parameter": ("function",),
+    "write_function": ("function",),
+    "complete_function": ("function",),
+}
+_FUNCTION_NAME = re.compile(
+    r"fonction\s+`((?:[^\W\d]|_)\w*)`", re.UNICODE)
+_KNOWN_CONSTRUCTS = ("loop", "while_loop", "nested_loops", "function")
+
+
+def _required_constructs(task: dict) -> List[str]:
+    # Champ explicite optionnel (jeux futurs/privés) : prioritaire,
+    # y compris vide (= rien d'imposé). Le jeu figé publié n'en
+    # porte pas : on dérive alors de la sous-catégorie/consigne.
+    explicit = task.get("required_constructs")
+    if isinstance(explicit, (list, tuple)):
+        return [name for name in explicit
+                if name in _KNOWN_CONSTRUCTS]
+    required = list(_REQUIRED_BY_SUBCATEGORY.get(
+        task.get("subcategory", ""), ()))
+    instruction = task.get("instruction") or ""
+    # Repli sur la consigne pour les tâches hors table (mêmes
+    # formulations que le jeu figé).
+    if "boucles imbriquées" in instruction \
+            and "nested_loops" not in required:
+        required.append("nested_loops")
+    if "boucle WHILE" in instruction and "while_loop" not in required:
+        required.append("while_loop")
+    if ("une fonction" in instruction
+            or "la fonction" in instruction
+            or "Définis une fonction" in instruction) \
+            and "function" not in required:
+        required.append("function")
+    return required
+
+
+def _structural(task: dict, run: dict) -> dict:
+    required = _required_constructs(task)
+    constructs = run.get("constructs") or {}
+    present = {
+        "loop": bool(constructs.get("loop")),
+        "while_loop": bool(constructs.get("while_loop")),
+        "nested_loops": bool(constructs.get("nested_loops")),
+    }
+    defs = constructs.get("function_defs") or []
+    calls = constructs.get("function_calls") or []
+    named = _FUNCTION_NAME.search(task.get("instruction") or "")
+    if named:
+        present["function"] = named.group(1) in defs \
+            and named.group(1) in calls
+    else:
+        present["function"] = bool(set(defs) & set(calls))
+    # Null seulement si rien n'est imposé (non applicable). Si une
+    # construction est imposée, un code absent ou non parsable ne
+    # l'utilise pas : false, compté au dénominateur du rapport.
+    compliance = None if not required else all(
+        present[name] for name in required)
+    return {"required_constructs": required,
+            "constructs_present": present,
+            "structural_compliance": compliance,
+            "required_construct_used": compliance}
+
+
+# ---------------------------------------------------------------------------
 # Notation d'une réponse.
 # ---------------------------------------------------------------------------
 
@@ -469,6 +574,15 @@ def score_response(task: dict, response: str,
         "variant_output_checked": 0, "variant_output_match": None,
         "final_state_checked": 0, "final_state_match": None,
         "input_mode": _input_mode(task),
+        "required_constructs": _required_constructs(task),
+        "constructs_present": {name: False
+                               for name in _KNOWN_CONSTRUCTS},
+        # Sans code exploitable : false si une construction est
+        # imposée, null (non applicable) sinon.
+        "structural_compliance": (
+            False if _required_constructs(task) else None),
+        "required_construct_used": (
+            False if _required_constructs(task) else None),
         "repair_passed": None, "diagnostic_check": None,
         "diagnostic_verified": False, "fully_verified": False,
         "passed": False, "error": "",
@@ -491,6 +605,7 @@ def score_response(task: dict, response: str,
         run = run_constrained(_bench_inputs(task, code, spec, 0)[0])
     else:
         run = run_constrained(code)
+    result.update(_structural(task, run))
     result["parse"] = bool(run["parse"])
     result["allowlisted"] = bool(run["allowlisted"])
     result["run"] = bool(run["run"])
@@ -604,7 +719,8 @@ def run_eval(backend, tasks: List[dict],
             "state_checked": 0, "state_preserved": 0,
             "state_unverified": 0,
             "repair_passed": 0, "diagnostic_checked": 0,
-            "diagnostic_passed": 0, "diagnostic_unverified": 0})
+            "diagnostic_passed": 0, "diagnostic_unverified": 0,
+            "structural_required": 0, "structural_compliant": 0})
         bucket["total"] += 1
         for key in ("passed", "fully_verified", "parse", "allowlisted",
                     "run", "output_match", "vm_agree", "vm_faithful"):
@@ -614,6 +730,10 @@ def run_eval(backend, tasks: List[dict],
             bucket["state_preserved"] += 1 if r["state_preserved"] else 0
         elif r["state_inputs_checked"]:
             bucket["state_unverified"] += 1
+        if r.get("structural_compliance") is not None:
+            bucket["structural_required"] += 1
+            bucket["structural_compliant"] += \
+                1 if r["structural_compliance"] else 0
         if r["category"] == "diagnostics":
             bucket["repair_passed"] += 1 if r["repair_passed"] else 0
             if r["diagnostic_verified"]:
@@ -659,6 +779,11 @@ def format_report(report: dict) -> str:
                          "vérifiées, %d non vérifiées"
                          % (b["state_preserved"], b["state_checked"],
                             b.get("state_unverified", 0)))
+        if b.get("structural_required"):
+            lines.append("      conformité structurelle (indicateur "
+                         "séparé, hors vm_faithful) : %d/%d"
+                         % (b["structural_compliant"],
+                            b["structural_required"]))
         if cat == "diagnostics":
             lines.append("      réparation : %d/%d ; diagnostic "
                          "(type+ligne) : %d/%d vérifiés, %d non vérifiés"
