@@ -211,3 +211,45 @@ def test_large_diff_preview_is_complete_including_tail_change():
     assert "-resultat = 1" in apercu
     assert "+resultat = 424242" in apercu
     assert "tronque" not in apercu
+
+
+# 7. Saut de ligne final invisible (revue PR #2, Ylan) -----------------------
+# La normalisation ajoute un \n final au code propose ; si la base n'en
+# a pas et que le code est par ailleurs identique, splitlines() donnait
+# un diff VIDE alors que l'application ajoutait ce \n : confirmation
+# demandee sur un apercu vide. Semantique retenue : ce n'est pas une
+# edition du modele, donc pas de proposition ; et un EditProposal
+# construit directement affiche quand meme la difference explicitement.
+
+def test_identical_code_without_final_newline_means_no_proposal():
+    base_sans_nl = BASE.rstrip("\n")
+    assert A.make_proposal(
+        "main.uvi", base_sans_nl,
+        "```uvi\n@UVI\nx = 1\n! x\n```") is None
+    capture = A.capture_document("doc-1", "main.uvi", base_sans_nl)
+    assert A.make_proposal_from_snapshot(
+        capture, "```uvi\n@UVI\nx = 1\n! x\n```") is None
+
+
+def test_real_change_without_final_newline_still_proposed():
+    proposal = A.make_proposal(
+        "main.uvi", BASE.rstrip("\n"), RESPONSE)
+    assert proposal is not None
+    assert "-x = 1" in proposal.diff
+    assert "+x = 2" in proposal.diff
+
+
+def test_trailing_newline_only_diff_is_explicit_never_empty():
+    ajoute = A.EditProposal(
+        filename="main.uvi", base_text=BASE.rstrip("\n"),
+        proposed_text=BASE, base_sha256=A._sha256(BASE.rstrip("\n")))
+    assert not ajoute.is_noop
+    assert "saut de ligne final ajoute" in ajoute.diff
+    assert ajoute.changed_lines == 1
+    assert "saut de ligne final ajoute" in A.proposal_preview_text(ajoute)
+
+    retire = A.EditProposal(
+        filename="main.uvi", base_text=BASE,
+        proposed_text=BASE.rstrip("\n"), base_sha256=A._sha256(BASE))
+    assert "saut de ligne final retire" in retire.diff
+    assert retire.changed_lines == 1

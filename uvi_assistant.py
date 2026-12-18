@@ -107,14 +107,33 @@ class EditProposal:
 
     @property
     def diff(self) -> str:
-        """Diff unifie base -> propose, pret a afficher pour relecture."""
-        return "\n".join(difflib.unified_diff(
+        """Diff unifie base -> propose, pret a afficher pour relecture.
+
+        Jamais vide pour une proposition non triviale : `splitlines()`
+        rend invisible une difference limitee au saut de ligne final
+        (base sans \\n final, propose avec, ou l'inverse). Dans ce cas
+        on l'affiche explicitement, sinon l'utilisateur confirmerait
+        un apercu vide pendant que l'application modifie le tampon."""
+        diff = "\n".join(difflib.unified_diff(
             self.base_text.splitlines(),
             self.proposed_text.splitlines(),
             fromfile=self.filename + " (actuel)",
             tofile=self.filename + " (proposition Shion)",
             lineterm="",
         ))
+        if diff or self.is_noop:
+            return diff
+        if self.proposed_text == self.base_text + "\n":
+            marqueur = "+ (saut de ligne final ajoute)"
+        elif self.base_text == self.proposed_text + "\n":
+            marqueur = "- (saut de ligne final retire)"
+        else:
+            marqueur = "+ (difference limitee au saut de ligne final)"
+        return "\n".join([
+            "--- " + self.filename + " (actuel)",
+            "+++ " + self.filename + " (proposition Shion)",
+            marqueur,
+        ])
 
     @property
     def changed_lines(self) -> int:
@@ -131,7 +150,11 @@ def make_proposal(filename: str, current_text: str, model_response: str,
     """Construit une proposition depuis une reponse du modele.
 
     Retourne None si la reponse ne contient pas de bloc de code, ou si le
-    code propose est identique au texte de base (rien a appliquer).
+    code propose est identique au texte de base (rien a appliquer) --
+    y compris quand la seule difference est le saut de ligne final que
+    la normalisation ci-dessous ajoute : ce n'est pas une edition du
+    modele, et demander confirmation sur un diff vide pendant que
+    l'application ajoute ce \\n violerait le contrat d'apercu.
     `current_text` doit etre le texte capture a l'envoi, pas le tampon
     actif a l'arrivee de la reponse -- preferer
     `make_proposal_from_snapshot`, qui rend cette confusion impossible."""
@@ -141,7 +164,7 @@ def make_proposal(filename: str, current_text: str, model_response: str,
     if not proposed.endswith("\n"):
         proposed += "\n"
     base = current_text or ""
-    if proposed == base:
+    if proposed == base or proposed == base + "\n":
         return None
     return EditProposal(filename=filename or "main.uvi", base_text=base,
                         proposed_text=proposed, base_sha256=_sha256(base),
