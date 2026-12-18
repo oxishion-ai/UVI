@@ -105,6 +105,16 @@ composed 2/3, diagnostics 2/2, ordered_traces 0/6,
 state_conservation 0/4, write_fix_complete 0/4. Réparations :
 7 tentées, 4 parse récupérés, 0 fidélité gagnée.
 
+**Arbitrage Ylan (revue PR #11, 18 déc. 2026) : le 1/40 ne compte
+pas.** Faux positif reproduit ; le banc corrigé exige une preuve
+explicite de fin d'exécution VM (`vm_completed`, PR #3) et ce
+candidat y passe à `vm_faithful` faux, tandis qu'un script valide
+réellement silencieux reste vrai. Le lanceur v6 a en outre repris
+les garde-fous du lanceur #10 validé (filtre d'évaluation épinglé
+SHA + 200 même avec `--skip-eval`, SHA BPE lu sous `config`,
+`--resume-mode` explicite, plan lot partiel borné). Rescorage v5
+et v6 sur le même banc corrigé avant toute comparaison.
+
 **Le `vm_faithful` 1/40 n'est pas revendiqué comme premier score
 positif** : c'est `uvi-eval-v7-0148` (diagnostics,
 `inline_block_body`), un programme qui ne parse pas
