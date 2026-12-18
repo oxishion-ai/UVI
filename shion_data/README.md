@@ -59,7 +59,7 @@ par empreinte de code.
 ## Disjonction vis-à-vis de l'évaluation (PR #3)
 
 À la génération, les empreintes publiques du jeu
-d'évaluation (`tasks_public.jsonl`,
+d'évaluation (`eval_digests.json`,
 200 tâches) ont été chargées et
 tout candidat dont le `prompt_sha256` OU le
 `expected_output_sha256` figurait dans le jeu d'évaluation a
@@ -67,16 +67,23 @@ tout candidat dont le `prompt_sha256` OU le
 de référence de l'évaluation, dont les réponses sont privées.
 Résultat vérifié : recouvrement consignes = 0, recouvrement traces = 0.
 
-Recouvrement avec le jeu v1 (4000 exemples, rapporté à titre d'information, non bloquant) : consignes = 16, traces = 2218, codes = 87.
+Corpus historique remplacé : le run Micro « scale » (checkpoint hors dépôt, 15/40 parse, 0/40 `vm_faithful` rapportés, non rejoués) a été entraîné sur un corpus v2 antérieur (sha256 `8a7e9c2d705c21ec288310badfebf7b9f7dfc42e9e3d652067160616002b540d`), généré contre le jeu d'évaluation PR #3 archivé `tasks_public_standalone_v1.jsonl` (sha256 `7e188af0…`, avant le contrat bench_provided ; 37 collisions de sortie rejetées, contre 29 contre le jeu figé `b6be874`). Le corpus ci-dessus, régénéré contre le jeu figé, est un nouveau corpus : les chiffres historiques ne s'y appliquent pas.
+
+Limite honnête : ce filtrage par empreintes exactes rejette les
+recouvrements identiques (consigne/trace), mais ne prouve pas une
+séparation sémantique — un scénario quasi identique avec d'autres
+valeurs passerait. Des familles de générateurs/scénarios entières
+doivent être réservées (jamais entraînées) pour confirmer la
+généralisation sur un jeu inédit.
 
 ## Régénérer
 
-Depuis la racine du dépôt (le chemin du jeu d'évaluation public
-est nécessaire pour la disjonction) :
+Depuis la racine du dépôt (les empreintes publiques d'évaluation
+commitées dans `data/eval_digests.json` sont utilisées par défaut ;
+`--eval-tasks <tasks_public.jsonl>` relit la PR #3 directement) :
 
 ```bash
-python3 -m shion_data.synthetic \
-    --eval-tasks ../UVI-eval-v7/eval_v7/tasks_public.jsonl
+python3 -m shion_data.synthetic
 ```
 
 `--seed N` change la graine, `--count N` met les quotas des
@@ -91,11 +98,14 @@ manifeste). Le JSONL généré (34.9 Mo) n'est pas commité dans le
 dépôt : le générateur déterministe + l'empreinte du manifeste
 suffisent à le reproduire et à le vérifier byte pour byte.
 
+Régénération obligatoire avant `pytest` : `python3 -m shion_data.check_regeneration` régénère, vérifie l'empreinte contre le manifeste et installe le JSONL ; le test manifeste de la suite exige sa présence (pas d'ignoré sur copie fraîche).
+
 ## Runs d'entraînement Micro (mesures honnêtes)
 
 - `MICRO_BPE_RUN.md` : premier run PR #6 (v1, 4 000 exemples,
   128 000 jetons, éval PR #3 0/20, 0 parse valide).
-- `MICRO_SCALE_RUN.md` : run « scale » (v2, 16 000 exemples,
-  entraînement batché batch 4, 768 000 jetons, éval PR #3
-  0/40 fidèles, 15/40 parse valide). Commande de reproduction
-  dans le rapport ; checkpoint hors dépôt, jamais commité.
+- `MICRO_SCALE_RUN.md` : run « scale » historique (corpus v2 antérieur
+  `8a7e9c2d…`, entraînement batché batch 4, 768 000 jetons, éval PR #3
+  0/40 fidèles, 15/40 parse valide, non rejoués sur le corpus régénéré
+  ci-dessus). Commande de reproduction dans le rapport ; checkpoint
+  hors dépôt, jamais commité.

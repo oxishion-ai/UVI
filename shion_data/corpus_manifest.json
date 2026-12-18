@@ -191,10 +191,10 @@
       "license_status": "allowed",
       "attribution_required": false,
       "language": "fr+uvi",
-      "approx_size": 34929114,
-      "sha256": "8a7e9c2d705c21ec288310badfebf7b9f7dfc42e9e3d652067160616002b540d",
+      "approx_size": 34929317,
+      "sha256": "0b743835db5e7ce0a73c6cbbf2bb49bb22e550f2d8a3572d03421773f7c050f7",
       "retrieved": true,
-      "notes": "Généré dans le dépôt par shion_data/synthetic.py v2 (16000 exemples, 82 sous-catégories, graine 20261220, training-only, disjoint du jeu d'évaluation v7 PR #3 ; voir data/train_v7_manifest.json). Licence du projet (GPLv3). Régénérable byte pour byte depuis le générateur et sa graine ; le JSONL n'est pas commité."
+      "notes": "Généré dans le dépôt par shion_data/synthetic.py v2 (16000 exemples, 82 sous-catégories, graine 20261220, training-only, disjoint du jeu d'évaluation v7 PR #3 figé b6be874, tasks_public.jsonl sha256 48a9284b… épinglé ; voir data/train_v7_manifest.json). Remplace le corpus historique du run Micro scale (8a7e9c2d…, généré contre le jeu PR #3 archivé standalone_v1 ; checkpoint 15/40 parse, 0/40 vm_faithful non rejoués sur ce nouveau corpus). Licence du projet (GPLv3). Régénérable byte pour byte ; régénération obligatoire avant pytest (python -m shion_data.check_regeneration) ; le JSONL n'est pas commité."
     },
     {
       "id": "ext-gutenberg-fr",
