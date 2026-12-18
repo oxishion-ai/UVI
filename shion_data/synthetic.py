@@ -80,6 +80,13 @@ PINNED_EVAL_TASKS_SHA256 = (
     "48a9284b9885bd7cf21f6f5c4611f277b2feab8b77f4d04b33ee4c46b0e3140d")
 PINNED_EVAL_SOURCE_COMMIT = "b6be8747998af4681fec7a3cdd0dfc73c5a62ed6"
 PINNED_EVAL_TASK_COUNT = 200
+# Octets canoniques du sidecar commité data/eval_digests.json :
+# déclarer source_file_sha256/source_commit ne prouve pas le contenu
+# des listes (revue Ylan PR #9, 6416976194 : un sidecar sans aucune
+# empreinte de trace passait). Épingler le fichier entier, fail-closed.
+PINNED_EVAL_DIGESTS_SHA256 = (
+    "7fae1b8894c91f3e7ee535f6aa203f7ef4b459b905698a3475958533756e9103")
+PINNED_EVAL_OUTPUT_DIGEST_COUNT = 178  # traces distinctes (200 tâches)
 # Corpus v2 HISTORIQUE du run Micro « scale » (checkpoint hors dépôt,
 # 15/40 parse, 0/40 vm_faithful, chiffres rapportés non rejoués) :
 # généré contre le jeu d'évaluation PR #3 archivé
@@ -2359,13 +2366,19 @@ def assert_pinned_eval_source(path: str) -> None:
     """Refuse toute source d'empreintes autre que le jeu figé PR #3.
 
     ``tasks_public.jsonl`` : SHA-256 du fichier épinglé. ``eval_digests
-    .json`` commité : il doit déclarer ce même SHA source, le commit
-    figé et 200 tâches. Fail-closed (ValueError), jamais de génération
-    non filtrée ou filtrée contre un autre jeu en silence."""
+    .json`` commité : octets canoniques épinglés (PINNED_EVAL_DIGESTS
+    _SHA256) ET déclarations source/commit/200 tâches/empreintes
+    consignes+traces vérifiées. Fail-closed (ValueError), jamais de
+    génération non filtrée ou filtrée contre un autre jeu en silence."""
     if path.endswith(".json"):
-        with open(path, encoding="utf-8") as handle:
-            data = json.load(handle)
+        with open(path, "rb") as handle:
+            raw = handle.read()
+        data = json.loads(raw.decode("utf-8"))
         problems = []
+        file_sha = hashlib.sha256(raw).hexdigest()
+        if file_sha != PINNED_EVAL_DIGESTS_SHA256:
+            problems.append("sha256 du sidecar=%s (attendu %s)"
+                            % (file_sha, PINNED_EVAL_DIGESTS_SHA256))
         if data.get("source_file_sha256") != PINNED_EVAL_TASKS_SHA256:
             problems.append("source_file_sha256=%r" % (
                 data.get("source_file_sha256"),))
@@ -2378,6 +2391,13 @@ def assert_pinned_eval_source(path: str) -> None:
                 PINNED_EVAL_TASK_COUNT:
             problems.append("prompt_sha256: %d empreintes distinctes"
                             % len(set(data.get("prompt_sha256", []))))
+        if len(set(data.get("expected_output_sha256", []))) != \
+                PINNED_EVAL_OUTPUT_DIGEST_COUNT:
+            problems.append(
+                "expected_output_sha256: %d empreintes distinctes "
+                "(attendu %d)"
+                % (len(set(data.get("expected_output_sha256", []))),
+                   PINNED_EVAL_OUTPUT_DIGEST_COUNT))
         if problems:
             raise ValueError(
                 "Empreintes d'évaluation refusées (%s) : %s ; attendu le "

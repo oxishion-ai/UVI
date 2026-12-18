@@ -351,6 +351,29 @@ def token_accounting(records: Sequence[dict],
     }
 
 
+def checkpoint_merges_sha256(meta: dict):
+    """SHA des fusions BPE déclaré par un ``training_state.npz``.
+
+    Format RÉEL écrit par ``shion.train._save_training_state`` :
+    ``meta["config"]["tokenizer_merges_sha256"]`` (config complète),
+    PAS à la racine de meta (la racine est le format du meta.json de
+    déploiement, ``shion.memory``). Le précontrôle v4 lisait la racine
+    et refusait donc tout vrai checkpoint #8 en ``phase`` (complément
+    Ylan, issue #1 7851342779). Repli racine toléré pour les anciens
+    états/sentinelles, mais un désaccord config vs racine est refusé
+    (fail-closed) plutôt que tranché en silence."""
+    config = meta.get("config") if isinstance(meta, dict) else None
+    from_config = (config.get("tokenizer_merges_sha256")
+                   if isinstance(config, dict) else None)
+    from_root = meta.get("tokenizer_merges_sha256") \
+        if isinstance(meta, dict) else None
+    if from_config and from_root and from_config != from_root:
+        raise ValueError(
+            "checkpoint incohérent : fusions config %s != racine %s"
+            % (from_config, from_root))
+    return from_config or from_root
+
+
 def plan_training(kept_train_records: int, batch_size: int,
                   grad_accum: int, epochs: float, seq_len: int,
                   supervised_tokens_per_epoch: int,
@@ -364,10 +387,15 @@ def plan_training(kept_train_records: int, batch_size: int,
     (21 exemples, batch 4 : 6 lots dont un de 1, donc 3 époques =
     18 lots et 63 enregistrements, pas 16 lots / 64 tirages).
     ``complete_epochs`` compte les passages entiers,
-    ``partial_epoch_fraction`` le début d'époque suivant ; un
-    ``steps_override`` ne prouve qu'un nombre de micro-lots, les
-    enregistrements vus sont alors bornés par le lot partiel de
-    chaque époque traversée."""
+    ``partial_epoch_fraction`` le début d'époque suivant. En
+    bucketing, le lot partiel (taille ``last_lot_size``) est mélangé
+    parmi les lots pleins : pour une époque partielle, le compte
+    RÉELLEMENT consommé dépend de sa place (21/4, 5 lots : 17 ou 20,
+    revue Ylan PR #9 6416976194). Le plan annonce donc une BORNE
+    ``records_seen_min``/``records_seen_max`` (exacte, min == max,
+    pour des époques complètes) ; ``records_seen`` reste le maximum
+    pour compatibilité et ne doit pas être lu comme un compte réalisé
+    quand ``records_seen_exact`` est faux."""
     if kept_train_records <= 0:
         raise ValueError("aucun enregistrement train gardé")
     if batch_size < 1 or grad_accum < 1:
@@ -379,13 +407,7 @@ def plan_training(kept_train_records: int, batch_size: int,
         source = "steps_override"
         complete_epochs, lots_into_epoch = divmod(micro_steps,
                                                  lots_per_epoch)
-        # Le lot partiel (dernier de l'époque) ne contient que
-        # last_lot_size enregistrements ; les autres sont pleins.
-        records_seen = complete_epochs * kept_train_records + min(
-            lots_into_epoch * batch_size, kept_train_records)
-        partial_fraction = (records_seen
-                            - complete_epochs * kept_train_records) \
-            / kept_train_records
+        lots_into_partial = lots_into_epoch
     else:
         if epochs <= 0:
             raise ValueError("epochs doit être > 0 (ou --steps > 0)")
@@ -398,8 +420,25 @@ def plan_training(kept_train_records: int, batch_size: int,
         partial_lots = -(-partial_records // batch_size) \
             if partial_records else 0
         micro_steps = complete_epochs * lots_per_epoch + partial_lots
-        records_seen = (complete_epochs * kept_train_records
-                        + partial_records)
+        lots_into_partial = partial_lots
+    # Borne du compte consommé : époques complètes exactes ; époque
+    # partielle = lots pleins, sauf si le lot partiel (last_lot_size)
+    # tombe parmi les lots traversés (bucketing : place aléatoire).
+    if lots_into_partial == 0:
+        partial_min = partial_max = 0
+    elif lots_into_partial >= lots_per_epoch:
+        partial_min = partial_max = kept_train_records
+    else:
+        partial_max = lots_into_partial * batch_size
+        partial_min = ((lots_into_partial - 1) * batch_size
+                       + last_lot_size)
+    records_seen_min = (complete_epochs * kept_train_records
+                        + partial_min)
+    records_seen_max = (complete_epochs * kept_train_records
+                        + partial_max)
+    records_seen = records_seen_max
+    if source == "steps_override":
+        partial_fraction = partial_max / kept_train_records
     epochs_seen = records_seen / kept_train_records
     unique_records = kept_train_records if complete_epochs >= 1 \
         else records_seen
@@ -415,7 +454,12 @@ def plan_training(kept_train_records: int, batch_size: int,
         "last_lot_size": last_lot_size,
         "optimizer_steps": -(-micro_steps // grad_accum),
         "records_seen": records_seen,
+        "records_seen_min": records_seen_min,
+        "records_seen_max": records_seen_max,
+        "records_seen_exact": records_seen_min == records_seen_max,
         "epochs_seen": epochs_seen,
+        "epochs_seen_min": records_seen_min / kept_train_records,
+        "epochs_seen_max": records_seen_max / kept_train_records,
         "complete_epochs": complete_epochs,
         "partial_epoch_fraction": partial_fraction,
         "expected_unique_records": unique_records,
@@ -446,6 +490,10 @@ def actual_accounting(summary: dict, plan: dict) -> dict:
     expected = plan.get("supervised_tokens_seen_expected")
     return {
         "records_seen_planned": plan.get("records_seen"),
+        "records_seen_planned_min": plan.get("records_seen_min"),
+        "records_seen_planned_max": plan.get("records_seen_max"),
+        "records_seen_planned_exact": plan.get(
+            "records_seen_exact"),
         "epochs_seen_planned": plan.get("epochs_seen"),
         "optimizer_steps_planned": plan.get("optimizer_steps"),
         "supervised_tokens_seen_expected": expected,
@@ -1163,12 +1211,12 @@ def main(argv=None) -> int:
         # mêmes fusions, même vocabulaire, même architecture nommée.
         with np.load(resume) as data:
             meta = json.loads(str(data["meta_json"][0]))
-        if meta.get("tokenizer_merges_sha256") != bpe.merges_sha256():
+        declared_merges = checkpoint_merges_sha256(meta)
+        if declared_merges != bpe.merges_sha256():
             raise ValueError(
                 "reprise incompatible : fusions du checkpoint %s, "
                 "fusions demandées %s"
-                % (meta.get("tokenizer_merges_sha256"),
-                   bpe.merges_sha256()))
+                % (declared_merges, bpe.merges_sha256()))
         report["phases"]["resume_meta"] = meta
         print("Reprise : %s (pas %s)" % (resume, meta), flush=True)
 
@@ -1177,11 +1225,13 @@ def main(argv=None) -> int:
     assert_pinned_eval_source(eval_filter_source)
     prompt_hashes, output_hashes, n_eval = load_eval_digests(
         eval_filter_source)
-    if n_eval != 200 or len(prompt_hashes) != 200:
+    if n_eval != 200 or len(prompt_hashes) != 200 \
+            or not output_hashes:
         raise ValueError(
             "filtre éval refusé : %d tâches / %d empreintes de "
-            "consigne, attendu le jeu figé de 200 tâches"
-            % (n_eval, len(prompt_hashes)))
+            "consigne / %d de trace, attendu le jeu figé de 200 "
+            "tâches avec traces"
+            % (n_eval, len(prompt_hashes), len(output_hashes)))
     modules = {"v3": (synthetic_v3, args.v3_count,
                       args.v3_dataset_seed),
                "v4": (synthetic_v4, args.v4_count,
@@ -1295,11 +1345,15 @@ def main(argv=None) -> int:
     report["phases"]["accounting"] = {
         "train_tokens": train_tokens, "val_tokens": val_tokens,
         "plan": plan, "actual": {}}
-    print("Plan: %d micro-lots, %d pas optimiseur, %d records vus "
-          "(%.3f époques), ~%d jetons supervisés vus ; écartés "
+    records_label = (
+        "%d" % plan["records_seen"] if plan["records_seen_exact"]
+        else "%d-%d (borne, lot partiel bucketing)"
+        % (plan["records_seen_min"], plan["records_seen_max"]))
+    print("Plan: %d micro-lots, %d pas optimiseur, %s records vus "
+          "(%.3f époques max), ~%d jetons supervisés vus ; écartés "
           "seq_len train %d / val %d (max requis %d)"
           % (plan["micro_steps"], plan["optimizer_steps"],
-             plan["records_seen"], plan["epochs_seen"],
+             records_label, plan["epochs_seen"],
              plan["supervised_tokens_seen_expected"],
              train_tokens["skipped_too_long"],
              val_tokens["skipped_too_long"],
