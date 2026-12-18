@@ -694,3 +694,86 @@ def test_exact_resume_pins_completion_mode_and_split(tmp_path):
         train(_tiny_cfg(), None, str(tmp_path / "split"), steps=2,
               resume_from=state, resume_mode="exact",
               **dict(kw, val_fraction=0.5))
+
+
+def test_legacy_pr7_state_exact_extend_refused_on_dataset(tmp_path):
+    # Rejeu Ylan PR #8 sur 09e4661 : un état legacy #7 (split non
+    # épinglé, graine du partage non persistée) repris en exact avec
+    # une autre graine changeait effectivement la partition train/val
+    # (30/30 poids/moments divergents). La partition d'origine est
+    # improuvable : exact et extend sur dataset sont refusés, seule la
+    # transition de phase déclarée reste licite.
+    dataset = _varied_dataset_file(tmp_path)
+    first = str(tmp_path / "all_tokens")
+    kw = dict(seq_len=64, grad_accum_steps=2, batch_size=2, lr=3e-3,
+              log_every=6, val_fraction=0.25, val_batches=2,
+              dataset_jsonl=dataset)
+    train(_tiny_cfg(), None, first, steps=6, **kw)
+    with np.load(first + "/training_state.npz") as data:
+        arrays = {k: data[k].copy() for k in data.files}
+    meta = json.loads(str(arrays["meta_json"][0]))
+    for key in ("completion_only", "completion_length_bucket",
+                "train_records_sha256", "val_records_sha256"):
+        meta["run"].pop(key, None)
+    meta.pop("sampler_state", None)
+    arrays["meta_json"] = np.array([json.dumps(meta)])
+    legacy = str(tmp_path / "pr7_state.npz")
+    np.savez(legacy, **arrays)
+    # Même mode, même dataset, autre graine (partition différente) :
+    # refusé en exact comme en extend, avec la raison explicite.
+    for mode in ("exact", "extend"):
+        with pytest.raises(ValueError, match="séparation train/val"):
+            train(_tiny_cfg(), None, str(tmp_path / ("legacy_" + mode)),
+                  steps=2, resume_from=legacy, resume_mode=mode,
+                  seed=999, **kw)
+    # Même graine : refusé aussi, la partition reste improuvable.
+    with pytest.raises(ValueError, match="séparation train/val"):
+        train(_tiny_cfg(), None, str(tmp_path / "legacy_same_seed"),
+              steps=2, resume_from=legacy, resume_mode="exact", **kw)
+    # Transition de phase déclarée : licite.
+    summary = train(_tiny_cfg(), None, str(tmp_path / "legacy_phase"),
+                    steps=2, resume_from=legacy, resume_mode="phase",
+                    **kw)
+    assert summary["pas_total"] == 8.0
+
+
+def test_external_split_train_copies_in_val_refused(tmp_path):
+    # Rejeu Ylan PR #8 sur 09e4661 : le split externe acceptait des
+    # copies train->validation sous d'autres identifiants. Le contenu
+    # formaté est comparé, pas l'id : refusé avant tout entraînement.
+    train_path = tmp_path / "train_ext.jsonl"
+    val_path = tmp_path / "val_ext.jsonl"
+
+    def record(rid, i):
+        return {"id": rid, "messages": [
+            {"role": "system", "content": "sys"},
+            {"role": "user",
+             "content": "Écris un programme qui affiche %d." % i},
+            {"role": "assistant",
+             "content": "```uvi\n@UVI\n@SYNTAX INDENT\n! %d\n```" % i}]}
+
+    train_path.write_text("".join(
+        json.dumps(record("train-%d" % i, i)) + "\n" for i in range(20)),
+        encoding="utf-8")
+    # Copie du contenu train-3 sous un autre id + vrais held-out.
+    val_records = [record("val-copy-of-train-3", 3)] + [
+        record("val-%d" % i, 1000 + i) for i in range(5)]
+    val_path.write_text("".join(json.dumps(r) + "\n" for r in val_records),
+                        encoding="utf-8")
+    with pytest.raises(ValueError, match="fuite train->validation"):
+        train(_tiny_cfg(), None, str(tmp_path / "leaked"), steps=2,
+              seq_len=128, grad_accum_steps=2, batch_size=2, lr=3e-3,
+              log_every=2, val_fraction=0.0,
+              dataset_jsonl=str(train_path),
+              val_dataset_jsonl=str(val_path), completion_only=True)
+    # Sans la copie : le même split externe passe.
+    val_path.write_text("".join(
+        json.dumps(record("val-%d" % i, 1000 + i)) + "\n"
+        for i in range(5)), encoding="utf-8")
+    summary = train(_tiny_cfg(), None, str(tmp_path / "clean"), steps=2,
+                    seq_len=128, grad_accum_steps=2, batch_size=2,
+                    lr=3e-3, log_every=2, val_fraction=0.0,
+                    dataset_jsonl=str(train_path),
+                    val_dataset_jsonl=str(val_path),
+                    completion_only=True)
+    assert summary["enregistrements_validation"] == 5.0
