@@ -342,6 +342,44 @@ def regenerate_synthetic_dataset(path: str, seed: int = 20261220,
     return records
 
 
+def _assert_split_disjoint(train_records: List[dict],
+                           val_records: List[dict]) -> None:
+    """Refuse toute fuite train -> validation (revue Ylan PR #8).
+
+    Deux empreintes de listes différentes épinglent deux listes mais
+    ne les rendent pas disjointes : une copie exacte d'un
+    enregistrement train dans la validation, même renommée (autre
+    id), est refusée par empreinte de CONTENU (texte formaté
+    user/assistant), et un `contrast_group` présent dans les deux
+    splits aussi (les variantes contrastives ne doivent jamais être
+    séparées). S'applique au split externe comme au split interne."""
+    if not val_records:
+        return
+    train_content = {
+        hashlib.sha256(format_record_text(r).encode("utf-8")).hexdigest()
+        for r in train_records}
+    leaked = [r.get("id") for r in val_records
+              if hashlib.sha256(
+                  format_record_text(r).encode("utf-8")).hexdigest()
+              in train_content]
+    if leaked:
+        raise ValueError(
+            "Split refusé : %d enregistrement(s) de validation sont "
+            "des copies exactes d'enregistrements train (ids %s) ; "
+            "la validation doit être disjointe du train."
+            % (len(leaked), leaked[:5]))
+    train_groups = {r.get("contrast_group") for r in train_records
+                    if r.get("contrast_group")}
+    shared_groups = sorted(
+        {r.get("contrast_group") for r in val_records
+         if r.get("contrast_group")} & train_groups)
+    if shared_groups:
+        raise ValueError(
+            "Split refusé : contrast_group(s) présents dans train ET "
+            "validation (%s) ; utiliser un split group-aware."
+            % (shared_groups[:5],))
+
+
 def split_records(records: List[dict], val_fraction: float = 0.1,
                   seed: int = 0):
     """Partage train/val disjoint au niveau enregistrement (hash id)."""
@@ -831,37 +869,39 @@ def _load_training_state(path, params, opt, config, *, rng=None,
                 "(%r)" % (run_meta["batch_size"],))
         for key, expected in (expected_run or {}).items():
             if key in ("train_records_sha256", "val_records_sha256") \
-                    and key not in run_meta and expected is not None:
-                # État antérieur à l'épinglage du split (PR #7
-                # tous-jetons) : la séparation train/val n'était pas
-                # persistée, et la graine du partage par empreinte
-                # d'identifiant non plus. Reprendre en exact/extend
-                # avec une autre graine change donc effectivement la
-                # partition sans que rien ne le détecte (rejeu Ylan
-                # PR #8 sur 09e4661 : 30/30 poids/moments divergents).
-                # La partition d'origine est improuvable depuis cet
-                # état : exact/extend sont refusés sur dataset, seule
-                # une transition de phase déclarée est licite. (Sur
-                # corpus_text, expected vaut None : la tranche de
-                # validation ne dépend que de val_fraction, épinglée,
-                # et la reprise legacy reste licite.)
+                    and key not in run_meta \
+                    and not run_meta.get("completion_only"):
+                # État PR #7 (tous-jetons) : la séparation train/val
+                # n'était pas épinglée par empreinte. corpus_sha256 +
+                # val_fraction ne fixent PAS la partition (la seed du
+                # split n'est pas dans l'état : changer de seed change
+                # le split et diverge, revue Ylan PR #8). Tolérance
+                # uniquement si la séparation est DÉDUCTIBLE : train =
+                # corpus entier et validation vide (val_fraction=0,
+                # pas de split externe), ou chemin corpus_text (pas
+                # d'empreintes attendues). Sinon refus : pas de
+                # reprise exacte/prolongation sans preuve du split
+                # historique ; resume_mode="phase" reste possible.
+                expected_all = (expected_run or {})
+                deducible = (
+                    expected_all.get("train_records_sha256") is None
+                    or (expected_all.get("val_fraction") == 0
+                        and expected_all.get("val_records_sha256")
+                        == _corpus_identity("")))
+                if deducible:
+                    continue
                 raise ValueError(
-                    "Reprise incompatible : séparation train/val non "
-                    "épinglée dans l'état (%s absent, état antérieur "
-                    "à l'épinglage du split) ; la partition d'origine "
-                    "est improuvable (graine du partage non "
-                    "persistée), donc ni reprise exacte ni "
-                    "prolongation sur dataset. Déclarer "
-                    "resume_mode='phase' pour repartir de ces poids "
-                    "sur un protocole explicite." % key)
+                    "Reprise impossible : état legacy sans empreintes "
+                    "de séparation train/val et partition non "
+                    "déductible (val_fraction/seed du split historique "
+                    "non attestés) ; utiliser resume_mode='phase' "
+                    "pour une transition explicite.")
             if run_meta.get(key) != expected:
                 raise ValueError(
                     "Reprise incompatible : %s=%r dans l'état, %r demandé "
                     "(reprendre avec les mêmes paramètres, ou "
-                    "resume_mode='extend' pour prolonger le même "
-                    "protocole avec un autre calendrier, ou "
-                    "resume_mode='phase' pour déclarer une nouvelle "
-                    "phase)" % (key, run_meta.get(key), expected))
+                    "resume_mode='extend' pour prolonger avec un autre "
+                    "calendrier)" % (key, run_meta.get(key), expected))
         saved_names = {k[len("param::"):] for k in data.files
                        if k.startswith("param::")}
         if saved_names != set(params):
@@ -1068,29 +1108,8 @@ def train(
         else:
             train_records, val_records = split_records(
                 records, val_fraction=val_fraction or 0.0, seed=seed)
+        _assert_split_disjoint(train_records, val_records)
         n_train_records, n_val_records = len(train_records), len(val_records)
-        # Garde-fou de fuite train/val (rejeu Ylan PR #8 sur 09e4661) :
-        # un enregistrement de validation qui copie le CONTENU d'un
-        # enregistrement d'entraînement -- même sous un autre
-        # identifiant, cas du split externe -- n'est pas de la
-        # validation, c'est de la mémorisation mesurée. Refusé quel
-        # que soit le mode de split (externe ou par empreinte : des
-        # doublons de contenu dans le dataset peuvent aussi enjamber
-        # le partage par identifiant). L'identité comparée est le
-        # texte formaté exact (prompt + réponse), pas l'id.
-        train_texts = {_corpus_identity(format_record_text(r))
-                       for r in train_records}
-        leaked = sum(1 for r in val_records
-                     if _corpus_identity(format_record_text(r))
-                     in train_texts)
-        if leaked:
-            raise ValueError(
-                "Split train/val refusé : %d enregistrement(s) de "
-                "validation copient le contenu d'enregistrements "
-                "d'entraînement (fuite train->validation, "
-                "identifiants différents ou non). Corriger le split "
-                "pour une validation réellement tenue à l'écart."
-                % leaked)
         # Identité du run : le dataset exact (enregistrements formatés)
         # et la séparation train/val exacte, pas seulement les chemins
         # (revue Ylan PR #8 : épingler la séparation à la reprise).

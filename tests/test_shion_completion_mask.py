@@ -696,20 +696,8 @@ def test_exact_resume_pins_completion_mode_and_split(tmp_path):
               **dict(kw, val_fraction=0.5))
 
 
-def test_legacy_pr7_state_exact_extend_refused_on_dataset(tmp_path):
-    # Rejeu Ylan PR #8 sur 09e4661 : un état legacy #7 (split non
-    # épinglé, graine du partage non persistée) repris en exact avec
-    # une autre graine changeait effectivement la partition train/val
-    # (30/30 poids/moments divergents). La partition d'origine est
-    # improuvable : exact et extend sur dataset sont refusés, seule la
-    # transition de phase déclarée reste licite.
-    dataset = _varied_dataset_file(tmp_path)
-    first = str(tmp_path / "all_tokens")
-    kw = dict(seq_len=64, grad_accum_steps=2, batch_size=2, lr=3e-3,
-              log_every=6, val_fraction=0.25, val_batches=2,
-              dataset_jsonl=dataset)
-    train(_tiny_cfg(), None, first, steps=6, **kw)
-    with np.load(first + "/training_state.npz") as data:
+def _strip_split_fields(state_path, dest):
+    with np.load(state_path) as data:
         arrays = {k: data[k].copy() for k in data.files}
     meta = json.loads(str(arrays["meta_json"][0]))
     for key in ("completion_only", "completion_length_bucket",
@@ -717,63 +705,95 @@ def test_legacy_pr7_state_exact_extend_refused_on_dataset(tmp_path):
         meta["run"].pop(key, None)
     meta.pop("sampler_state", None)
     arrays["meta_json"] = np.array([json.dumps(meta)])
-    legacy = str(tmp_path / "pr7_state.npz")
-    np.savez(legacy, **arrays)
-    # Même mode, même dataset, autre graine (partition différente) :
-    # refusé en exact comme en extend, avec la raison explicite.
+    np.savez(dest, **arrays)
+    return dest
+
+
+def test_legacy_exact_jsonl_split_not_provable_refused(tmp_path):
+    # Revue Ylan PR #8 : état #7 finale sur JSONL val_fraction=.25 --
+    # corpus_sha256 + fraction ne fixent pas la partition (seed du
+    # split absente de l'état). exact/extend refusés même à seed
+    # égale, phase explicite acceptée.
+    dataset = _varied_dataset_file(tmp_path)
+    kw = dict(seq_len=64, grad_accum_steps=2, batch_size=2, lr=3e-3,
+              log_every=6, val_fraction=0.25, val_batches=2,
+              dataset_jsonl=dataset)
+    first = str(tmp_path / "legacy_split")
+    train(_tiny_cfg(), None, first, steps=6, seed=13, **kw)
+    legacy = _strip_split_fields(first + "/training_state.npz",
+                                 str(tmp_path / "legacy_state.npz"))
     for mode in ("exact", "extend"):
-        with pytest.raises(ValueError, match="séparation train/val"):
-            train(_tiny_cfg(), None, str(tmp_path / ("legacy_" + mode)),
-                  steps=2, resume_from=legacy, resume_mode=mode,
-                  seed=999, **kw)
-    # Même graine : refusé aussi, la partition reste improuvable.
-    with pytest.raises(ValueError, match="séparation train/val"):
-        train(_tiny_cfg(), None, str(tmp_path / "legacy_same_seed"),
-              steps=2, resume_from=legacy, resume_mode="exact", **kw)
-    # Transition de phase déclarée : licite.
-    summary = train(_tiny_cfg(), None, str(tmp_path / "legacy_phase"),
-                    steps=2, resume_from=legacy, resume_mode="phase",
-                    **kw)
+        for seed in (13, 45):
+            with pytest.raises(ValueError):
+                train(_tiny_cfg(), None,
+                      str(tmp_path / ("bad_%s_%d" % (mode, seed))),
+                      steps=2, seed=seed, resume_from=legacy,
+                      resume_mode=mode, **kw)
+    summary = train(_tiny_cfg(), None, str(tmp_path / "phase_ok"),
+                    steps=2, seed=45, resume_from=legacy,
+                    resume_mode="phase", **kw)
     assert summary["pas_total"] == 8.0
 
 
-def test_external_split_train_copies_in_val_refused(tmp_path):
-    # Rejeu Ylan PR #8 sur 09e4661 : le split externe acceptait des
-    # copies train->validation sous d'autres identifiants. Le contenu
-    # formaté est comparé, pas l'id : refusé avant tout entraînement.
+def test_legacy_exact_deducible_split_still_exact(tmp_path, monkeypatch):
+    # val_fraction=0 : train = corpus entier, validation vide, la
+    # séparation est déductible -- le chemin legacy exact reste licite
+    # et bit à bit égal.
+    dataset = _varied_dataset_file(tmp_path)
+    kw = dict(seq_len=64, grad_accum_steps=3, batch_size=2, lr=3e-3,
+              log_every=13, val_fraction=0.0, dataset_jsonl=dataset)
+    captured = _capture_states(monkeypatch, tmp_path, cuts=(7,))
+    full = str(tmp_path / "full_legacy")
+    train(_tiny_cfg(), None, full, steps=13, save_every=1, **kw)
+    legacy = _strip_split_fields(captured[7],
+                                 str(tmp_path / "legacy_at_7.npz"))
+    resumed = str(tmp_path / "resumed_legacy")
+    train(_tiny_cfg(), None, resumed, steps=6, resume_from=legacy,
+          resume_mode="exact", **kw)
+    _assert_states_bit_equal(full + "/training_state.npz",
+                             resumed + "/training_state.npz")
+
+
+def test_external_split_leakage_refused(tmp_path):
+    # Copies train -> validation renommées et contrast_group partagé :
+    # refusés. Split externe distinct valide : accepté.
+    train_records = [_record(user="Question %d ?" % i,
+                             assistant="! %d" % i, rid="train-%d" % i)
+                     for i in range(20)]
+    for r in train_records[:5]:
+        r["contrast_group"] = "groupe-a"
     train_path = tmp_path / "train_ext.jsonl"
-    val_path = tmp_path / "val_ext.jsonl"
-
-    def record(rid, i):
-        return {"id": rid, "messages": [
-            {"role": "system", "content": "sys"},
-            {"role": "user",
-             "content": "Écris un programme qui affiche %d." % i},
-            {"role": "assistant",
-             "content": "```uvi\n@UVI\n@SYNTAX INDENT\n! %d\n```" % i}]}
-
-    train_path.write_text("".join(
-        json.dumps(record("train-%d" % i, i)) + "\n" for i in range(20)),
+    train_path.write_text(
+        "".join(json.dumps(r) + "\n" for r in train_records),
         encoding="utf-8")
-    # Copie du contenu train-3 sous un autre id + vrais held-out.
-    val_records = [record("val-copy-of-train-3", 3)] + [
-        record("val-%d" % i, 1000 + i) for i in range(5)]
-    val_path.write_text("".join(json.dumps(r) + "\n" for r in val_records),
+    kw = dict(seq_len=64, grad_accum_steps=2, batch_size=2, lr=3e-3,
+              log_every=2, val_fraction=0.0, val_batches=2,
+              dataset_jsonl=str(train_path), completion_only=True)
+
+    def write_val(records, name):
+        path = tmp_path / name
+        path.write_text("".join(json.dumps(r) + "\n" for r in records),
                         encoding="utf-8")
-    with pytest.raises(ValueError, match="fuite train->validation"):
-        train(_tiny_cfg(), None, str(tmp_path / "leaked"), steps=2,
-              seq_len=128, grad_accum_steps=2, batch_size=2, lr=3e-3,
-              log_every=2, val_fraction=0.0,
-              dataset_jsonl=str(train_path),
-              val_dataset_jsonl=str(val_path), completion_only=True)
-    # Sans la copie : le même split externe passe.
-    val_path.write_text("".join(
-        json.dumps(record("val-%d" % i, 1000 + i)) + "\n"
-        for i in range(5)), encoding="utf-8")
-    summary = train(_tiny_cfg(), None, str(tmp_path / "clean"), steps=2,
-                    seq_len=128, grad_accum_steps=2, batch_size=2,
-                    lr=3e-3, log_every=2, val_fraction=0.0,
-                    dataset_jsonl=str(train_path),
-                    val_dataset_jsonl=str(val_path),
-                    completion_only=True)
-    assert summary["enregistrements_validation"] == 5.0
+        return str(path)
+
+    copies = [dict(r, id="renamed-%d" % i)
+              for i, r in enumerate(train_records[:3])]
+    with pytest.raises(ValueError):
+        train(_tiny_cfg(), None, str(tmp_path / "leak_copy"), steps=2,
+              val_dataset_jsonl=write_val(copies, "val_copy.jsonl"),
+              **kw)
+    grouped = [_record(user="Autre question ?", assistant="! 99",
+                       rid="val-group")]
+    grouped[0]["contrast_group"] = "groupe-a"
+    with pytest.raises(ValueError):
+        train(_tiny_cfg(), None, str(tmp_path / "leak_group"), steps=2,
+              val_dataset_jsonl=write_val(grouped, "val_group.jsonl"),
+              **kw)
+    valid = [_record(user="Question validation %d ?" % i,
+                     assistant="! %d" % (100 + i), rid="val-%d" % i)
+             for i in range(5)]
+    summary = train(_tiny_cfg(), None, str(tmp_path / "valid_split"),
+                    steps=2,
+                    val_dataset_jsonl=write_val(valid, "val_ok.jsonl"),
+                    **kw)
+    assert summary["enregistrements_validation"] == 5
