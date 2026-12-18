@@ -1,5 +1,16 @@
 # Run Micro RoPE+BPE « scale » — mesure honnête (Track B)
 
+> **Rapport historique (revue Ylan PR #7, 18 déc. 2026).** Ce run a
+> été entraîné sur le corpus v2 antérieur `8a7e9c2d…`, généré contre
+> le jeu d'évaluation PR #3 archivé `tasks_public_standalone_v1.jsonl`
+> (sha256 `7e188af0…`, avant le contrat bench_provided ; 37 collisions
+> de sortie rejetées). Le corpus régénéré contre le jeu public figé
+> `b6be874` (sha256 `48a9284b…`, 29 rejets, intersections 0/0) a le
+> SHA `0b743835…` : c'est un **nouveau corpus**. Les chiffres
+> ci-dessous (val 0,9268, 15/40 parse, 0/40 `vm_faithful`) sont ceux
+> du checkpoint historique, rapportés et **non rejoués** sur le
+> nouveau corpus.
+
 Intégration des deux lots issus de la PR #6 : entraînement batché
 (axe B dans `shion/model.py`/`shion/train.py`) + dataset synthétique
 v2 (16 000 exemples). Données **synthétiques v7 vérifiées

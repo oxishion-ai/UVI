@@ -8,6 +8,18 @@ instructions jamais vues. **Résultat honnête : parse-valide 15/40 →
 jusqu'à validation Ylan **et** premiers scores `vm_faithful` positifs.
 Shion reste désactivé par défaut.
 
+> **Arbre reconstruit (revue Ylan PR #8, 18 déc. 2026)** : ce lot est
+> réappliqué sur PR #7 validée `fe9524b` (reprise exacte, tokenizer
+> synthétique propre, régénération épinglée). Les chiffres ci-dessous
+> sont ceux du **run historique d'origine, non rejoués** sur l'arbre
+> reconstruit ; aucun nouveau score modèle n'est revendiqué. La
+> transition tous-jetons (checkpoint PR #7 finale) → completion-only
+> est désormais une **phase explicitement déclarée**
+> (`resume_mode="phase"`), distincte d'une reprise exacte ; la reprise
+> exacte completion-only + bucketing persiste pool/ordre/curseur du
+> sampler et épingle mode + séparation train/val (tests A/B coupures
+> 6/7 et au-delà du premier pool, bit à bit).
+
 ## Audit d'alignement format entraînement / inférence / éval
 
 - Le format de surface était aligné : entraînement `Q: …\nR: …\n\n`,

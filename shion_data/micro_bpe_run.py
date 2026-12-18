@@ -135,6 +135,43 @@ def main(argv=None) -> int:
     bpe = ByteBPE.train(sampled, vocab_size=args.vocab_size)
     os.makedirs(os.path.dirname(args.merges_out), exist_ok=True)
     bpe.save(args.merges_out)
+    # Manifeste de provenance correspondant (<stem>_manifest.json),
+    # exigé fail-closed par resolve_tokenizer (PR #6) : sans lui, des
+    # fusions réentraînées seraient refusées par l'ancien manifeste.
+    import hashlib as _hashlib
+    import json as _json
+    with open(args.merges_out, "rb") as _handle:
+        _merges_bytes = _handle.read()
+    _manifest = {
+        "artifact": "shion_data/data/" + os.path.basename(args.merges_out),
+        "format": "shion-byte-bpe-v1",
+        "merges_sha256": _hashlib.sha256(_merges_bytes).hexdigest(),
+        "merges_bytes": len(_merges_bytes),
+        "vocab_size": bpe.vocab_size,
+        "merges_count": len(bpe.merges),
+        "training_data": {
+            "synthetic_file": os.path.basename(args.dataset),
+            "synthetic_file_sha256": report["phases"]["dataset"]
+                ["file_sha256"],
+            "synthetic_records": len(records),
+            "split": "train records only (validation jamais entraînée)",
+            "sampled_synthetic_texts": "stride %d, %d textes, %d "
+                "caractères" % (stride, len(sampled),
+                                sum(len(t) for t in sampled)),
+        },
+        "historical_corpus": {
+            "path": "shion/corpus/*.txt",
+            "usage_status": "deprecated_do_not_train",
+            "trained_on": False,
+        },
+        "note": "Fusions synthétique uniquement (micro_bpe_run). Les "
+                "anciennes fusions mixtes (5a3c28ac…) sont refusées "
+                "par shion.train.resolve_tokenizer.",
+    }
+    _manifest_path = os.path.splitext(args.merges_out)[0] + "_manifest.json"
+    with open(_manifest_path, "w", encoding="utf-8") as _handle:
+        _json.dump(_manifest, _handle, ensure_ascii=False, indent=2)
+        _handle.write("\n")
     val_texts = [format_record_text(r) for r in val_records]
     val_bytes = sum(len(t.encode("utf-8")) for t in val_texts)
     val_tokens = sum(len(bpe.encode(t, add_bos=False, add_eos=False))

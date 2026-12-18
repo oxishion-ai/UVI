@@ -4,8 +4,8 @@ Couvre : génération vérifiée par exécution de toutes les catégories,
 groupes contrastifs (même squelette, une dimension change), copie de
 valeurs et distracteurs, cohérence DEF/CALL, conservation d'état
 (lignes préservées, variables intouchées), disjonction par empreintes
-vis-à-vis de l'évaluation PR #3 (fausses empreintes + fichier public
-réel si présent, lu uniquement pour ses empreintes), split par
+vis-à-vis de l'évaluation PR #3 (fausses empreintes + empreintes
+publiques épinglées commitées, contrôle obligatoire), split par
 groupe, déterminisme, manifeste/JSONL.
 """
 import hashlib
@@ -269,20 +269,19 @@ def test_fake_eval_hashes_rejected_atomically():
     assert stats["accepted"] == sum(quotas.values())
 
 
-def test_real_eval_digests_disjoint_if_present():
-    candidates = [
-        os.path.join(ROOT, "..", "UVI-eval-v7", "eval_v7",
-                     "tasks_public.jsonl"),
-        os.path.join(ROOT, "eval_v7", "tasks_public.jsonl"),
-    ]
-    path = next((p for p in candidates if os.path.exists(p)), None)
-    if path is None:
-        pytest.skip("jeu d'évaluation public absent de ce checkout")
-    # Empreintes uniquement : le contenu des tâches n'est jamais lu
-    # comme gabarit ni comme donnée d'entraînement.
+def test_real_eval_digests_disjoint_pinned_mandatory():
+    # Contrôle obligatoire en CI (revue Ylan PR #8) : empreintes
+    # publiques commitées du jeu figé PR #3, épinglées par
+    # assert_pinned_eval_source -- aucun checkout voisin requis,
+    # aucun test ignoré sur copie fraîche. Empreintes uniquement :
+    # le contenu des tâches n'est jamais lu comme gabarit ni comme
+    # donnée d'entraînement.
+    path = os.path.join(ROOT, "shion_data", "data", "eval_digests.json")
+    assert os.path.exists(path), path
+    synthetic.assert_pinned_eval_source(path)
     prompt_hashes, output_hashes, count = \
         synthetic_v3.load_eval_digests(path)
-    assert count > 0 and prompt_hashes and output_hashes
+    assert count == 200 and len(prompt_hashes) == 200 and output_hashes
     records, stats = synthetic_v3.generate_dataset(
         quotas=synthetic_v3.scaled_quotas(240),
         eval_prompt_hashes=prompt_hashes,
@@ -329,3 +328,28 @@ def test_generator_family_separation_from_eval(dataset):
     assert separation["train_families"] == list(
         synthetic_v3.TRAIN_GENERATOR_FAMILIES)
     assert "state_conservation" in separation["eval_families_excluded"]
+
+
+def test_published_v3_dataset_matches_manifest():
+    # Régénération obligatoire avant pytest (revue Ylan PR #8, même
+    # règle que v2) : pas d'ignoré sur copie fraîche, le JSONL v3
+    # régénéré doit être installé par check_regeneration.
+    data = os.path.join(ROOT, "shion_data", "data")
+    manifest_path = os.path.join(data, "train_v7_v3_manifest.json")
+    dataset_path = os.path.join(data, "train_v7_v3.jsonl")
+    assert os.path.exists(manifest_path), manifest_path
+    assert os.path.exists(dataset_path), (
+        "JSONL synthétique v3 absent : lancer d'abord "
+        "`python3 -m shion_data.check_regeneration` "
+        "(régénération obligatoire avant pytest)")
+    with open(manifest_path, encoding="utf-8") as handle:
+        manifest = json.load(handle)
+    digest = hashlib.sha256()
+    count = 0
+    with open(dataset_path, "rb") as handle:
+        for line in handle:
+            digest.update(line)
+            if line.strip():
+                count += 1
+    assert count == manifest["example_count"] == 24000
+    assert digest.hexdigest() == manifest["file_sha256"]

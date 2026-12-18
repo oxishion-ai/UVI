@@ -5,8 +5,10 @@ Protocole honnête :
      PR #3 par empreintes), split train/val GROUP-AWARE (les groupes
      contrastifs ne sont jamais séparés) ;
   2. entraînement completion-only (perte sur la réponse seule, prompt
-     identique à l'inférence et masqué), reprise optionnelle du
-     checkpoint PR #7 (mêmes fusions BPE) ou départ de zéro ;
+     identique à l'inférence et masqué), transition de phase déclarée
+     depuis le checkpoint PR #7 tous-jetons (resume_mode="phase",
+     mêmes fusions BPE ; jamais une reprise exacte) ou départ de
+     zéro ;
   3. sweep de décodage sur validation synthétique held-out UNIQUEMENT
      (jamais sur l'évaluation), réglage gagnant appliqué une fois ;
   4. évaluation PR #3 stratifiée 40 tâches : score BRUT du modèle et
@@ -84,6 +86,10 @@ def main(argv=None) -> int:
                         help="fusions BPE (celles de PR #7 si reprise)")
     parser.add_argument("--resume", default="",
                         help="training_state.npz PR #7 (optionnel)")
+    parser.add_argument("--resume-mode", default="phase",
+                        choices=("exact", "extend", "phase"),
+                        help="défaut phase : transition déclarée "
+                             "tous-jetons -> completion-only")
     parser.add_argument("--out", required=True)
     parser.add_argument("--eval-tasks", default="")
     parser.add_argument("--eval-answers", default="")
@@ -115,10 +121,14 @@ def main(argv=None) -> int:
 
     # 1. Données v3 + split group-aware.
     t0 = time.time()
-    prompt_hashes, output_hashes, n_eval = set(), set(), 0
-    if args.eval_tasks and os.path.isfile(args.eval_tasks):
-        prompt_hashes, output_hashes, n_eval = load_eval_digests(
-            args.eval_tasks)
+    # Disjonction obligatoire contre le jeu figé PR #3 épinglé :
+    # empreintes publiques commitées par défaut, jamais de génération
+    # non filtrée (revue Ylan PR #8).
+    from shion_data.synthetic import assert_pinned_eval_source
+    eval_source = args.eval_tasks or os.path.join(
+        HERE, "data", "eval_digests.json")
+    assert_pinned_eval_source(eval_source)
+    prompt_hashes, output_hashes, n_eval = load_eval_digests(eval_source)
     quotas = synthetic_v3.scaled_quotas(args.dataset_count)
     records, stats = synthetic_v3.generate_dataset(
         seed=args.dataset_seed, quotas=quotas,
@@ -173,6 +183,7 @@ def main(argv=None) -> int:
             max_grad_norm=1.0, val_fraction=0.0,
             val_batches=args.val_batches,
             resume_from=args.resume or None,
+            resume_mode=args.resume_mode,
             tokenizer_kind="bpe", merges_path=args.merges,
             dataset_jsonl=train_path, val_dataset_jsonl=val_path,
             completion_only=True, completion_length_bucket=True,

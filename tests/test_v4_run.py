@@ -398,3 +398,232 @@ def test_epoch_sampling_covers_every_record_each_epoch():
         seen.extend(int(v) for v in batch_ids[:, 0])
     # 15 lots de 4 = 60 tirages = 3 époques exactes de 20.
     assert sorted(seen) == sorted(list(range(n)) * 3)
+
+
+# --- Reprise exacte par époques (revue Ylan PR #9) ---------------------
+# Protocole Ylan : 21 exemples, batch 4 avec bucketing (dont un lot
+# de 1), accumulation 3, 15 micro-pas, graine 13, warmup + cosinus,
+# coupures réelles après sauvegarde aux pas 3, 6 (frontière d'époque)
+# et 7 (milieu d'accumulation). Avant correctif, les trois reprises
+# repartaient au premier lot de l'époque initiale (30/30 tableaux
+# FP32 et moments Adam divergents) : le parcours d'époque n'était
+# pas persisté.
+
+def _epoch_dataset_file(tmp_path, n=21):
+    import json as _json
+    records = []
+    for i in range(n):
+        lines = "\n".join("! %d" % (i + j) for j in range(1 + i % 7))
+        records.append({
+            "id": "epoch-%04d" % i,
+            "messages": [
+                {"role": "system", "content": "sys"},
+                {"role": "user",
+                 "content": "Écris un programme qui affiche %d." % i},
+                {"role": "assistant",
+                 "content": "```uvi\n@UVI\n@SYNTAX INDENT\n%s\n```"
+                            % lines}]})
+    path = tmp_path / "epoch.jsonl"
+    path.write_text("".join(_json.dumps(r) + "\n" for r in records),
+                    encoding="utf-8")
+    return str(path)
+
+
+def _epoch_tiny_cfg():
+    from dataclasses import replace
+    from shion.config import NANO
+    return replace(NANO, name="shion-nano-epoch-test", d_model=48,
+                   n_layer=2, n_head=4, d_ff=96, window=64,
+                   use_rope=True)
+
+
+def _epoch_kw(dataset):
+    return dict(seq_len=128, grad_accum_steps=3, batch_size=4, lr=3e-3,
+                seed=13, warmup_steps=2, log_every=15, val_fraction=0.0,
+                dataset_jsonl=dataset, completion_only=True,
+                completion_length_bucket=True,
+                completion_epoch_sampling=True)
+
+
+def _capture_epoch_states(monkeypatch, tmp_path, cuts, tag=""):
+    import shutil
+    from shion import train as train_mod
+    original = train_mod._save_training_state
+    captured = {}
+
+    def capture(path, params, opt, step, config, **kwargs):
+        original(path, params, opt, step, config, **kwargs)
+        if step in cuts:
+            dest = str(tmp_path / ("epoch_state%s_at_%d.npz"
+                                   % (tag, step)))
+            shutil.copyfile(path, dest)
+            captured[step] = dest
+
+    monkeypatch.setattr(train_mod, "_save_training_state", capture)
+    return captured
+
+
+def _assert_epoch_states_bit_equal(path_a, path_b):
+    import json as _json
+
+    import numpy as np
+    with np.load(path_a) as data:
+        a = {k: data[k].copy() for k in data.files}
+    with np.load(path_b) as data:
+        b = {k: data[k].copy() for k in data.files}
+    assert set(a) == set(b)
+    for key in a:
+        if key == "meta_json":
+            # Identité complète : mode d'échantillonnage, split,
+            # calendrier LR, RNG et parcours d'époque identiques.
+            assert _json.loads(str(a[key][0])) == \
+                _json.loads(str(b[key][0]))
+        else:
+            assert np.array_equal(a[key], b[key]), key
+
+
+def test_epoch_sampling_coverage_per_epoch_with_partial_lot():
+    # Couverture vérifiée PAR époque : 21 exemples, batch 4
+    # bucketing -> 6 lots par époque (4+4+4+4+4+1), chaque
+    # enregistrement exactement une fois par époque.
+    import numpy as np
+    from shion.train import iter_completion_batches
+    n, width = 21, 12
+    ids = np.tile(np.arange(n, dtype=np.int64)[:, None], (1, width))
+    targets = ids.copy()
+    mask = np.zeros((n, width), dtype=np.float64)
+    for i in range(n):
+        mask[i, :2 + i % 9] = 1.0
+    rng = np.random.default_rng(13)
+    batches = [batch_ids for batch_ids, _t, _m in
+               iter_completion_batches(
+                   (ids, targets, mask), steps=12, rng=rng,
+                   batch_size=4, length_bucket=True,
+                   epoch_sampling=True)]
+    for epoch in range(2):
+        lots = batches[epoch * 6:(epoch + 1) * 6]
+        assert sorted(len(lot) for lot in lots) == [1, 4, 4, 4, 4, 4]
+        seen = [int(v) for lot in lots for v in lot[:, 0]]
+        assert sorted(seen) == list(range(n))
+
+
+def test_exact_resume_epoch_sampling_bit_equal(tmp_path, monkeypatch):
+    from shion.train import train
+    dataset = _epoch_dataset_file(tmp_path)
+    kw = _epoch_kw(dataset)
+    captured = _capture_epoch_states(monkeypatch, tmp_path,
+                                     cuts=(3, 6, 7))
+    full = str(tmp_path / "full")
+    train(_epoch_tiny_cfg(), None, full, steps=15, save_every=1, **kw)
+    assert set(captured) == {3, 6, 7}
+    for cut in (3, 6, 7):
+        resumed = str(tmp_path / ("resumed%d" % cut))
+        train(_epoch_tiny_cfg(), None, resumed, steps=15 - cut,
+              resume_from=captured[cut], resume_mode="exact", **kw)
+        _assert_epoch_states_bit_equal(
+            full + "/training_state.npz",
+            resumed + "/training_state.npz")
+
+
+def test_extend_epoch_sampling_interrupted_bit_equal(tmp_path,
+                                                     monkeypatch):
+    # Prolongation par époques interrompue puis continuée en exact :
+    # même parcours, même calendrier, bit à bit.
+    from shion.train import train
+    dataset = _epoch_dataset_file(tmp_path)
+    kw = _epoch_kw(dataset)
+    captured = _capture_epoch_states(monkeypatch, tmp_path, cuts=(6,))
+    train(_epoch_tiny_cfg(), None, str(tmp_path / "base"), steps=15,
+          save_every=1, **kw)
+    ext_kw = dict(kw, lr=1e-3, warmup_steps=1)
+    captured_ext = _capture_epoch_states(monkeypatch, tmp_path,
+                                         cuts=(10,), tag="_ext")
+    extended = str(tmp_path / "extended")
+    train(_epoch_tiny_cfg(), None, extended, steps=9, save_every=1,
+          resume_from=captured[6], resume_mode="extend", **ext_kw)
+    assert set(captured_ext) == {10}
+    resumed = str(tmp_path / "extended_resumed")
+    train(_epoch_tiny_cfg(), None, resumed, steps=5,
+          resume_from=captured_ext[10], resume_mode="exact", **ext_kw)
+    _assert_epoch_states_bit_equal(
+        extended + "/training_state.npz",
+        resumed + "/training_state.npz")
+
+
+def test_legacy_v4_epoch_state_refused_exact_extend_phase_ok(
+        tmp_path, monkeypatch):
+    # État v4 historique : échantillonnage par époques sans parcours
+    # persisté ni identité de mode. Exact/extend refusés
+    # (fail-closed), transition de phase explicite acceptée, et la
+    # phase se reprend ensuite exactement.
+    import json as _json
+
+    import numpy as np
+    from shion.train import train
+    dataset = _epoch_dataset_file(tmp_path)
+    kw = _epoch_kw(dataset)
+    captured = _capture_epoch_states(monkeypatch, tmp_path, cuts=(6,))
+    train(_epoch_tiny_cfg(), None, str(tmp_path / "base"), steps=15,
+          save_every=1, **kw)
+    with np.load(captured[6]) as data:
+        arrays = {k: data[k].copy() for k in data.files}
+    meta = _json.loads(str(arrays["meta_json"][0]))
+    meta["run"].pop("completion_epoch_sampling", None)
+    meta.pop("sampler_state", None)
+    arrays["meta_json"] = np.array([_json.dumps(meta)])
+    legacy = str(tmp_path / "v4_legacy_state.npz")
+    np.savez(legacy, **arrays)
+    for mode in ("exact", "extend"):
+        with pytest.raises(ValueError):
+            train(_epoch_tiny_cfg(), None,
+                  str(tmp_path / ("bad_" + mode)), steps=4,
+                  resume_from=legacy, resume_mode=mode, **kw)
+    # Le mode d'échantillonnage fait partie de l'identité : un état
+    # par époques repris sans époques est refusé en exact.
+    with pytest.raises(ValueError):
+        train(_epoch_tiny_cfg(), None, str(tmp_path / "bad_mode"),
+              steps=4, resume_from=captured[6], resume_mode="exact",
+              **dict(kw, completion_epoch_sampling=False))
+    captured_phase = _capture_epoch_states(monkeypatch, tmp_path,
+                                           cuts=(9,), tag="_phase")
+    summary = train(_epoch_tiny_cfg(), None, str(tmp_path / "phase"),
+                    steps=6, save_every=1, resume_from=legacy,
+                    resume_mode="phase", **kw)
+    assert summary["completion_epoch_sampling"] == 1.0
+    assert summary["pas_total"] == 12.0
+    train(_epoch_tiny_cfg(), None, str(tmp_path / "phase_resumed"),
+          steps=3, resume_from=captured_phase[9],
+          resume_mode="exact", **kw)
+    _assert_epoch_states_bit_equal(
+        str(tmp_path / "phase" / "training_state.npz"),
+        str(tmp_path / "phase_resumed" / "training_state.npz"))
+
+
+def test_epoch_sampler_state_validation_fail_closed():
+    import numpy as np
+    from shion.train import CompletionBatchSampler
+    n, width = 21, 6
+    ids = np.tile(np.arange(n, dtype=np.int64)[:, None], (1, width))
+    mask = np.ones((n, width), dtype=np.float64)
+    sampler = CompletionBatchSampler((ids, ids.copy(), mask), 4,
+                                     length_bucket=True,
+                                     epoch_sampling=True)
+    rng = np.random.default_rng(13)
+    list(sampler.batches(3, rng))
+    state = sampler.state_dict()
+    assert state["mode"] == "epoch" and state["cursor"] == 3
+    # Parcours corrompu (doublon, curseur hors bornes) : refusé.
+    bad = dict(state, chunks=[list(c) for c in state["chunks"]])
+    bad["chunks"][0][0] = bad["chunks"][1][0]
+    with pytest.raises(ValueError):
+        sampler.load_state(bad)
+    with pytest.raises(ValueError):
+        sampler.load_state(dict(state, cursor=99))
+    with pytest.raises(ValueError):
+        sampler.load_state(None)
+    with pytest.raises(ValueError):
+        sampler.load_state({})
+    # État bucketing avec remise : refusé en mode époques.
+    with pytest.raises(ValueError):
+        sampler.load_state({"pool": list(range(8)),
+                            "order": [0, 1], "cursor": 0})

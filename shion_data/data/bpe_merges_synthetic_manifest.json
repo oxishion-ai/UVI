@@ -1,0 +1,23 @@
+{
+  "artifact": "shion_data/data/bpe_merges_synthetic.json",
+  "format": "shion-byte-bpe-v1",
+  "merges_sha256": "0232448a2f5d06ea7b1978e548ba763d2cf5d6ac3dbe573c50e763c9352faf60",
+  "merges_bytes": 21521,
+  "vocab_size": 2048,
+  "merges_count": 1788,
+  "training_data": {
+    "synthetic_file": "train_v7.jsonl",
+    "synthetic_file_sha256": "8a7e9c2d705c21ec288310badfebf7b9f7dfc42e9e3d652067160616002b540d",
+    "synthetic_records": 16000,
+    "split": "train records only (split_records seed du run Micro scale, validation jamais entraînée)",
+    "sampled_synthetic_texts": "stride 41, 371 textes, 245413 caractères (voir MICRO_SCALE_RUN.md)",
+    "status": "historical_superseded_dataset",
+    "note": "Fusions du run Micro scale historique, entraînées sur le corpus v2 antérieur (8a7e9c2d…, généré contre le jeu d'évaluation PR #3 archivé standalone_v1). Le corpus régénéré contre le jeu figé b6be874 (0b743835…) est un nouveau corpus ; ces fusions n'ont pas été réentraînées dessus et le checkpoint historique (15/40 parse, 0/40 vm_faithful, non rejoués) ne s'y applique pas."
+  },
+  "historical_corpus": {
+    "path": "shion/corpus/*.txt",
+    "usage_status": "deprecated_do_not_train",
+    "trained_on": false
+  },
+  "note": "Fusions synthétique uniquement. Les anciennes fusions mixtes (5a3c28ac…) sont refusées par shion.train.resolve_tokenizer."
+}

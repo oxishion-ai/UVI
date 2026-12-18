@@ -515,10 +515,285 @@ def test_resume_lr_schedule_is_segment_relative(tmp_path):
     train(_tiny_cfg(), None, str(tmp_path / "seg2"), steps=8, seq_len=96,
           grad_accum_steps=2, batch_size=2, lr=1e-2, warmup_steps=2,
           log_every=2, val_fraction=0.0, dataset_jsonl=dataset,
-          completion_only=True,
+          completion_only=True, resume_mode="extend",
           resume_from=first + "/training_state.npz", history=history)
     lrs = [entry["lr"] for entry in history if "lr" in entry]
     assert lrs, history
     # Warmup du segment : le LR monte vers le pic demandé, il ne reste
     # pas au plancher 1e-3.
     assert max(lrs) > 5e-3, lrs
+
+
+# --- Reprise exacte completion-only + bucketing (revue Ylan PR #8) -------
+
+def _varied_dataset_file(tmp_path, n=60):
+    records = []
+    for i in range(n):
+        lines = "\n".join("! %d" % (i + j) for j in range(1 + i % 7))
+        records.append({
+            "id": "varied-%04d" % i,
+            "messages": [
+                {"role": "system", "content": "sys"},
+                {"role": "user",
+                 "content": "Écris un programme qui affiche %d." % i},
+                {"role": "assistant",
+                 "content": "```uvi\n@UVI\n@SYNTAX INDENT\n%s\n```"
+                            % lines}]})
+    path = tmp_path / "varied.jsonl"
+    path.write_text("".join(json.dumps(r) + "\n" for r in records),
+                    encoding="utf-8")
+    return str(path)
+
+
+def _state_arrays(path):
+    with np.load(path) as data:
+        return {k: data[k].copy() for k in data.files
+                if k != "meta_json"}
+
+
+def _assert_states_bit_equal(path_a, path_b):
+    a, b = _state_arrays(path_a), _state_arrays(path_b)
+    assert set(a) == set(b)
+    for key in a:
+        assert np.array_equal(a[key], b[key]), key
+
+
+def _capture_states(monkeypatch, tmp_path, cuts):
+    """Copie l'état de reprise aux pas demandés (interruption réelle
+    après sauvegarde, protocole Ylan)."""
+    import shutil
+    from shion import train as train_mod
+    original = train_mod._save_training_state
+    captured = {}
+
+    def capture(path, params, opt, step, config, **kwargs):
+        original(path, params, opt, step, config, **kwargs)
+        if step in cuts:
+            dest = str(tmp_path / ("state_at_%d.npz" % step))
+            shutil.copyfile(path, dest)
+            captured[step] = dest
+
+    monkeypatch.setattr(train_mod, "_save_training_state", capture)
+    return captured
+
+
+def test_exact_resume_completion_bucketing_bit_equal(tmp_path,
+                                                      monkeypatch):
+    # Protocole Ylan PR #8 : BPE + completion-only + bucketing,
+    # batch 4, 13 micro-pas, accumulation 3, warmup/cosinus,
+    # interruptions après sauvegarde aux pas 6 et 7. Avant correctif :
+    # 30/30 poids/moments divergents (pool de bucketing non persisté).
+    texts = ["Q: Écris un programme qui affiche %d.\n"
+             "R: ```uvi\n@UVI\n@SYNTAX INDENT\n! %d\n```\n\n" % (i, i)
+             for i in range(30)] * 10
+    bpe = ByteBPE.train(texts, vocab_size=340)
+    merges = str(tmp_path / "bpe_merges.json")
+    bpe.save(merges)
+    dataset = _varied_dataset_file(tmp_path)
+    kw = dict(seq_len=64, grad_accum_steps=3, batch_size=4, lr=3e-3,
+              warmup_steps=2, log_every=13, val_fraction=0.25,
+              val_batches=2, tokenizer_kind="bpe", merges_path=merges,
+              dataset_jsonl=dataset, completion_only=True,
+              completion_length_bucket=True)
+    captured = _capture_states(monkeypatch, tmp_path, cuts=(6, 7))
+    full = str(tmp_path / "full")
+    train(_tiny_cfg(), None, full, steps=13, save_every=1, **kw)
+    assert set(captured) == {6, 7}
+    for cut in (6, 7):
+        resumed = str(tmp_path / ("resumed%d" % cut))
+        train(_tiny_cfg(), None, resumed, steps=13 - cut,
+              resume_from=captured[cut], resume_mode="exact", **kw)
+        _assert_states_bit_equal(full + "/training_state.npz",
+                                 resumed + "/training_state.npz")
+
+
+def test_exact_resume_completion_bucketing_beyond_first_pool(
+        tmp_path, monkeypatch):
+    # Pool bucketing batch 4 : 32 lots. Interruption au pas 40 (dans
+    # le deuxième pool), reprise exacte jusqu'à 45 : bit à bit égal.
+    dataset = _varied_dataset_file(tmp_path)
+    kw = dict(seq_len=96, grad_accum_steps=3, batch_size=4, lr=3e-3,
+              warmup_steps=2, log_every=45, val_fraction=0.0,
+              dataset_jsonl=dataset, completion_only=True,
+              completion_length_bucket=True)
+    captured = _capture_states(monkeypatch, tmp_path, cuts=(40,))
+    full = str(tmp_path / "full45")
+    train(_tiny_cfg(), None, full, steps=45, save_every=1, **kw)
+    resumed = str(tmp_path / "resumed40")
+    train(_tiny_cfg(), None, resumed, steps=5,
+          resume_from=captured[40], resume_mode="exact", **kw)
+    _assert_states_bit_equal(full + "/training_state.npz",
+                             resumed + "/training_state.npz")
+
+
+def test_phase_transition_from_final_pr7_state_format(tmp_path,
+                                                      monkeypatch):
+    # Un état réellement écrit au format #7 finale (config sous
+    # `config`, aucun champ completion) : reprise exacte et
+    # prolongation vers completion-only refusées (mode épinglé),
+    # transition de phase explicitement déclarée acceptée.
+    dataset = _varied_dataset_file(tmp_path)
+    first = str(tmp_path / "all_tokens")
+    train(_tiny_cfg(), None, first, steps=6, seq_len=64,
+          grad_accum_steps=2, batch_size=2, lr=3e-3, log_every=6,
+          val_fraction=0.25, val_batches=2, dataset_jsonl=dataset)
+    # Émule le format #7 finale : retire les champs postérieurs.
+    state_path = first + "/training_state.npz"
+    with np.load(state_path) as data:
+        arrays = {k: data[k].copy() for k in data.files}
+    meta = json.loads(str(arrays["meta_json"][0]))
+    assert "config" in meta and "name" not in meta
+    for key in ("completion_only", "completion_length_bucket",
+                "train_records_sha256", "val_records_sha256"):
+        meta["run"].pop(key, None)
+    meta.pop("sampler_state", None)
+    arrays["meta_json"] = np.array([json.dumps(meta)])
+    legacy = str(tmp_path / "pr7_state.npz")
+    np.savez(legacy, **arrays)
+
+    kw = dict(seq_len=96, grad_accum_steps=2, batch_size=4, lr=3e-3,
+              log_every=4, val_fraction=0.25, val_batches=2,
+              dataset_jsonl=dataset, completion_only=True,
+              completion_length_bucket=True)
+    for mode in ("exact", "extend"):
+        with pytest.raises(ValueError):
+            train(_tiny_cfg(), None, str(tmp_path / ("bad_" + mode)),
+                  steps=4, resume_from=legacy, resume_mode=mode, **kw)
+    captured = _capture_states(monkeypatch, tmp_path, cuts=(8,))
+    summary = train(_tiny_cfg(), None, str(tmp_path / "phase"), steps=4,
+                    save_every=1, resume_from=legacy,
+                    resume_mode="phase", **kw)
+    assert summary["completion_only"] == 1.0
+    assert summary["pas_total"] == 10.0
+    # Et la phase elle-même se reprend exactement ensuite (coupure
+    # au pas 8, dans le pool de bucketing de la nouvelle phase).
+    train(_tiny_cfg(), None, str(tmp_path / "phase_resumed"), steps=2,
+          resume_from=captured[8], resume_mode="exact", **kw)
+    _assert_states_bit_equal(
+        str(tmp_path / "phase" / "training_state.npz"),
+        str(tmp_path / "phase_resumed" / "training_state.npz"))
+
+
+def test_exact_resume_pins_completion_mode_and_split(tmp_path):
+    dataset = _varied_dataset_file(tmp_path)
+    kw = dict(seq_len=96, grad_accum_steps=2, batch_size=2, lr=3e-3,
+              log_every=6, val_fraction=0.25, val_batches=2,
+              dataset_jsonl=dataset, completion_only=True,
+              completion_length_bucket=True)
+    first = str(tmp_path / "pinned")
+    train(_tiny_cfg(), None, first, steps=6, **kw)
+    state = first + "/training_state.npz"
+    # Bucketing différent : refusé en exact comme en extend.
+    for mode in ("exact", "extend"):
+        with pytest.raises(ValueError):
+            train(_tiny_cfg(), None, str(tmp_path / ("bucket_" + mode)),
+                  steps=2, resume_from=state, resume_mode=mode,
+                  **dict(kw, completion_length_bucket=False))
+    # Séparation train/val différente : refusée en exact.
+    with pytest.raises(ValueError):
+        train(_tiny_cfg(), None, str(tmp_path / "split"), steps=2,
+              resume_from=state, resume_mode="exact",
+              **dict(kw, val_fraction=0.5))
+
+
+def _strip_split_fields(state_path, dest):
+    with np.load(state_path) as data:
+        arrays = {k: data[k].copy() for k in data.files}
+    meta = json.loads(str(arrays["meta_json"][0]))
+    for key in ("completion_only", "completion_length_bucket",
+                "train_records_sha256", "val_records_sha256"):
+        meta["run"].pop(key, None)
+    meta.pop("sampler_state", None)
+    arrays["meta_json"] = np.array([json.dumps(meta)])
+    np.savez(dest, **arrays)
+    return dest
+
+
+def test_legacy_exact_jsonl_split_not_provable_refused(tmp_path):
+    # Revue Ylan PR #8 : état #7 finale sur JSONL val_fraction=.25 --
+    # corpus_sha256 + fraction ne fixent pas la partition (seed du
+    # split absente de l'état). exact/extend refusés même à seed
+    # égale, phase explicite acceptée.
+    dataset = _varied_dataset_file(tmp_path)
+    kw = dict(seq_len=64, grad_accum_steps=2, batch_size=2, lr=3e-3,
+              log_every=6, val_fraction=0.25, val_batches=2,
+              dataset_jsonl=dataset)
+    first = str(tmp_path / "legacy_split")
+    train(_tiny_cfg(), None, first, steps=6, seed=13, **kw)
+    legacy = _strip_split_fields(first + "/training_state.npz",
+                                 str(tmp_path / "legacy_state.npz"))
+    for mode in ("exact", "extend"):
+        for seed in (13, 45):
+            with pytest.raises(ValueError):
+                train(_tiny_cfg(), None,
+                      str(tmp_path / ("bad_%s_%d" % (mode, seed))),
+                      steps=2, seed=seed, resume_from=legacy,
+                      resume_mode=mode, **kw)
+    summary = train(_tiny_cfg(), None, str(tmp_path / "phase_ok"),
+                    steps=2, seed=45, resume_from=legacy,
+                    resume_mode="phase", **kw)
+    assert summary["pas_total"] == 8.0
+
+
+def test_legacy_exact_deducible_split_still_exact(tmp_path, monkeypatch):
+    # val_fraction=0 : train = corpus entier, validation vide, la
+    # séparation est déductible -- le chemin legacy exact reste licite
+    # et bit à bit égal.
+    dataset = _varied_dataset_file(tmp_path)
+    kw = dict(seq_len=64, grad_accum_steps=3, batch_size=2, lr=3e-3,
+              log_every=13, val_fraction=0.0, dataset_jsonl=dataset)
+    captured = _capture_states(monkeypatch, tmp_path, cuts=(7,))
+    full = str(tmp_path / "full_legacy")
+    train(_tiny_cfg(), None, full, steps=13, save_every=1, **kw)
+    legacy = _strip_split_fields(captured[7],
+                                 str(tmp_path / "legacy_at_7.npz"))
+    resumed = str(tmp_path / "resumed_legacy")
+    train(_tiny_cfg(), None, resumed, steps=6, resume_from=legacy,
+          resume_mode="exact", **kw)
+    _assert_states_bit_equal(full + "/training_state.npz",
+                             resumed + "/training_state.npz")
+
+
+def test_external_split_leakage_refused(tmp_path):
+    # Copies train -> validation renommées et contrast_group partagé :
+    # refusés. Split externe distinct valide : accepté.
+    train_records = [_record(user="Question %d ?" % i,
+                             assistant="! %d" % i, rid="train-%d" % i)
+                     for i in range(20)]
+    for r in train_records[:5]:
+        r["contrast_group"] = "groupe-a"
+    train_path = tmp_path / "train_ext.jsonl"
+    train_path.write_text(
+        "".join(json.dumps(r) + "\n" for r in train_records),
+        encoding="utf-8")
+    kw = dict(seq_len=64, grad_accum_steps=2, batch_size=2, lr=3e-3,
+              log_every=2, val_fraction=0.0, val_batches=2,
+              dataset_jsonl=str(train_path), completion_only=True)
+
+    def write_val(records, name):
+        path = tmp_path / name
+        path.write_text("".join(json.dumps(r) + "\n" for r in records),
+                        encoding="utf-8")
+        return str(path)
+
+    copies = [dict(r, id="renamed-%d" % i)
+              for i, r in enumerate(train_records[:3])]
+    with pytest.raises(ValueError):
+        train(_tiny_cfg(), None, str(tmp_path / "leak_copy"), steps=2,
+              val_dataset_jsonl=write_val(copies, "val_copy.jsonl"),
+              **kw)
+    grouped = [_record(user="Autre question ?", assistant="! 99",
+                       rid="val-group")]
+    grouped[0]["contrast_group"] = "groupe-a"
+    with pytest.raises(ValueError):
+        train(_tiny_cfg(), None, str(tmp_path / "leak_group"), steps=2,
+              val_dataset_jsonl=write_val(grouped, "val_group.jsonl"),
+              **kw)
+    valid = [_record(user="Question validation %d ?" % i,
+                     assistant="! %d" % (100 + i), rid="val-%d" % i)
+             for i in range(5)]
+    summary = train(_tiny_cfg(), None, str(tmp_path / "valid_split"),
+                    steps=2,
+                    val_dataset_jsonl=write_val(valid, "val_ok.jsonl"),
+                    **kw)
+    assert summary["enregistrements_validation"] == 5

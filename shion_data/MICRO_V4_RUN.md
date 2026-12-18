@@ -52,6 +52,26 @@ Total durable : 16 080 enregistrements vus = 3 époques sur les
 permutations, donc le compte par enregistrement peut varier autour
 de 3), ~1,12 M jetons supervisés vus.
 
+**Segments redémarrés ≠ reprise exacte démontrée (revue Ylan PR #9,
+18 déc. 2026).** Le run historique ci-dessus a été produit par
+l'ancien code v4 : l'échantillonnage par époques ne persistait pas
+le parcours d'époque, donc chaque segment redémarré repartait au
+premier lot d'une époque remélangée — couverture en continu
+confirmée par Ylan, mais reprise par époques non validée sur cette
+tête (coupures 3/6/7 divergentes, 30/30 tableaux). Ces segments
+restent un rapport historique, pas une preuve de reprise exacte,
+et aucun nouveau score modèle n'en est tiré (`vm_faithful` reste
+0/40). La PR #9 reconstruite sur PR #8 validée (`467a38f`)
+persiste désormais le parcours d'époque (lots + curseur + indice),
+l'identité du mode d'échantillonnage et du split, le RNG, les
+gradients partiels et l'origine du calendrier LR ; la reprise
+exacte par époques est démontrée par tests dédiés (21 exemples,
+batch 4 bucketing dont lot partiel de 1, accumulation 3, coupures
+avant/après frontière d'époque et milieu d'accumulation, couverture
+exactement une fois par époque, poids + moments Adam bit à bit
+égaux au run continu ; état v4 historique sans parcours refusé en
+exact/extend, phase explicite uniquement).
+
 - Perte validation completion-only : 2,6221 (départ, distribution
   v4 nouvelle) → 0,6852 (pas 5 000) → 0,5277 (5 500) → 0,4367
   (6 000) → 0,3684 (6 500) → 0,3349 (7 000) → 0,3062 (7 500) →
