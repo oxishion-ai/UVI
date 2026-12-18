@@ -19,7 +19,8 @@ la promesse : les poids eux-mêmes ne sont dé-quantifiés en RAM que pour les
 
 from __future__ import annotations
 
-from typing import List, Optional
+import math
+from typing import List, Optional, Sequence
 
 from .backend import xp as np
 
@@ -153,7 +154,10 @@ class ShionEngine:
 
     def chat(self, history: List[tuple], prompt: str, max_new_tokens: int = 200,
               temperature: float = 0.8, top_p: float = 0.9,
-              rng: Optional[np.random.Generator] = None) -> str:
+              rng: Optional[np.random.Generator] = None,
+              repetition_penalty: float = 1.0,
+              frequency_penalty: float = 0.0,
+              no_repeat_ngram_size: int = 0) -> str:
         """Formate `history` (liste de (question, réponse)) + `prompt` selon
         le gabarit "Q: ...\\nR: ...\\n\\n" -- EXACTEMENT celui produit par
         distill.pairs_to_training_text pour l'entraînement (voir train.py).
@@ -164,13 +168,22 @@ class ShionEngine:
 
         Point d'entrée COMMUN à shion/server.py et au repli local de
         serving.py -- centralisé ici pour que les deux ne puissent PAS
-        diverger sur le gabarit utilisé."""
+        diverger sur le gabarit utilisé.
+
+        Décodage (voir `generate` pour le détail) : `temperature <= 0`
+        = greedy déterministe (argmax, `rng` et `top_p` ignorés) ;
+        `repetition_penalty=1.0`, `frequency_penalty=0.0` et
+        `no_repeat_ngram_size=0` (défauts) reproduisent EXACTEMENT le
+        comportement historique température/top-p seul."""
         transcript = "".join(
             "Q: %s\nR: %s\n\n" % (q.strip(), r.strip()) for q, r in history
         )
         transcript += "Q: %s\nR:" % prompt.strip()
         brut = self.generate(transcript, max_new_tokens=max_new_tokens,
-                              temperature=temperature, top_p=top_p, rng=rng)
+                              temperature=temperature, top_p=top_p, rng=rng,
+                              repetition_penalty=repetition_penalty,
+                              frequency_penalty=frequency_penalty,
+                              no_repeat_ngram_size=no_repeat_ngram_size)
         # Le modèle n'a aucune notion explicite de "fin de réponse" hors
         # <eos> (rare, tant qu'il est peu entraîné) -- on coupe donc aussi
         # dès qu'il commence à hallucider un nouveau tour "Q:", pour ne
@@ -179,8 +192,42 @@ class ShionEngine:
 
     def generate(self, prompt: str, max_new_tokens: int = 200,
                  temperature: float = 0.8, top_p: float = 0.9,
-                 rng: Optional[np.random.Generator] = None) -> str:
-        rng = rng or np.random.default_rng()
+                 rng: Optional[np.random.Generator] = None,
+                 repetition_penalty: float = 1.0,
+                 frequency_penalty: float = 0.0,
+                 no_repeat_ngram_size: int = 0) -> str:
+        """Génère au plus `max_new_tokens` tokens après `prompt`.
+
+        Paramètres de décodage (tous rétro-compatibles) :
+
+        - `temperature <= 0` : greedy STRICT -- argmax déterministe des
+          logits (après pénalités), `rng` n'est jamais consommé et
+          `top_p` est ignoré. Avant, une température minuscule passait
+          encore par `rng.choice` : quasi-greedy mais pas reproductible
+          sans graine fixée.
+        - `repetition_penalty` (> 0, défaut 1.0 = désactivé) : pénalité
+          type CTRL appliquée aux tokens DÉJÀ GÉNÉRÉS (pas au prompt --
+          les identifiants/littéraux de la consigne doivent rester
+          copiables) : logit positif divisé par la pénalité, logit
+          négatif multiplié. > 1 décourage la répétition, < 1
+          l'encourage.
+        - `frequency_penalty` (défaut 0.0 = désactivé) : soustrait
+          `frequency_penalty * nombre d'occurrences déjà générées` au
+          logit de chaque token. Positif = anti-répétition graduée.
+        - `no_repeat_ngram_size` (défaut 0 = désactivé) : interdit tout
+          token qui compléterait un n-gramme déjà présent dans la
+          sortie générée (1 = aucun token répété). À manier avec
+          prudence sur du code : les lignes répétées légitimes
+          (`    ! x`, fermetures de blocs) partagent des n-grammes.
+
+        Avec les valeurs par défaut, l'échantillonnage est bit à bit
+        celui d'origine (température/top-p seuls). Le choix de ces
+        réglages se fait sur validation synthétique held-out, jamais
+        sur le jeu d'évaluation (voir `shion_data.decoding`)."""
+        _validate_decoding(temperature, repetition_penalty,
+                           frequency_penalty, no_repeat_ngram_size)
+        if rng is None:
+            rng = np.random.default_rng()
         cfg = self.config
         ids = self._encode(prompt)
         ids = ids[-cfg.max_seq_len:]
@@ -196,7 +243,11 @@ class ShionEngine:
 
         out_ids: List[int] = []
         for _ in range(max_new_tokens):
-            next_id = _sample(logits, temperature, top_p, rng)
+            next_id = _sample(logits, temperature, top_p, rng,
+                              history_ids=out_ids,
+                              repetition_penalty=repetition_penalty,
+                              frequency_penalty=frequency_penalty,
+                              no_repeat_ngram_size=no_repeat_ngram_size)
             if next_id == tokenizer.EOS:
                 break
             out_ids.append(next_id)
@@ -205,7 +256,100 @@ class ShionEngine:
         return self._decode(out_ids)
 
 
-def _sample(logits: np.ndarray, temperature: float, top_p: float, rng: np.random.Generator) -> int:
+def _validate_decoding(temperature: float, repetition_penalty: float,
+                       frequency_penalty: float,
+                       no_repeat_ngram_size: int) -> None:
+    if not math.isfinite(temperature):
+        raise ValueError("temperature doit être finie (<= 0 = greedy) : %r"
+                         % (temperature,))
+    if not math.isfinite(repetition_penalty) or repetition_penalty <= 0:
+        raise ValueError("repetition_penalty doit être > 0 (1.0 = désactivé) : %r"
+                         % (repetition_penalty,))
+    if not math.isfinite(frequency_penalty):
+        raise ValueError("frequency_penalty doit être finie (0.0 = désactivé) : %r"
+                         % (frequency_penalty,))
+    if (not isinstance(no_repeat_ngram_size, int)
+            or isinstance(no_repeat_ngram_size, bool)
+            or no_repeat_ngram_size < 0):
+        raise ValueError("no_repeat_ngram_size doit être un entier >= 0 "
+                         "(0 = désactivé) : %r" % (no_repeat_ngram_size,))
+
+
+def apply_decoding_penalties(logits: np.ndarray,
+                             history_ids: Sequence[int] = (),
+                             repetition_penalty: float = 1.0,
+                             frequency_penalty: float = 0.0,
+                             no_repeat_ngram_size: int = 0) -> np.ndarray:
+    """Renvoie une COPIE des logits pénalisés selon les tokens déjà
+    générés (`history_ids`, prompt exclu) ; l'entrée n'est jamais mutée.
+
+    Avec les défauts (1.0 / 0.0 / 0) ou un historique vide, renvoie une
+    copie à l'identique : c'est ce qui garantit le comportement
+    historique exact quand aucune pénalité n'est demandée.
+
+    - répétition (CTRL) : par token distinct déjà généré, logit > 0
+      divisé par `repetition_penalty`, logit <= 0 multiplié ;
+    - fréquence : logit -= `frequency_penalty` * occurrences ;
+    - no-repeat-ngram : logit = -inf pour tout token complétant un
+      n-gramme déjà présent. Si l'interdiction bannissait TOUT le
+      vocabulaire (petit vocabulaire, n=1, historique couvrant tout),
+      elle est ignorée plutôt que de produire un argmax arbitraire
+      sur des -inf."""
+    _validate_decoding(1.0, repetition_penalty, frequency_penalty,
+                       no_repeat_ngram_size)
+    adjusted = np.array(logits, dtype=np.float64, copy=True)
+    history = [int(t) for t in history_ids]
+    if not history:
+        return adjusted
+    vocab = adjusted.shape[0]
+
+    if repetition_penalty != 1.0 or frequency_penalty != 0.0:
+        counts = {}
+        for tok in history:
+            if 0 <= tok < vocab:
+                counts[tok] = counts.get(tok, 0) + 1
+        for tok, count in counts.items():
+            if repetition_penalty != 1.0:
+                if adjusted[tok] > 0:
+                    adjusted[tok] /= repetition_penalty
+                else:
+                    adjusted[tok] *= repetition_penalty
+            if frequency_penalty != 0.0:
+                adjusted[tok] -= frequency_penalty * count
+
+    n = no_repeat_ngram_size
+    if n >= 1 and len(history) >= n:
+        prefix = tuple(history[-(n - 1):]) if n > 1 else ()
+        banned = set()
+        for i in range(len(history) - n + 1):
+            ngram = tuple(history[i:i + n])
+            if ngram[:-1] == prefix and 0 <= ngram[-1] < vocab:
+                banned.add(ngram[-1])
+        if banned and len(banned) < vocab:
+            for tok in banned:
+                adjusted[tok] = -np.inf
+    return adjusted
+
+
+def _sample(logits: np.ndarray, temperature: float, top_p: float,
+            rng: np.random.Generator,
+            history_ids: Sequence[int] = (),
+            repetition_penalty: float = 1.0,
+            frequency_penalty: float = 0.0,
+            no_repeat_ngram_size: int = 0) -> int:
+    """Échantillonne un token. `temperature <= 0` = greedy déterministe
+    (argmax après pénalités, `rng` intact, `top_p` ignoré) ; sinon
+    température + nucleus (top-p) comme historiquement, pénalités
+    appliquées AVANT la division par la température."""
+    _validate_decoding(temperature, repetition_penalty, frequency_penalty,
+                       no_repeat_ngram_size)
+    if (repetition_penalty != 1.0 or frequency_penalty != 0.0
+            or no_repeat_ngram_size >= 1):
+        logits = apply_decoding_penalties(
+            logits, history_ids, repetition_penalty, frequency_penalty,
+            no_repeat_ngram_size)
+    if temperature <= 0:
+        return int(np.argmax(logits))
     logits = logits / max(temperature, 1e-4)
     order = np.argsort(-logits)
     sorted_logits = logits[order]
