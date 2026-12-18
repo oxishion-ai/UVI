@@ -1147,6 +1147,43 @@ def resolve_resume(args: argparse.Namespace) -> Optional[str]:
     return os.path.expanduser(resume) or None
 
 
+def harness_identity(harness_dir: str) -> dict:
+    """Identité du harnais RÉELLEMENT chargé (revue Ylan PR #11).
+
+    L'étiquette historique ``bench_commit=6df1784`` décrivait le jeu
+    figé, pas le code importé depuis ``--eval-harness-dir`` (qui peut
+    être un checkout plus récent, ex. banc corrigé 1f7957a). On
+    rapporte donc séparément : le commit du jeu figé, le HEAD git du
+    checkout chargé quand il existe, et l'empreinte SHA-256 des
+    fichiers harnais/contraint effectivement présents."""
+    import hashlib
+    import subprocess
+    identity = {"bench_tasks_commit": BENCH_COMMIT,
+                "harness_dir": harness_dir,
+                "harness_git_head": None,
+                "harness_files_sha256": None}
+    try:
+        proc = subprocess.run(
+            ["git", "-C", harness_dir, "rev-parse", "HEAD"],
+            capture_output=True, text=True, timeout=10)
+        if proc.returncode == 0:
+            identity["harness_git_head"] = proc.stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        pass
+    digest = hashlib.sha256()
+    found = False
+    for rel in ("eval_v7/harness.py", "eval_v7/constrained.py"):
+        path = os.path.join(harness_dir, rel)
+        if os.path.isfile(path):
+            found = True
+            digest.update(rel.encode("utf-8"))
+            with open(path, "rb") as handle:
+                digest.update(handle.read())
+    if found:
+        identity["harness_files_sha256"] = digest.hexdigest()
+    return identity
+
+
 def resolve_resume_mode(args: argparse.Namespace,
                         resume: Optional[str]) -> str:
     """Mode de reprise effectif, explicite et contrôlé ici.
@@ -1632,17 +1669,24 @@ def main(argv=None) -> int:
                                    for d in details),
             "taxonomy": failure_taxonomy(details),
             "details": details}
+        # Étiquette = code réellement chargé, pas seulement le jeu
+        # figé (revue Ylan PR #11) ; bench_commit historique conservé
+        # comme commit des tâches/empreintes figées.
         eval_report["bench_commit"] = BENCH_COMMIT
+        eval_report["harness_identity"] = harness_identity(
+            args.eval_harness_dir)
         structural_keys = sorted({
             key for _task, result in raw_results + system_results
             for key in result if "structural" in key})
         eval_report["structural_indicator"] = {
+            "present_in_loaded_harness": bool(structural_keys),
             "present_in_frozen_harness": bool(structural_keys),
             "keys": structural_keys,
-            "note": ("the frozen 6df1784 harness exposes no "
-                     "structural indicator; none is invented here"
+            "note": ("the loaded harness exposes no structural "
+                     "indicator; none is invented here"
                      if not structural_keys else
-                     "structural keys exposed by the harness"),
+                     "structural keys exposed by the loaded "
+                     "harness (see harness_identity)"),
         }
         eval_report["v5_comparison"] = compare_to_v5(eval_report)
         report["eval"] = eval_report

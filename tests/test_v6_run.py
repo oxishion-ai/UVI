@@ -559,3 +559,25 @@ def test_checkpoint_merges_sha_real_training_state_format(tmp_path):
     with pytest.raises(ValueError):
         v6_run.checkpoint_merges_sha256(conflict)
     assert v6_run.checkpoint_merges_sha256({}) is None
+
+
+def test_harness_identity_reflects_loaded_code(tmp_path):
+    # Revue Ylan PR #11 : l'étiquette doit refléter le code chargé,
+    # pas seulement le commit du jeu figé.
+    harness_dir = tmp_path / "bench"
+    (harness_dir / "eval_v7").mkdir(parents=True)
+    (harness_dir / "eval_v7" / "harness.py").write_text(
+        "# harnais corrigé\n", encoding="utf-8")
+    (harness_dir / "eval_v7" / "constrained.py").write_text(
+        "# contraint\n", encoding="utf-8")
+    identity = v6_run.harness_identity(str(harness_dir))
+    assert identity["bench_tasks_commit"] == v6_run.BENCH_COMMIT
+    assert identity["harness_dir"] == str(harness_dir)
+    assert identity["harness_git_head"] is None  # pas un checkout git
+    assert len(identity["harness_files_sha256"]) == 64
+    # Modifier le code chargé change l'empreinte rapportée.
+    (harness_dir / "eval_v7" / "harness.py").write_text(
+        "# autre code\n", encoding="utf-8")
+    assert v6_run.harness_identity(
+        str(harness_dir))["harness_files_sha256"] != \
+        identity["harness_files_sha256"]
