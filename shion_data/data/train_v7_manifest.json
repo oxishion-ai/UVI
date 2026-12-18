@@ -71,6 +71,7 @@
     "method": "reject candidate if prompt_sha256 in eval prompt hashes or expected_output_sha256 in eval expected-output hashes (proxy for private reference code/trace overlap)",
     "prompt_overlap": 0,
     "expected_output_overlap": 0,
-    "statement": "hash-disjoint from PR #3 eval set: 0 prompt overlaps and 0 expected-output overlaps among accepted examples"
+    "statement": "hash-disjoint from PR #3 eval set: 0 prompt overlaps and 0 expected-output overlaps among accepted examples",
+    "hash_filtering_limits": "exact-hash filtering only: it does not prove generator-family separation; structurally identical programs after name/literal neutralisation can exist on both sides. Reserve whole generator families for any generalisation confirmation (Ylan PR #5 review)."
   }
 }

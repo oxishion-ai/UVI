@@ -61,14 +61,27 @@ tout candidat dont le `prompt_sha256` OU le
 de référence de l'évaluation, dont les réponses sont privées.
 Résultat vérifié : recouvrement consignes = 0, recouvrement traces = 0.
 
+Limite : ce filtrage par empreintes exactes ne prouve pas une
+séparation des familles de générateurs (programmes structurellement
+identiques après neutralisation des noms/littéraux possibles des deux
+côtés, revue Ylan PR #5). Réserver des familles entières pour toute
+confirmation de généralisation.
+
+Limite honnête : ce filtrage par empreintes exactes rejette les
+recouvrements identiques (consigne/trace), mais ne prouve pas une
+séparation sémantique — un scénario quasi identique avec d'autres
+valeurs passerait. Des familles de générateurs/scénarios entières
+doivent être réservées (jamais entraînées) pour confirmer la
+généralisation sur un jeu inédit.
+
 ## Régénérer
 
-Depuis la racine du dépôt (le chemin du jeu d'évaluation public
-est nécessaire pour la disjonction) :
+Depuis la racine du dépôt (les empreintes publiques d'évaluation
+commitées dans `data/eval_digests.json` sont utilisées par défaut ;
+`--eval-tasks <tasks_public.jsonl>` relit la PR #3 directement) :
 
 ```bash
-python3 -m shion_data.synthetic \
-    --eval-tasks ../UVI-eval-v7/eval_v7/tasks_public.jsonl
+python3 -m shion_data.synthetic
 ```
 
 Cela réécrit `data/train_v7.jsonl`,

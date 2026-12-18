@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
+import hashlib
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -47,6 +49,40 @@ def run(args: list[str]) -> int:
     return subprocess.run([sys.executable, *args], cwd=ROOT, env=env, check=False).returncode
 
 
+def regenerate_shion_data() -> int:
+    """Régénère le jeu synthétique Track B et vérifie son empreinte publiée.
+
+    Étape CI demandée par la revue Ylan PR #5 : sans elle, le JSONL
+    généré (non commité) est absent en CI et le test manifeste/JSONL est
+    ignoré. Régénération dans un dossier temporaire avec les empreintes
+    publiques d'évaluation commitées (aucun checkout PR #3 requis),
+    comparaison du SHA-256 à l'empreinte publiée, puis installation du
+    JSONL régénéré (ignoré par git) pour que la suite le vérifie.
+    Absent de ce checkout : étape sautée.
+    """
+    data_dir = ROOT / "shion_data" / "data"
+    manifest_path = data_dir / "train_v7_manifest.json"
+    if not (ROOT / "shion_data" / "synthetic.py").is_file() \
+            or not manifest_path.is_file():
+        return 0
+    published = json.loads(manifest_path.read_text(encoding="utf-8"))
+    with tempfile.TemporaryDirectory(prefix="uvi-shion-data-") as tmp:
+        status = run(["-m", "shion_data.synthetic", "--out-dir", tmp])
+        if status:
+            return status
+        regenerated = Path(tmp) / "data" / "train_v7.jsonl"
+        digest = hashlib.sha256(regenerated.read_bytes()).hexdigest()
+        if digest != published.get("file_sha256"):
+            print("Empreinte du jeu synthétique régénéré différente de "
+                  f"l'empreinte publiée : {digest} != "
+                  f"{published.get('file_sha256')}", file=sys.stderr)
+            return 1
+        print(f"Jeu synthétique régénéré conforme à l'empreinte publiée "
+              f"({digest}).", flush=True)
+        (data_dir / "train_v7.jsonl").write_bytes(regenerated.read_bytes())
+    return 0
+
+
 def main(argv=None) -> int:
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--benchmark", metavar="N", type=int,
@@ -54,6 +90,9 @@ def main(argv=None) -> int:
     args = cli.parse_args(argv)
     if args.benchmark is not None and args.benchmark < 3:
         cli.error("--benchmark doit être au moins égal à 3")
+    status = regenerate_shion_data()
+    if status:
+        return status
     with tempfile.TemporaryDirectory(prefix="uvi-check-") as tmp:
         report = Path(tmp) / "tests.xml"
         status = run(["-m", "pytest", "-q", "-rx", "-p", "no:cacheprovider",

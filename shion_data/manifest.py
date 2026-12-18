@@ -8,19 +8,26 @@ l'allowlist compatible GPLv3 ci-dessous. Tout le reste — licence
 inconnue, absente, NC, ND, ou « par fichier » non filtrée — est bloqué
 pour l'entraînement jusqu'à décision explicite d'Axel.
 
-Allowlist (licence -> statut attendu) :
+Politique d'Axel (18 déc. 2026) — sources autorisées UNIQUEMENT :
+synthétique vérifié, fichiers d'Axel lui-même, licences permissives
+(domaine public / CC0 / MIT / Apache-2.0 / BSD) ou GPLv3.
   - domaine public / CC0 / MIT / Apache-2.0 / BSD / GPL-3.0 (licence du
-    projet) / PSF (permissive, type BSD) : ``allowed`` (PSF et Licence
-    Ouverte exigent la conservation des notices : voir ci-dessous).
-  - CC-BY, Licence Ouverte (Etalab), PSF : ``allowed_with_attribution``
-    (attribution_required doit être vrai).
-  - CC-BY-SA : copyleft share-alike. Toléré comme
-    ``allowed_with_attribution`` mais émet toujours un avertissement :
-    les obligations share-alike sur un corpus d'entraînement doivent
-    être tranchées avant récupération/entraînement.
+    projet) : ``allowed``.
+  - CC-BY-SA : EXCLUE par Axel (contraintes share-alike sur les poids
+    de Shion) : ``blocked``, jamais entraînable.
+  - CC-BY, Licence Ouverte (Etalab), PSF et toute autre licence à
+    attribution hors liste ci-dessus : ``blocked`` également.
   - NC / ND (toute variante CC), licence inconnue ou absente, licences
     « par fichier » non filtrées : bloquées pour l'entraînement
     (``blocked`` ou ``unknown`` ; jamais ``allowed*``).
+
+Provenance du corpus historique (déclaration d'Axel, 18 déc. 2026) :
+``shion/corpus/*.txt`` = textes et exemples écrits par Axel pour UVI /
+générés lors des premiers tests, donc son matériel, sous GPLv3 du
+dépôt. MAIS Axel interdit de l'entraîner (modèle ET tokenizer) : il
+contient les anciennes faiblesses et motifs dépassés d'UVI et
+réapprendrait ces erreurs à Shion. Statut d'usage :
+``deprecated_do_not_train`` — jamais entraînable malgré la licence.
 
 Schéma d'une entrée (voir REQUIRED_FIELDS) :
   id, title, source_type (synthetic|in_repo|external_candidate), url
@@ -29,7 +36,9 @@ Schéma d'une entrée (voir REQUIRED_FIELDS) :
   attribution_required (bool), language, approx_size (octets int pour
   les sources locales, chaîne d'estimation pour les candidates),
   sha256 (optionnel, absent/null pour les candidates non récupérées),
-  retrieved (bool), notes.
+  retrieved (bool), notes, usage_status (optionnel :
+  trainable|deprecated_do_not_train|blocked ; absent = déduit de la
+  licence).
 
 Usage CLI :
   python -m shion_data.manifest validate shion_data/corpus_manifest.json
@@ -47,6 +56,7 @@ from typing import Any, Dict, List, Tuple
 
 SOURCE_TYPES = {"synthetic", "in_repo", "external_candidate"}
 LICENSE_STATUSES = {"allowed", "allowed_with_attribution", "blocked", "unknown"}
+USAGE_STATUSES = {"trainable", "deprecated_do_not_train", "blocked"}
 REQUIRED_FIELDS = (
     "id", "title", "source_type", "url", "license", "license_status",
     "attribution_required", "language", "approx_size", "retrieved", "notes",
@@ -59,7 +69,7 @@ def _norm_license(license_str: str) -> str:
 
 
 def classify_license(license_str: Any) -> str:
-    """Classe une licence : allowed / attribution / copyleft_sa / blocked / unknown.
+    """Classe une licence : allowed / blocked / unknown (politique Axel).
 
     L'ordre des tests compte : CC-BY-SA avant CC-BY, NC/ND avant tout
     le reste des variantes CC.
@@ -75,14 +85,17 @@ def classify_license(license_str: Any) -> str:
     if re.search(r"(^|-)nc(-|$)|noncommercial|non-commercial", lic) or \
             re.search(r"(^|-)nd(-|$)|noderivatives|no-derivatives", lic):
         return "blocked"
+    # CC-BY-SA exclue par Axel (share-alike sur les poids) ; CC-BY,
+    # Licence Ouverte et PSF sont hors de sa liste de sources
+    # autorisées : bloquées aussi, pas seulement signalées.
     if "cc-by-sa" in lic or "cc-by-sharealike" in lic or "share-alike" in lic:
-        return "copyleft_sa"
-    if lic.startswith("cc-by") or lic in {"cc-by-4.0", "cc-by-3.0"}:
-        return "attribution"
+        return "blocked"
+    if lic.startswith("cc-by"):
+        return "blocked"
     if "licence-ouverte" in lic or "open-licence" in lic or "etalab" in lic:
-        return "attribution"
+        return "blocked"
     if lic.startswith("psf") or "python-software-foundation" in lic:
-        return "attribution"
+        return "blocked"
     if "public-domain" in lic or lic.startswith("cc0") or lic == "mit" \
             or lic.startswith("mit-") or lic.startswith("apache-2") \
             or lic.startswith("bsd") or lic.startswith("gpl-3") \
@@ -92,10 +105,14 @@ def classify_license(license_str: Any) -> str:
 
 
 def is_trainable(entry: Dict[str, Any]) -> bool:
-    """Vrai seulement si licence allowlistée ET source déjà récupérée."""
+    """Vrai seulement si licence autorisée, source récupérée, et usage
+    non déprécié/bloqué (le corpus historique d'Axel est GPLv3 mais
+    deprecated_do_not_train : jamais entraînable)."""
+    if entry.get("usage_status") in {"deprecated_do_not_train", "blocked"}:
+        return False
     return bool(entry.get("retrieved")) and \
-        entry.get("license_status") in {"allowed", "allowed_with_attribution"} and \
-        classify_license(entry.get("license")) in {"allowed", "attribution", "copyleft_sa"}
+        entry.get("license_status") == "allowed" and \
+        classify_license(entry.get("license")) == "allowed"
 
 
 def validate_manifest(data: Any) -> Tuple[List[str], List[str]]:
@@ -137,6 +154,10 @@ def validate_manifest(data: Any) -> Tuple[List[str], List[str]]:
         if entry.get("source_type") not in SOURCE_TYPES:
             errors.append("%s: source_type %r hors %s"
                           % (where, entry.get("source_type"), sorted(SOURCE_TYPES)))
+        usage = entry.get("usage_status")
+        if usage is not None and usage not in USAGE_STATUSES:
+            errors.append("%s: usage_status %r hors %s"
+                          % (where, usage, sorted(USAGE_STATUSES)))
         status = entry.get("license_status")
         if status not in LICENSE_STATUSES:
             errors.append("%s: license_status %r hors %s"
@@ -170,8 +191,10 @@ def validate_manifest(data: Any) -> Tuple[List[str], List[str]]:
         cls = classify_license(entry.get("license"))
         if cls == "blocked":
             if status != "blocked":
-                errors.append("%s: licence %r (NC/ND) doit être 'blocked', "
-                              "pas %r" % (where, entry.get("license"), status))
+                errors.append("%s: licence %r exclue par la politique "
+                              "d'Axel (CC-BY-SA/CC-BY/NC/ND/…) : doit être "
+                              "'blocked', pas %r"
+                              % (where, entry.get("license"), status))
         elif cls == "unknown":
             if status in {"allowed", "allowed_with_attribution"}:
                 errors.append("%s: licence %r inconnue/non filtrée : statut "
@@ -182,26 +205,6 @@ def validate_manifest(data: Any) -> Tuple[List[str], List[str]]:
                                 "bloquée pour l'entraînement jusqu'à "
                                 "confirmation d'origine/licence"
                                 % (where, entry.get("license")))
-        elif cls == "copyleft_sa":
-            warnings.append("%s: licence %r copyleft share-alike (CC-BY-SA) : "
-                            "obligations d'attribution + partage à l'identique "
-                            "à trancher avant récupération/entraînement"
-                            % (where, entry.get("license")))
-            if status not in {"allowed_with_attribution", "blocked"}:
-                errors.append("%s: licence CC-BY-SA %r : statut attendu "
-                              "'allowed_with_attribution' (ou 'blocked'), pas %r"
-                              % (where, entry.get("license"), status))
-            if status == "allowed_with_attribution" \
-                    and entry.get("attribution_required") is not True:
-                errors.append("%s: CC-BY-SA exige attribution_required=true" % where)
-        elif cls == "attribution":
-            if status != "allowed_with_attribution":
-                errors.append("%s: licence %r exige le statut "
-                              "'allowed_with_attribution', pas %r"
-                              % (where, entry.get("license"), status))
-            if entry.get("attribution_required") is not True:
-                errors.append("%s: licence %r exige attribution_required=true"
-                              % (where, entry.get("license")))
         elif cls == "allowed":
             if status != "allowed":
                 errors.append("%s: licence allowlistée %r : statut attendu "
