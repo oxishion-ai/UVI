@@ -16,11 +16,17 @@ Toutes les fonctions sont indépendantes du dtype (float32 en usage normal,
 float64 dans le gradient-check pour ne pas confondre une vraie erreur
 analytique avec du simple bruit d'arrondi float32).
 
-Forme des séquences : (T, d_model) -- UNE séquence à la fois, sans axe de
-batch. Le "micro-batching" de train.py empile les gradients de plusieurs
-séquences par accumulation plutôt que par un axe supplémentaire ; voir sa
-docstring pour pourquoi (c'est le mécanisme qui permet de tenir dans une
-RAM minuscule, cf. spécification "Zero-Budget").
+Forme des séquences : (T, d_model) -- UNE séquence à la fois (chemin
+historique, utilisé par l'inférence et par défaut à l'entraînement), ou
+(B, T, d_model) avec un axe de batch explicite (Track B, lot vitesse :
+train.py --batch-size, défaut 1 = chemin historique inchangé). Le chemin
+batché calcule EXACTEMENT la moyenne des pertes/gradients par séquence
+(perte normalisée par B*T, masque de fenêtre et positions RoPE identiques
+pour chaque ligne du lot) ; il ne change que la forme des matmuls, qui
+deviennent assez grands pour saturer BLAS au lieu d'enchaîner de petits
+produits (T=128) un par un. L'accumulation de gradients de train.py reste
+disponible par-dessus : un pas d'optimiseur moyenne alors
+batch_size * grad_accum_steps séquences.
 """
 
 from __future__ import annotations
@@ -66,7 +72,9 @@ def rmsnorm_forward(x: np.ndarray, gain: np.ndarray, eps: float) -> Tuple[np.nda
 def rmsnorm_backward(dout: np.ndarray, cache: tuple):
     n, rms, gain = cache
     d = n.shape[-1]
-    dgain = (dout * n).sum(axis=0)
+    # Somme sur tous les axes sauf le dernier : (T, d) historique comme
+    # (B, T, d) batché donnent le même dgain (somme des contributions).
+    dgain = (dout * n).sum(axis=tuple(range(dout.ndim - 1)))
     dn = dout * gain
     dx = (dn - n * (dn * n).mean(axis=-1, keepdims=True)) / rms
     return dx, dgain
@@ -97,20 +105,23 @@ def rope_cos_sin(positions, head_dim: int, theta: float, dtype):
 
 
 def apply_rope(x, cos, sin):
-    """Tourne les paires (x[..., 2i], x[..., 2i+1]) de x (T, head_dim)."""
-    x1, x2 = x[:, 0::2], x[:, 1::2]
+    """Tourne les paires (x[..., 2i], x[..., 2i+1]) de x (..., T, head_dim).
+
+    cos/sin (T, head_dim/2) se diffusent (broadcast) sur les axes de tête
+    éventuels (batch, têtes) : mêmes positions absolues pour chaque ligne."""
+    x1, x2 = x[..., 0::2], x[..., 1::2]
     out = np.empty_like(x)
-    out[:, 0::2] = x1 * cos - x2 * sin
-    out[:, 1::2] = x1 * sin + x2 * cos
+    out[..., 0::2] = x1 * cos - x2 * sin
+    out[..., 1::2] = x1 * sin + x2 * cos
     return out
 
 
 def apply_rope_backward(dout, cos, sin):
     """Transposée de la rotation (rotation inverse) : gradient de apply_rope."""
-    d1, d2 = dout[:, 0::2], dout[:, 1::2]
+    d1, d2 = dout[..., 0::2], dout[..., 1::2]
     dx = np.empty_like(dout)
-    dx[:, 0::2] = d1 * cos + d2 * sin
-    dx[:, 1::2] = -d1 * sin + d2 * cos
+    dx[..., 0::2] = d1 * cos + d2 * sin
+    dx[..., 1::2] = -d1 * sin + d2 * cos
     return dx
 
 
@@ -124,8 +135,94 @@ def _causal_window_mask(T: int, window: int) -> np.ndarray:
     return (cols <= rows) & (cols > rows - window)
 
 
+def _attention_forward_batched(x_norm, Wq, Wk, Wv, Wo, n_head: int,
+                               window: int, rope_theta=None,
+                               pos_offset: int = 0):
+    """Attention batchée : x_norm (B, T, d) -> (B, T, d).
+
+    Même calcul que attention_forward appliqué ligne par ligne : masque
+    causal/fenêtre (T, T) et positions RoPE partagés par tout le lot,
+    aucune interaction entre lignes. Les têtes deviennent un axe de
+    matmul batché (B, n_head, T, T) au lieu d'une boucle Python sur les
+    têtes, et les projections voient B*T lignes d'un coup."""
+    B, T, d = x_norm.shape
+    Dh = d // n_head
+    Q, K, V = x_norm @ Wq, x_norm @ Wk, x_norm @ Wv
+    mask = _causal_window_mask(T, window)
+    # float() Python, PAS np.float64 : sous NumPy 2 (NEP 50) un scalaire
+    # np.float64 promeut scores/P/O en float64, et tout le réseau suit
+    # (mesuré : lot 2x plus lent). Le chemin historique échappe à la
+    # contamination car O y est pré-alloué au dtype d'entrée ; ici le
+    # scalaire Python garde le dtype des activations (float32 en prod,
+    # float64 dans le gradient-check, valeur identique dans les deux).
+    scale = float(1.0 / np.sqrt(Dh))
+
+    cos = sin = None
+    if rope_theta is not None:
+        cos, sin = rope_cos_sin(
+            np.arange(pos_offset, pos_offset + T), Dh, rope_theta, Q.dtype)
+
+    def heads(X):
+        return X.reshape(B, T, n_head, Dh).transpose(0, 2, 1, 3)
+
+    Qh, Kh, Vh = heads(Q), heads(K), heads(V)
+    if cos is not None:
+        Qh = apply_rope(Qh, cos, sin)
+        Kh = apply_rope(Kh, cos, sin)
+    scores = np.where(mask, (Qh @ Kh.transpose(0, 1, 3, 2)) * scale, NEG_INF)
+    scores = scores - scores.max(axis=-1, keepdims=True)
+    expo = np.exp(scores) * mask  # positions masquées EXACTEMENT à zéro
+    expo /= expo.sum(axis=-1, keepdims=True)
+    P = expo
+    O = (P @ Vh).transpose(0, 2, 1, 3).reshape(B, T, d)
+
+    attn_out = O @ Wo
+    cache = (x_norm, Q, K, V, O, P, mask, Dh, n_head, Wq, Wk, Wv, Wo, cos, sin)
+    return attn_out, cache
+
+
+def _attention_backward_batched(dattn_out, cache):
+    x_norm, Q, K, V, O, P, mask, Dh, n_head, Wq, Wk, Wv, Wo, cos, sin = cache
+    B, T, d = x_norm.shape
+    dO = dattn_out @ Wo.T
+    dWo = O.reshape(B * T, d).T @ dattn_out.reshape(B * T, d)
+    scale = float(1.0 / np.sqrt(Dh))  # cf. forward batché : pas de promotion f64
+
+    def heads(X):
+        return X.reshape(B, T, n_head, Dh).transpose(0, 2, 1, 3)
+
+    def unheads(Xh):
+        return Xh.transpose(0, 2, 1, 3).reshape(B, T, d)
+
+    Qh, Kh, Vh, dOh = heads(Q), heads(K), heads(V), heads(dO)
+    if cos is not None:
+        Qh = apply_rope(Qh, cos, sin)
+        Kh = apply_rope(Kh, cos, sin)
+    dP = dOh @ Vh.transpose(0, 1, 3, 2)
+    dVh = P.transpose(0, 1, 3, 2) @ dOh
+    row_dot = (P * dP).sum(axis=-1, keepdims=True)
+    dscores = P * (dP - row_dot) * mask
+    dQh = (dscores @ Kh) * scale
+    dKh = (dscores.transpose(0, 1, 3, 2) @ Qh) * scale
+    if cos is not None:
+        dQh = apply_rope_backward(dQh, cos, sin)
+        dKh = apply_rope_backward(dKh, cos, sin)
+    dQ, dK, dV = unheads(dQh), unheads(dKh), unheads(dVh)
+
+    flat_x = x_norm.reshape(B * T, d)
+    dWq = flat_x.T @ dQ.reshape(B * T, d)
+    dWk = flat_x.T @ dK.reshape(B * T, d)
+    dWv = flat_x.T @ dV.reshape(B * T, d)
+    dx_norm = dQ @ Wq.T + dK @ Wk.T + dV @ Wv.T
+    return dx_norm, dWq, dWk, dWv, dWo
+
+
 def attention_forward(x_norm, Wq, Wk, Wv, Wo, n_head: int, window: int,
                       rope_theta=None, pos_offset: int = 0):
+    if x_norm.ndim == 3:
+        return _attention_forward_batched(
+            x_norm, Wq, Wk, Wv, Wo, n_head, window,
+            rope_theta=rope_theta, pos_offset=pos_offset)
     T, d = x_norm.shape
     Dh = d // n_head
     Q, K, V = x_norm @ Wq, x_norm @ Wk, x_norm @ Wv
@@ -162,6 +259,8 @@ def attention_forward(x_norm, Wq, Wk, Wv, Wo, n_head: int, window: int,
 
 
 def attention_backward(dattn_out, cache):
+    if cache[0].ndim == 3:
+        return _attention_backward_batched(dattn_out, cache)
     x_norm, Q, K, V, O, P_heads, mask, Dh, n_head, Wq, Wk, Wv, Wo, cos, sin = cache
     dO = dattn_out @ Wo.T
     dWo = O.T @ dattn_out
@@ -206,24 +305,33 @@ def sigmoid(x):
 def mlp_forward(x_norm, Win, Wout):
     d_ff = Win.shape[1] // 2
     u = x_norm @ Win
-    gate, up = u[:, :d_ff], u[:, d_ff:]
+    gate, up = u[..., :d_ff], u[..., d_ff:]
     s = sigmoid(gate)
     silu_gate = gate * s
     act = silu_gate * up
     out = act @ Wout
-    cache = (x_norm, gate, up, s, silu_gate, act, Win, Wout, d_ff)
+    # silu_gate/act ne sont PAS cachés : recalculés au backward depuis
+    # gate/s/up (mêmes opérations, valeurs identiques) -- deux tenseurs
+    # (..., d_ff) de moins par couche en mémoire d'activations, ce qui
+    # compte dès que le lot grandit.
+    cache = (x_norm, gate, up, s, Win, Wout, d_ff)
     return out, cache
 
 
 def mlp_backward(dout, cache):
-    x_norm, gate, up, s, silu_gate, act, Win, Wout, d_ff = cache
+    x_norm, gate, up, s, Win, Wout, d_ff = cache
+    silu_gate = gate * s
+    act = silu_gate * up
     dact = dout @ Wout.T
-    dWout = act.T @ dout
+    # Réduction sur (B*T) lignes : reshape(-1, d) vaut l'identité sur le
+    # chemin historique (T, d) et empile le lot sinon -- dW est la somme
+    # des contributions de chaque séquence, comme l'accumulation manuelle.
+    dWout = act.reshape(-1, act.shape[-1]).T @ dout.reshape(-1, dout.shape[-1])
     dup = dact * silu_gate
     dsilu_gate = dact * up
     dgate = dsilu_gate * (s + gate * s * (1.0 - s))  # d(silu)/dx = s + x*s*(1-s)
     du = np.concatenate([dgate, dup], axis=-1)
-    dWin = x_norm.T @ du
+    dWin = x_norm.reshape(-1, x_norm.shape[-1]).T @ du.reshape(-1, du.shape[-1])
     dx_norm = du @ Win.T
     return dx_norm, dWin, dWout
 
@@ -292,10 +400,15 @@ def init_params(config, rng: np.random.Generator) -> Dict[str, np.ndarray]:
 
 
 def forward_logits(params, config, token_ids: np.ndarray):
-    """token_ids: (T,) int. Retourne logits (T, vocab_size) et un cache
+    """token_ids: (T,) int (une séquence, historique) ou (B, T) int (lot).
+    Retourne logits (T, vocab_size) ou (B, T, vocab_size) et un cache
     pour backward_loss. Utilisé tel quel par train.py (avec cible) et,
     sans la partie perte, par engine.py (génération -- voir sa propre
     boucle qui n'a besoin que du dernier pas de temps)."""
+    if token_ids.ndim not in (1, 2):
+        raise ValueError(
+            "token_ids doit être (T,) ou (B, T), reçu forme %r"
+            % (token_ids.shape,))
     embed = params["embed"]
     x = embed[token_ids]
     block_caches = []
@@ -311,15 +424,23 @@ def forward_logits(params, config, token_ids: np.ndarray):
 
 
 def cross_entropy_loss(logits: np.ndarray, targets: np.ndarray):
+    """Perte moyenne par jeton : normalisée par T pour (T, vocab), par
+    B*T pour (B, T, vocab) -- donc exactement la moyenne des pertes par
+    séquence (chaque séquence du lot a même longueur T), et de même pour
+    le gradient. C'est ce qui rend le lot équivalent à l'accumulation
+    manuelle de gradients moyennés de train.py."""
     shifted = logits - logits.max(axis=-1, keepdims=True)
     exp = np.exp(shifted)
     probs = exp / exp.sum(axis=-1, keepdims=True)
-    T = logits.shape[0]
-    nll = -np.log(np.clip(probs[np.arange(T), targets], 1e-12, None))
+    vocab = logits.shape[-1]
+    flat_probs = probs.reshape(-1, vocab)
+    n = flat_probs.shape[0]  # T, ou B*T en batché
+    flat_targets = targets.reshape(-1)
+    nll = -np.log(np.clip(flat_probs[np.arange(n), flat_targets], 1e-12, None))
     loss = nll.mean()
-    dlogits = probs.copy()
-    dlogits[np.arange(T), targets] -= 1.0
-    dlogits /= T
+    dlogits = probs  # réutilisé en place : probs n'est plus lu après nll
+    dlogits.reshape(-1, vocab)[np.arange(n), flat_targets] -= 1.0
+    dlogits /= n
     return loss, dlogits
 
 
@@ -328,7 +449,9 @@ def backward_loss(dlogits, cache, config):
     grads: Dict[str, np.ndarray] = {}
 
     dy_final = dlogits @ embed
-    d_embed_from_head = dlogits.T @ y_final
+    # Tête liée : réduction sur T lignes (historique) ou B*T (batché).
+    d_embed_from_head = (dlogits.reshape(-1, embed.shape[0]).T
+                         @ y_final.reshape(-1, embed.shape[1]))
 
     dx, grads["final_norm"] = rmsnorm_backward(dy_final, c_final_norm)
 
@@ -337,7 +460,8 @@ def backward_loss(dlogits, cache, config):
         grads.update(layer_grads)
 
     d_embed = np.zeros_like(embed)
-    _scatter_add(d_embed, token_ids, dx)  # gradient de l'embedding d'ENTRÉE (lookup)
+    _scatter_add(d_embed, token_ids.reshape(-1),
+                 dx.reshape(-1, embed.shape[1]))  # gradient de l'embedding d'ENTRÉE (lookup)
     d_embed += d_embed_from_head          # + gradient de la tête de sortie LIÉE
     grads["embed"] = d_embed
     return grads

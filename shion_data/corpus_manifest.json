@@ -191,10 +191,10 @@
       "license_status": "allowed",
       "attribution_required": false,
       "language": "fr+uvi",
-      "approx_size": 8333904,
-      "sha256": "e2ab851ec1a69ffb70c8775bdbb77fb9c740f98c2435976fb6984755d1a4fb1d",
+      "approx_size": 34929114,
+      "sha256": "8a7e9c2d705c21ec288310badfebf7b9f7dfc42e9e3d652067160616002b540d",
       "retrieved": true,
-      "notes": "Généré dans le dépôt par shion_data/synthetic.py (4000 exemples, training-only, disjoint du jeu d'évaluation v7 PR #3 ; voir data/train_v7_manifest.json). Licence du projet (GPLv3). Régénérable depuis le générateur et sa seed."
+      "notes": "Généré dans le dépôt par shion_data/synthetic.py v2 (16000 exemples, 82 sous-catégories, graine 20261220, training-only, disjoint du jeu d'évaluation v7 PR #3 ; voir data/train_v7_manifest.json). Licence du projet (GPLv3). Régénérable byte pour byte depuis le générateur et sa graine ; le JSONL n'est pas commité."
     },
     {
       "id": "ext-gutenberg-fr",

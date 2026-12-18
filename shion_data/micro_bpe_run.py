@@ -1,9 +1,9 @@
 """Run Micro RoPE+BPE sur données synthétiques uniquement (Track B).
 
 Mesure honnête, bornée CPU, du câblage BPE de bout en bout :
-  1. régénération déterministe du dataset synthétique v7 (graine PR #5,
+  1. régénération déterministe du dataset synthétique v7 v2 (graine 20261220, 16 000 exemples,
      disjonction éval PR #3 par empreintes si le fichier public est là) ;
-  2. partage train/val disjoint par enregistrement (90/10) ;
+  2. partage train/val disjoint par enregistrement (--val-fraction) ;
   3. fusions BPE apprises sur les enregistrements d'ENTRAÎNEMENT
      synthétiques uniquement — le corpus historique
      shion/corpus/*.txt (provenance inconnue) n'est ni entraîné ni même
@@ -40,6 +40,11 @@ SAMPLE_PROMPTS = [
     "puis affiche `compteur`.",
     "Explique ce programme UVI v7 :\n```uvi\n@UVI\n@SYNTAX INDENT\n"
     "x = 3\n! x * 2\n```",
+    # Consignes inédites (jamais dans le synthétique ni l'éval PR #3).
+    "Écris un programme UVI qui affiche la somme des multiples de 3 "
+    "strictement inférieurs à 30.",
+    "Écris un programme UVI qui compte les lettres `a` dans le mot "
+    "`banane` et affiche le total.",
 ]
 
 
@@ -57,13 +62,21 @@ def main(argv=None) -> int:
                         help="micro-pas (défaut 120, ~25 min CPU Micro)")
     parser.add_argument("--seq-len", type=int, default=96)
     parser.add_argument("--grad-accum", type=int, default=4)
+    parser.add_argument("--batch-size", type=int, default=1,
+                        help="séquences par micro-lot batché (défaut 1)")
+    parser.add_argument("--val-fraction", type=float, default=0.1)
+    parser.add_argument("--log-every", type=int, default=10)
+    parser.add_argument("--save-every", type=int, default=0)
+    parser.add_argument("--reuse-dataset", action="store_true",
+                        help="réutilise le JSONL existant (empreinte "
+                             "rapportée ; régénération par défaut)")
     parser.add_argument("--lr", type=float, default=1e-3)
     parser.add_argument("--warmup-steps", type=int, default=3,
                         help="pas d'optimiseur de warmup")
     parser.add_argument("--vocab-size", type=int, default=2048)
     parser.add_argument("--max-bpe-chars", type=int, default=250_000)
     parser.add_argument("--seed", type=int, default=0)
-    parser.add_argument("--dataset-seed", type=int, default=20261219)
+    parser.add_argument("--dataset-seed", type=int, default=20261220)
     parser.add_argument("--dataset", default=os.path.join(
         HERE, "data", "train_v7.jsonl"))
     parser.add_argument("--merges-out", default=os.path.join(
@@ -95,11 +108,15 @@ def main(argv=None) -> int:
 
     # 1-2. Dataset régénéré + partage disjoint.
     t0 = time.time()
-    records = regenerate_synthetic_dataset(
-        args.dataset, seed=args.dataset_seed,
-        eval_tasks_path=args.eval_tasks or None)
+    if args.reuse_dataset and os.path.isfile(args.dataset):
+        from shion.train import load_synthetic_jsonl
+        records = load_synthetic_jsonl(args.dataset)
+    else:
+        records = regenerate_synthetic_dataset(
+            args.dataset, seed=args.dataset_seed,
+            eval_tasks_path=args.eval_tasks or None)
     train_records, val_records = split_records(
-        records, val_fraction=0.1, seed=args.seed)
+        records, val_fraction=args.val_fraction, seed=args.seed)
     report["phases"]["dataset"] = {
         "records": len(records),
         "train_records": len(train_records),
@@ -144,20 +161,31 @@ def main(argv=None) -> int:
     cfg = replace(MICRO, name="shion-micro-rope-bpe", use_rope=True)
     if not args.skip_train:
         t0 = time.time()
+        history = []
         summary = train(
             cfg, None, args.out, steps=args.steps, seq_len=args.seq_len,
-            grad_accum_steps=args.grad_accum, lr=args.lr, seed=args.seed,
-            log_every=10, warmup_steps=args.warmup_steps,
-            min_lr_ratio=0.1, max_grad_norm=1.0, val_fraction=0.1,
-            val_batches=4, tokenizer_kind="bpe",
-            merges_path=args.merges_out, dataset_jsonl=args.dataset)
+            grad_accum_steps=args.grad_accum, batch_size=args.batch_size,
+            lr=args.lr, seed=args.seed,
+            log_every=args.log_every, warmup_steps=args.warmup_steps,
+            save_every=args.save_every or None,
+            min_lr_ratio=0.1, max_grad_norm=1.0,
+            val_fraction=args.val_fraction,
+            val_batches=16, tokenizer_kind="bpe",
+            merges_path=args.merges_out, dataset_jsonl=args.dataset,
+            history=history)
         report["phases"]["train"] = {
             "summary": summary,
             "params": None,  # rempli ci-dessous depuis la config effective
-            "tokens_seen": args.steps * args.seq_len,
+            "tokens_seen": args.steps * args.batch_size * args.seq_len,
+            "batch_size": args.batch_size,
+            "history": history,
             "optimizer_steps": -(-args.steps // args.grad_accum),
             "seconds": round(time.time() - t0, 2),
         }
+    if "seconds" in report["phases"].get("train", {}):
+        tr = report["phases"]["train"]
+        tr["tokens_per_second"] = round(
+            tr["tokens_seen"] / tr["seconds"], 1) if tr["seconds"] else None
     meta = load_meta(args.out)
     eff_cfg = config_from_meta(meta)
     report["phases"].setdefault("train", {})["params"] = eff_cfg.param_count()
@@ -216,6 +244,8 @@ def main(argv=None) -> int:
             "subset_n": len(subset),
             "per_category": args.eval_per_category,
             "passed": eval_report["passed"],
+            "parse_valid": sum(1 for r in eval_report["results"]
+                               if r.get("parse")),
             "fully_verified": eval_report["fully_verified"],
             "by_category": eval_report["by_category"],
             "duration_s": eval_report["duration_s"],

@@ -9,14 +9,15 @@ eval-only).
 ## Pièces
 
 1. **Données synthétiques UVI v7** — `synthetic.py` génère
-   `data/train_v7.jsonl` (4 000 exemples, graine 20261219 ; fichier généré
-   de 8,3 Mo non commité, régénérable byte pour byte, empreinte au manifeste) en grammaire
+   `data/train_v7.jsonl` (v2 : 16 000 exemples, 82 sous-catégories,
+   graine 20261220 ; fichier généré de 34,9 Mo non commité, régénérable
+   byte pour byte, empreinte SHA-256 au manifeste) en grammaire
    indentée v7, catégories complémentaires de l'évaluation
    (écrire/corriger/compléter/expliquer/proposer une édition). Chaque
    exemple est vérifié par exécution : parse sans nœud inconnu,
    tree-walker == VM == trace calculée indépendamment. Disjonction par
    empreintes vis-à-vis de la PR #3 : 0 recouvrement de consignes,
-   0 recouvrement de traces attendues (16 candidats rejetés sur ce
+   0 recouvrement de traces attendues (37 candidats rejetés sur ce
    critère pendant la génération). Carte de données : `README.md`,
    manifeste : `data/train_v7_manifest.json`.
 2. **Manifeste de corpus** — `corpus_manifest.json` + validateur
