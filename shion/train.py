@@ -27,9 +27,12 @@ correct et rapide plutôt que réimplémenté à la main.
 
 from __future__ import annotations
 
+import hashlib
+import json
+import math
 import os
 import time
-from typing import Dict, Iterator, Optional, Tuple
+from typing import Dict, Iterator, List, Optional, Tuple
 
 from .backend import GPU, to_numpy, xp as np
 
@@ -99,6 +102,128 @@ class OffloadedAdam:
 def _safe_name(name: str) -> str:
     return name.replace(".", "_")
 
+# --- Tokenizer BPE / données synthétiques (Track B) -------------------------
+#
+# Le chemin historique reste le tokenizer octet (vocab 260) sur texte
+# brut. Le chemin BPE est opt-in par la config (tokenizer="bpe") ou par
+# --tokenizer bpe : le vocabulaire vient alors des fusions, jamais d'un
+# nombre tapé à la main, et l'empreinte des fusions est déclarée dans le
+# checkpoint et l'état de reprise.
+
+def resolve_tokenizer(config: ShionConfig, tokenizer_kind: Optional[str] = None,
+                      merges_path: Optional[str] = None):
+    """Résout (config effective, encodeur, fusions|None).
+
+    - byte : vocab 260 obligatoire, comportement historique inchangé.
+    - bpe : `merges_path` obligatoire ; vocab_size = vocabulaire des
+      fusions ; l'empreinte des fusions entre dans la config effective
+      (donc dans meta.json et l'état de reprise)."""
+    from dataclasses import replace
+    kind = tokenizer_kind or getattr(config, "tokenizer", "byte")
+    if kind == "byte":
+        if merges_path:
+            raise ValueError("--merges n'a de sens qu'avec --tokenizer bpe.")
+        if config.vocab_size != tokenizer.VOCAB_SIZE:
+            raise ValueError(
+                "Tokenizer octet : vocab_size doit valoir %d, config=%d."
+                % (tokenizer.VOCAB_SIZE, config.vocab_size))
+        cfg = replace(config, tokenizer="byte", tokenizer_merges_sha256="")
+        return cfg, (lambda text: tokenizer.encode(
+            text, add_bos=True, add_eos=True)), None
+    if kind == "bpe":
+        if not merges_path:
+            raise ValueError(
+                "Tokenizer BPE : --merges <bpe_merges.json> est obligatoire "
+                "(le vocabulaire vient des fusions).")
+        from .bpe import ByteBPE
+        bpe = ByteBPE.load(merges_path)
+        cfg = replace(config, tokenizer="bpe", vocab_size=bpe.vocab_size,
+                      tokenizer_merges_sha256=bpe.merges_sha256())
+        return cfg, (lambda text: bpe.encode(
+            text, add_bos=True, add_eos=True)), bpe
+    raise ValueError("Tokenizer inconnu : %r (byte|bpe)." % kind)
+
+
+def format_record_text(record: dict) -> str:
+    """Format d'entraînement d'un enregistrement synthétique.
+
+    Même gabarit que l'inférence (engine.chat : "Q: ...\nR: ...") pour
+    que le modèle voie à l'entraînement exactement la structure qu'on
+    lui présentera en génération. Le system prompt, identique pour les
+    4 000 exemples, est exclu : il ne porterait aucun signal et
+    mangerait la fenêtre."""
+    user = assistant = ""
+    for message in record.get("messages", []):
+        if message.get("role") == "user":
+            user = message.get("content", "")
+        elif message.get("role") == "assistant":
+            assistant = message.get("content", "")
+    if not user or not assistant:
+        raise ValueError(
+            "Enregistrement sans user/assistant : %r" % record.get("id"))
+    return "Q: %s\nR: %s\n\n" % (user.strip(), assistant.strip())
+
+
+def load_synthetic_jsonl(path: str) -> List[dict]:
+    records = []
+    with open(path, "r", encoding="utf-8") as handle:
+        for line in handle:
+            if line.strip():
+                records.append(json.loads(line))
+    if not records:
+        raise ValueError("Dataset synthétique vide : %s" % path)
+    return records
+
+
+def regenerate_synthetic_dataset(path: str, seed: int = 20261219,
+                                 eval_tasks_path: Optional[str] = None
+                                 ) -> List[dict]:
+    """Régénère le JSONL synthétique v7 (déterministe, graine PR #5).
+
+    Import paresseux de shion_data : le cœur shion/ ne dépend pas du
+    pipeline de données, seul ce chemin explicite l'utilise. Si le
+    fichier public d'évaluation (PR #3) est fourni, la disjonction par
+    empreintes est réappliquée à la génération."""
+    from shion_data.synthetic import generate_dataset, load_eval_digests, \
+        write_jsonl
+    from pathlib import Path
+    prompt_hashes, output_hashes = set(), set()
+    if eval_tasks_path and os.path.isfile(eval_tasks_path):
+        prompt_hashes, output_hashes, _n = load_eval_digests(eval_tasks_path)
+    records, _stats = generate_dataset(
+        seed=seed, eval_prompt_hashes=prompt_hashes,
+        eval_output_hashes=output_hashes)
+    write_jsonl(records, Path(path))
+    return records
+
+
+def split_records(records: List[dict], val_fraction: float = 0.1,
+                  seed: int = 0):
+    """Partage train/val DISJOINT au niveau enregistrement.
+
+    Mélange déterministe par empreinte de l'id (stable d'un run à
+    l'autre, indépendant de l'ordre du fichier) : aucun exemple ne peut
+    se retrouver des deux côtés, contrairement à une tranche contiguë
+    d'un flux de jetons concaténés."""
+    if not 0.0 <= val_fraction < 1.0:
+        raise ValueError("val_fraction hors [0,1) : %r" % val_fraction)
+    ordered = sorted(
+        records,
+        key=lambda r: hashlib.sha256(
+            ("%d:%s" % (seed, r.get("id", ""))).encode("utf-8")
+        ).hexdigest())
+    n_val = int(round(len(ordered) * val_fraction))
+    if val_fraction > 0:
+        n_val = max(1, n_val)
+    return ordered[n_val:], ordered[:n_val]
+
+
+def encode_records(records: List[dict], encode) -> np.ndarray:
+    ids: List[int] = []
+    for record in records:
+        ids.extend(encode(format_record_text(record)))
+    return np.array(ids, dtype=np.int64)
+
 
 def iter_microbatches(corpus_ids: np.ndarray, seq_len: int, steps: int,
                        rng: np.random.Generator) -> Iterator[Tuple[np.ndarray, np.ndarray]]:
@@ -117,10 +242,95 @@ def zero_like_params(params: Dict[str, np.ndarray]) -> Dict[str, np.ndarray]:
     return {name: np.zeros_like(arr) for name, arr in params.items()}
 
 
+def lr_at_step(step: int, total_steps: int, base_lr: float,
+               warmup_steps: int = 0, min_lr_ratio: float = 0.1) -> float:
+    """Warmup linéaire puis décroissance cosinus vers base_lr*min_lr_ratio.
+
+    Adapté de get_lr() de karpathy/nanoGPT (MIT, Copyright (c) 2022
+    Andrej Karpathy) ; voir THIRD_PARTY_NOTICES.md.
+
+    `step` est le numéro du pas d'optimiseur (1-indexé). Sans warmup et
+    avec min_lr_ratio=1, on retrouve le LR constant historique."""
+    if total_steps <= 0:
+        return base_lr
+    if warmup_steps > 0 and step <= warmup_steps:
+        return base_lr * step / warmup_steps
+    progress = (step - warmup_steps) / max(1, total_steps - warmup_steps)
+    progress = min(1.0, max(0.0, progress))
+    cosine = 0.5 * (1.0 + math.cos(math.pi * progress))
+    return base_lr * (min_lr_ratio + (1.0 - min_lr_ratio) * cosine)
+
+
+def clip_grads(grads: Dict[str, np.ndarray], max_norm: float) -> float:
+    """Clippe la norme globale (tous tenseurs confondus) à max_norm.
+
+    Retourne la norme AVANT clipping (diagnostic). max_norm<=0 désactive."""
+    total = math.sqrt(sum(float((g.astype(np.float64) ** 2).sum()) for g in grads.values()))
+    if max_norm > 0 and total > max_norm:
+        scale = max_norm / total
+        for name in grads:
+            grads[name] = grads[name] * scale
+    return total
+
+
+def _evaluate_loss(params, config, corpus_ids, seq_len, batches, seed):
+    """Perte moyenne sur des fenêtres déterministes du corpus donné
+    (validation : aucun gradient, graine fixe pour comparer les pas)."""
+    rng = np.random.default_rng(seed)
+    losses = []
+    for ids, targets in iter_microbatches(corpus_ids, seq_len, batches, rng):
+        loss, _dlogits, _cache = forward_loss(params, config, ids, targets)
+        losses.append(float(loss))
+    return sum(losses) / len(losses)
+
+
+def _save_training_state(path, params, opt, step, config):
+    """État EXACT de reprise (paramètres FP32 + moments Adam + pas),
+    distinct du checkpoint quantifié de déploiement : reprendre depuis
+    l'INT4 perdrait la précision et l'état de l'optimiseur."""
+    import numpy as _np
+    arrays = {"step": _np.array([step]), "opt_t": _np.array([opt.t])}
+    for name, arr in params.items():
+        arrays["param::" + name] = to_numpy(arr).astype(_np.float32)
+        arrays["m::" + name] = to_numpy(opt.m[name]).astype(_np.float32)
+        arrays["v::" + name] = to_numpy(opt.v[name]).astype(_np.float32)
+    meta = {"name": config.name, "vocab_size": config.vocab_size,
+            "d_model": config.d_model, "n_layer": config.n_layer,
+            "use_rope": bool(getattr(config, "use_rope", False)),
+            "tokenizer": str(getattr(config, "tokenizer", "byte")),
+            "tokenizer_merges_sha256": str(
+                getattr(config, "tokenizer_merges_sha256", ""))}
+    arrays["meta_json"] = _np.array([json.dumps(meta)])
+    tmp = path + ".tmp.npz"
+    _np.savez(tmp, **arrays)
+    os.replace(tmp, path)
+
+
+def _load_training_state(path, params, opt, config) -> int:
+    import numpy as _np
+    with _np.load(path) as data:
+        meta = json.loads(str(data["meta_json"][0]))
+        for key in ("name", "vocab_size", "d_model", "n_layer", "use_rope", "tokenizer", "tokenizer_merges_sha256"):
+            expected = getattr(config, key, None)
+            if meta.get(key) != expected:
+                raise ValueError(
+                    "Reprise incompatible : %s=%r dans l'état, %r dans la config"
+                    % (key, meta.get(key), expected))
+        for name in params:
+            saved = data["param::" + name]
+            if saved.shape != params[name].shape:
+                raise ValueError("Reprise incompatible : forme de %s" % name)
+            params[name][:] = saved
+            opt.m[name][:] = data["m::" + name]
+            opt.v[name][:] = data["v::" + name]
+        opt.t = int(data["opt_t"][0])
+        return int(data["step"][0])
+
+
 def train(
     config: ShionConfig,
-    corpus_text: str,
-    out_dir: str,
+    corpus_text: Optional[str] = None,
+    out_dir: str = "",
     steps: int = 400,
     seq_len: int = 96,
     grad_accum_steps: int = 4,
@@ -129,79 +339,178 @@ def train(
     log_every: int = 20,
     save_every: Optional[int] = None,
     state_dir: Optional[str] = None,
+    warmup_steps: int = 0,
+    min_lr_ratio: float = 0.1,
+    max_grad_norm: float = 1.0,
+    val_fraction: float = 0.1,
+    val_every: Optional[int] = None,
+    val_batches: int = 4,
+    resume_from: Optional[str] = None,
+    tokenizer_kind: Optional[str] = None,
+    merges_path: Optional[str] = None,
+    dataset_jsonl: Optional[str] = None,
+    regenerate_dataset: bool = False,
+    dataset_seed: int = 20261219,
+    eval_tasks_path: Optional[str] = None,
 ) -> Dict[str, float]:
-    """Boucle d'entraînement complète. Retourne un petit résumé (perte
-    initiale/finale) -- suffisant pour un smoke test ou un script appelant,
-    pas un système de suivi d'expérience (hors budget de ce projet : un
-    simple print() + fichier de perte suffit à "zero-budget").
+    """Boucle d'entraînement complète (Track B : schedule, clipping,
+    validation, reprise).
 
-    `save_every` : écrit un checkpoint INTERMÉDIAIRE tous les N pas, pas
-    seulement à la toute fin. Sur un entraînement de plusieurs milliers de
-    pas lancé en tâche de fond, ne sauvegarder qu'à la fin signifierait
-    perdre TOUT le travail si le job est interrompu (fermeture de session,
-    besoin de libérer la machine...) avant d'avoir atteint `steps` -- un
-    risque réel sur un poste modeste, pas hypothétique. None désactive
-    (comportement historique : un seul écrit final)."""
+    - LR : warmup linéaire (`warmup_steps` pas d'optimiseur) puis cosinus
+      vers lr*min_lr_ratio (voir lr_at_step). warmup_steps=0 et
+      min_lr_ratio=1 reproduisent le LR constant historique.
+    - Clipping de la norme globale des gradients à `max_grad_norm`
+      (<=0 désactive) avant chaque pas d'optimiseur.
+    - Validation : les derniers `val_fraction` du corpus (tranche
+      contiguë, jamais vue en entraînement) servent à mesurer une perte
+      de validation déterministe tous les `val_every` micro-pas
+      (défaut : log_every). val_fraction=0 désactive.
+    - Reprise : `resume_from` pointe sur un training_state.npz écrit par
+      un appel précédent (paramètres FP32 + moments Adam + pas) ; les
+      `steps` demandés s'ajoutent alors au pas repris. L'état est réécrit
+      à chaque checkpoint intermédiaire et à la fin, dans
+      <out_dir>/training_state.npz.
+    - `save_every` : checkpoint intermédiaire tous les N micro-pas.
+    - Tokenizer : `tokenizer_kind` (défaut : config.tokenizer) vaut
+      "byte" (historique, vocab 260) ou "bpe" (fusions `merges_path`
+      obligatoires, vocabulaire issu des fusions, empreinte déclarée
+      dans le checkpoint et l'état de reprise ; les fusions sont
+      embarquées dans le checkpoint pour le décodage moteur).
+    - Données : soit `corpus_text` (texte brut, validation = tranche
+      contiguë finale), soit `dataset_jsonl` (enregistrements
+      synthétiques user/assistant au format Q:/R: de l'inférence,
+      partage train/val disjoint par enregistrement). Avec
+      `regenerate_dataset`, le JSONL est régénéré de façon déterministe
+      (graine `dataset_seed`, disjonction éval si `eval_tasks_path`)
+      avant chargement. Le corpus historique shion/corpus/*.txt n'est
+      jamais lu par ce chemin : provenance inconnue, bloqué."""
+    if not out_dir:
+        raise ValueError("train() : out_dir est obligatoire.")
+    config, encode, bpe = resolve_tokenizer(config, tokenizer_kind,
+                                            merges_path)
     rng = np.random.default_rng(seed)
-    corpus_ids = np.array(tokenizer.encode(corpus_text, add_bos=False), dtype=np.int64)
+    n_train_records = n_val_records = 0
+    if dataset_jsonl:
+        if regenerate_dataset or not os.path.isfile(dataset_jsonl):
+            records = regenerate_synthetic_dataset(
+                dataset_jsonl, seed=dataset_seed,
+                eval_tasks_path=eval_tasks_path)
+        else:
+            records = load_synthetic_jsonl(dataset_jsonl)
+        train_records, val_records = split_records(
+            records, val_fraction=val_fraction or 0.0, seed=seed)
+        n_train_records, n_val_records = len(train_records), len(val_records)
+        train_ids = encode_records(train_records, encode)
+        val_ids = encode_records(val_records, encode) if val_records else None
+        if val_ids is not None and len(val_ids) <= seq_len + 1:
+            val_ids = None
+    else:
+        if corpus_text is None:
+            raise ValueError(
+                "train() : fournir corpus_text ou dataset_jsonl.")
+        # Texte brut : BOS/EOS encadrent le flux entier une seule fois
+        # (comportement historique sans BOS conservé pour l'octet).
+        if bpe is None:
+            corpus_ids = np.array(
+                tokenizer.encode(corpus_text, add_bos=False), dtype=np.int64)
+        else:
+            corpus_ids = np.array(encode(corpus_text), dtype=np.int64)
+        # Tranche de validation contiguë en fin de corpus : des fenêtres
+        # aléatoires train/val se recouvriraient et la validation mentirait.
+        val_ids = None
+        train_ids = corpus_ids
+        if val_fraction and val_fraction > 0:
+            cut = int(len(corpus_ids) * (1.0 - val_fraction))
+            if cut > seq_len + 1 and len(corpus_ids) - cut > seq_len + 1:
+                train_ids, val_ids = corpus_ids[:cut], corpus_ids[cut:]
 
     params = init_params(config, rng)
     state_dir = state_dir or os.path.join(out_dir, "_optimizer_state")
     opt = OffloadedAdam({k: v.shape for k, v in params.items()}, state_dir, lr=lr)
+    os.makedirs(out_dir, exist_ok=True)
+    state_path = os.path.join(out_dir, "training_state.npz")
+    start_step = 0
+    if resume_from:
+        start_step = _load_training_state(resume_from, params, opt, config)
+        print("Reprise depuis %s au pas %d" % (resume_from, start_step))
 
+    initial_val = None
+    if val_ids is not None:
+        initial_val = _evaluate_loss(params, config, val_ids, seq_len,
+                                     val_batches, seed=seed + 7919)
+        print("  validation initiale : perte=%.4f" % initial_val)
+    total_opt_steps = max(1, math.ceil(steps / grad_accum_steps))
     losses = []
+    val_losses = []
+    clipped = 0
     accum_grads = zero_like_params(params)
     accum_count = 0
     t0 = time.time()
+    val_every = val_every or log_every
 
-    for step, (ids, targets) in enumerate(iter_microbatches(corpus_ids, seq_len, steps, rng), start=1):
+    def optimizer_step():
+        nonlocal accum_grads, accum_count, clipped
+        for name in accum_grads:
+            accum_grads[name] /= accum_count
+        if clip_grads(accum_grads, max_grad_norm) > max_grad_norm > 0:
+            clipped += 1
+        opt.lr = lr_at_step(opt.t + 1, total_opt_steps, lr,
+                            warmup_steps=warmup_steps, min_lr_ratio=min_lr_ratio)
+        opt.step(params, accum_grads)
+        accum_grads = zero_like_params(params)
+        accum_count = 0
+
+    for step, (ids, targets) in enumerate(
+            iter_microbatches(train_ids, seq_len, steps, rng), start=1):
         loss, dlogits, cache = forward_loss(params, config, ids, targets)
         grads = backward(dlogits, cache, config)
         for name, g in grads.items():
             accum_grads[name] += g
         accum_count += 1
-        # float(...) immédiat : synchronise ce SEUL scalaire device->hôte
-        # (négligeable) et garde `losses` comme une liste Python pure, aussi
-        # bien sur backend CPU que GPU -- le print périodique et le résumé
-        # final plus bas font ensuite de l'arithmétique Python simple, sans
-        # jamais repasser par np.mean() sur une liste (non garanti côté
-        # CuPy, qui attend un tableau, pas une liste Python hétérogène).
         losses.append(float(loss))
 
         if accum_count >= grad_accum_steps:
-            for name in accum_grads:
-                accum_grads[name] /= accum_count
-            opt.step(params, accum_grads)
-            accum_grads = zero_like_params(params)
-            accum_count = 0
+            optimizer_step()
 
         if step % log_every == 0 or step == steps:
             recent = losses[-log_every:]
-            print("pas %4d/%d  perte(moy. %d derniers)=%.4f  %.1fs écoulées"
-                  % (step, steps, len(recent), sum(recent) / len(recent), time.time() - t0))
+            print("pas %4d/%d  perte(moy. %d derniers)=%.4f  lr=%.2e  %.1fs écoulées"
+                  % (start_step + step, start_step + steps, len(recent),
+                     sum(recent) / len(recent), opt.lr, time.time() - t0))
+
+        if val_ids is not None and (step % val_every == 0 or step == steps):
+            v = _evaluate_loss(params, config, val_ids, seq_len,
+                               val_batches, seed=seed + 7919)
+            val_losses.append(v)
+            print("  validation (pas %d) : perte=%.4f" % (start_step + step, v))
 
         if save_every and (step % save_every == 0) and step != steps:
-            # to_numpy : save_checkpoint (memory.py) -> quantization.py sont
-            # volontairement restés purs NumPy (voir backend.py) ; params
-            # peut être CuPy en entraînement GPU, donc conversion hôte
-            # explicite à CETTE frontière précise, pas ailleurs.
-            save_checkpoint(out_dir, {k: to_numpy(v) for k, v in params.items()}, config)
-            print("  -- checkpoint intermédiaire écrit (pas %d)" % step)
+            save_checkpoint(out_dir, {k: to_numpy(v) for k, v in params.items()}, config, bpe_merges=bpe)
+            _save_training_state(state_path, params, opt, start_step + step, config)
+            print("  -- checkpoint intermédiaire écrit (pas %d)" % (start_step + step))
 
-    if accum_count > 0:  # dernier lot partiel : ne pas perdre son gradient
-        for name in accum_grads:
-            accum_grads[name] /= accum_count
-        opt.step(params, accum_grads)
+    if accum_count > 0:
+        optimizer_step()
     opt.flush()
-
-    # init_params (model.py) nomme déjà ses tenseurs exactement comme
-    # save_checkpoint (memory.py) les attend ("embed", "final_norm",
-    # "layer.{i}.{nom}") -- aucune traduction nécessaire entre les deux.
-    save_checkpoint(out_dir, {k: to_numpy(v) for k, v in params.items()}, config)
+    save_checkpoint(out_dir, {k: to_numpy(v) for k, v in params.items()}, config, bpe_merges=bpe)
+    _save_training_state(state_path, params, opt, start_step + steps, config)
 
     derniers = losses[-log_every:]
-    resume = {"perte_initiale": losses[0], "perte_finale": sum(derniers) / len(derniers)}
-    print("Checkpoint écrit dans %s — perte %.4f -> %.4f" % (out_dir, resume["perte_initiale"], resume["perte_finale"]))
+    resume = {"perte_initiale": losses[0],
+              "perte_finale": sum(derniers) / len(derniers),
+              "pas_total": float(start_step + steps),
+              "clippings": float(clipped),
+              "vocab_size": float(config.vocab_size),
+              "jetons_train": float(len(train_ids)),
+              "jetons_validation": float(len(val_ids)) if val_ids is not None else 0.0,
+              "enregistrements_train": float(n_train_records),
+              "enregistrements_validation": float(n_val_records)}
+    if initial_val is not None:
+        resume["perte_validation_initiale"] = initial_val
+    if val_losses:
+        resume["perte_validation_finale"] = val_losses[-1]
+    print("Checkpoint écrit dans %s — perte %.4f -> %.4f"
+          % (out_dir, resume["perte_initiale"], resume["perte_finale"]))
     return resume
 
 
@@ -215,9 +524,9 @@ def _corpus_from_dir(corpus_dir: str) -> str:
                     textes.append(f.read())
     if not textes:
         raise FileNotFoundError(
-            "Aucun corpus .txt trouvé dans %r -- voir shion/corpus/seed_corpus.txt "
-            "(fourni avec ce dépôt) ou shion/distill.py pour générer un corpus "
-            "de distillation à partir d'un professeur." % corpus_dir
+            "Aucun corpus .txt trouvé dans %r. Le corpus historique "
+            "shion/corpus/ est déprécié (ne pas entraîner) ; utiliser "
+            "--dataset-jsonl synthétique vérifié." % corpus_dir
         )
     return "\n".join(textes)
 
@@ -230,7 +539,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Entraîne un modèle Shion sur un corpus local (auto-supervisé).")
     parser.add_argument("--preset", default="shion-nano", choices=sorted(PRESETS),
                          help="Palier à entraîner (voir config.py).")
-    parser.add_argument("--corpus-dir", default=os.path.join(os.path.dirname(__file__), "corpus"))
+    parser.add_argument("--corpus-dir", default=None,
+                         help="Dossier de .txt explicite. Sans défaut : le "
+                              "corpus historique shion/corpus/ est déprécié "
+                              "(motifs UVI dépassés) et ne doit pas être "
+                              "entraîné ; préférer --dataset-jsonl.")
     parser.add_argument("--out", default=None,
                          help="Dossier de sortie. Défaut : shion/weights/<preset>.")
     parser.add_argument("--steps", type=int, default=4000)
@@ -238,12 +551,63 @@ if __name__ == "__main__":
     parser.add_argument("--grad-accum", type=int, default=4)
     parser.add_argument("--lr", type=float, default=3e-3)
     parser.add_argument("--save-every", type=int, default=250)
+    parser.add_argument("--warmup-steps", type=int, default=0)
+    parser.add_argument("--min-lr-ratio", type=float, default=0.1)
+    parser.add_argument("--max-grad-norm", type=float, default=1.0)
+    parser.add_argument("--val-fraction", type=float, default=0.1)
+    parser.add_argument("--resume", default=None,
+                         help="training_state.npz d'un entraînement précédent.")
+    parser.add_argument("--tokenizer", default=None, choices=["byte", "bpe"],
+                         help="Défaut : celui de la config du preset (byte).")
+    parser.add_argument("--merges", default=None,
+                         help="bpe_merges.json (obligatoire avec --tokenizer bpe).")
+    parser.add_argument("--rope", action="store_true",
+                         help="Active RoPE (opt-in, défaut désactivé).")
+    parser.add_argument("--dataset-jsonl", default=None,
+                         help="JSONL synthétique user/assistant ; remplace "
+                              "--corpus-dir. Le corpus historique "
+                              "shion/corpus/*.txt (provenance inconnue) "
+                              "n'est jamais utilisé par ce chemin.")
+    parser.add_argument("--regenerate-dataset", action="store_true",
+                         help="Régénère le JSONL synthétique (déterministe) "
+                              "avant entraînement.")
+    parser.add_argument("--dataset-seed", type=int, default=20261219)
+    parser.add_argument("--eval-tasks", default=None,
+                         help="tasks_public.jsonl (PR #3) pour la "
+                              "disjonction à la régénération.")
+    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--log-every", type=int, default=20)
+    parser.add_argument("--val-batches", type=int, default=4)
     args = parser.parse_args()
 
+    from dataclasses import replace as _replace
     cfg = get_config(args.preset)
+    if args.rope:
+        cfg = _replace(cfg, use_rope=True,
+                       name=cfg.name + "-rope"
+                       + ("-bpe" if args.tokenizer == "bpe" else ""))
     out_dir = args.out or os.path.join(os.path.dirname(__file__), "weights", cfg.name)
-    texte = _corpus_from_dir(args.corpus_dir)
-    print("Corpus : %d caractères, config=%s (%d paramètres), backend=%s"
-          % (len(texte), cfg.name, cfg.param_count(), "GPU (CuPy)" if GPU else "CPU (NumPy)"))
+    texte = None
+    if not args.dataset_jsonl:
+        if not args.corpus_dir:
+            parser.error("fournir --dataset-jsonl (synthétique vérifié) "
+                         "ou --corpus-dir explicite ; le corpus "
+                         "historique shion/corpus/ est déprécié et ne "
+                         "doit pas être entraîné.")
+        texte = _corpus_from_dir(args.corpus_dir)
+        print("Corpus : %d caractères, config=%s, backend=%s"
+              % (len(texte), cfg.name, "GPU (CuPy)" if GPU else "CPU (NumPy)"))
+    else:
+        print("Dataset synthétique : %s, config=%s, backend=%s"
+              % (args.dataset_jsonl, cfg.name,
+                 "GPU (CuPy)" if GPU else "CPU (NumPy)"))
     train(cfg, texte, out_dir, steps=args.steps, seq_len=args.seq_len,
-          grad_accum_steps=args.grad_accum, lr=args.lr, save_every=args.save_every)
+          grad_accum_steps=args.grad_accum, lr=args.lr, seed=args.seed,
+          log_every=args.log_every, save_every=args.save_every,
+          warmup_steps=args.warmup_steps, min_lr_ratio=args.min_lr_ratio,
+          max_grad_norm=args.max_grad_norm, val_fraction=args.val_fraction,
+          val_batches=args.val_batches, resume_from=args.resume,
+          tokenizer_kind=args.tokenizer, merges_path=args.merges,
+          dataset_jsonl=args.dataset_jsonl,
+          regenerate_dataset=args.regenerate_dataset,
+          dataset_seed=args.dataset_seed, eval_tasks_path=args.eval_tasks)
