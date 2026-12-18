@@ -183,9 +183,11 @@ def test_train_validation_and_resume(tmp_path):
     assert os.path.isfile(state)
     assert load_meta(out)["use_rope"] is True
 
+    # Prolongation explicite au-delà du run prévu (nouveau calendrier).
     resumed = train(cfg, _CORPUS, out, steps=8, seq_len=32,
                     grad_accum_steps=4, lr=3e-3, seed=1, log_every=8,
-                    val_fraction=0.2, val_batches=2, resume_from=state)
+                    val_fraction=0.2, val_batches=2, resume_from=state,
+                    resume_mode="extend")
     assert resumed["pas_total"] == 24
     assert np.isfinite(resumed["perte_finale"])
 
@@ -198,6 +200,81 @@ def test_resume_rejects_incompatible_config(tmp_path):
         train(_tiny(use_rope=False, vocab_size=260), _CORPUS, out, steps=4, seq_len=32,
               grad_accum_steps=2, log_every=4, val_fraction=0.0,
               resume_from=os.path.join(out, "training_state.npz"))
+
+
+def _load_state_arrays(path):
+    with np.load(path) as data:
+        return {k: data[k].copy() for k in data.files}
+
+
+@pytest.mark.parametrize("interrupt", [6, 7])
+def test_exact_resume_matches_uninterrupted(tmp_path, monkeypatch, interrupt):
+    # Revue PR #4 : interruption au milieu d'un run prévu à la même
+    # longueur (12 micro-pas, accumulation 3), à la frontière d'un
+    # groupe (6) et en milieu de groupe (7, gradients partiels en
+    # attente) ; même graine, même suite de lots/LR (warmup+cosinus) ;
+    # poids ET moments Adam strictement égaux au run ininterrompu.
+    import shutil
+
+    import shion.train as train_mod
+
+    cfg = _tiny(use_rope=True, vocab_size=260)
+    kw = dict(seq_len=32, grad_accum_steps=3, lr=3e-3, seed=7,
+              log_every=100, warmup_steps=1, min_lr_ratio=0.1,
+              val_fraction=0.0)
+    out_a = str(tmp_path / "a")
+    train(cfg, _CORPUS, out_a, steps=12, **kw)
+    state_a = _load_state_arrays(os.path.join(out_a, "training_state.npz"))
+
+    out_b = str(tmp_path / "b")
+    original = train_mod._save_training_state
+
+    def interrupt_after_checkpoint(path, *args, **kwargs):
+        original(path, *args, **kwargs)
+        if args[2] == interrupt:  # step positionnel
+            shutil.copy(path, path + ".interrupt")
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(train_mod, "_save_training_state",
+                        interrupt_after_checkpoint)
+    with pytest.raises(KeyboardInterrupt):
+        train(cfg, _CORPUS, out_b, steps=12, save_every=interrupt, **kw)
+    monkeypatch.undo()
+
+    train(cfg, _CORPUS, out_b, steps=12 - interrupt,
+          resume_from=os.path.join(out_b, "training_state.npz.interrupt"),
+          **kw)
+    state_b = _load_state_arrays(os.path.join(out_b, "training_state.npz"))
+    for key, arr in state_a.items():
+        if key.startswith(("param::", "m::", "v::")):
+            assert np.array_equal(arr, state_b[key]), key
+    assert int(state_b["opt_t"][0]) == int(state_a["opt_t"][0])
+    assert int(state_b["step"][0]) == 12
+
+
+def test_exact_resume_rejects_config_and_schedule_changes(tmp_path):
+    cfg = _tiny(use_rope=True, vocab_size=260)
+    out = str(tmp_path / "run")
+    kw = dict(seq_len=32, grad_accum_steps=3, lr=3e-3, seed=7,
+              log_every=100, warmup_steps=1, val_fraction=0.0)
+    train(cfg, _CORPUS, out, steps=12, **kw)
+    state = os.path.join(out, "training_state.npz")
+    # n_head / rope_theta différents : refusés (config complète vérifiée).
+    for changed in (_tiny(use_rope=True, vocab_size=260, n_head=2),
+                    _tiny(use_rope=True, vocab_size=260, rope_theta=500.0)):
+        with pytest.raises(ValueError):
+            train(changed, _CORPUS, out, steps=3, resume_from=state, **kw)
+    # Dépassement de la longueur prévue en mode exact : refusé.
+    with pytest.raises(ValueError):
+        train(cfg, _CORPUS, out, steps=3, resume_from=state, **kw)
+    # Calendrier différent en mode exact : refusé ; en prolongation
+    # explicite, accepté.
+    with pytest.raises(ValueError):
+        train(cfg, _CORPUS, out, steps=3, resume_from=state,
+              **dict(kw, lr=1e-3))
+    summary = train(cfg, _CORPUS, out, steps=3, resume_from=state,
+                    resume_mode="extend", **dict(kw, lr=1e-3))
+    assert summary["pas_total"] == 15
 
 
 # ------------------------------------------------------------------ BPE
