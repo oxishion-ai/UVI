@@ -491,6 +491,19 @@ def _load_training_state(path, params, opt, config, *, rng=None,
                     "Reprise incompatible : %s=%r dans l'état, %r dans la config"
                     % (key, saved_config.get(key), expected))
         run_meta = meta.get("run") or {}
+        # Compatibilité ascendante (rejeu Ylan PR #7) : un état produit
+        # par PR #6 ne contient pas batch_size — le champ n'existait
+        # pas, et le seul chemin possible était batch_size=1. L'absence
+        # vaut donc 1 par construction (pas une valeur devinée) : la
+        # reprise exacte/prolongation en batch 1 est licite, tout
+        # batch > 1 reste refusé par la vérification ci-dessous.
+        if "batch_size" not in run_meta:
+            run_meta["batch_size"] = 1
+        elif not isinstance(run_meta["batch_size"], int) \
+                or run_meta["batch_size"] < 1:
+            raise ValueError(
+                "Reprise impossible : batch_size incohérent dans l'état "
+                "(%r)" % (run_meta["batch_size"],))
         for key, expected in (expected_run or {}).items():
             if run_meta.get(key) != expected:
                 raise ValueError(

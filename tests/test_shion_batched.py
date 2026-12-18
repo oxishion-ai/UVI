@@ -199,6 +199,69 @@ def test_train_batched_and_resume_other_batch_refused(tmp_path):
         _train_tiny(tmp_path, "bad", batch_size=0)
 
 
+def test_legacy_state_without_batch_size_resumes_batch_one(tmp_path):
+    # Rejeu Ylan PR #7 : un checkpoint réellement produit par PR #6
+    # n'a pas de champ batch_size (il n'existait pas, seul batch 1
+    # était possible). Il doit reprendre en batch 1 (exact et extend),
+    # et rester refusé en batch > 1.
+    import json
+
+    _train_tiny(tmp_path, "legacy")
+    state = tmp_path / "legacy" / "training_state.npz"
+    with np.load(state) as data:
+        arrays = {k: data[k] for k in data.files}
+    meta = json.loads(str(arrays["meta_json"][0]))
+    assert meta["run"].pop("batch_size") == 1
+    arrays["meta_json"] = np.array([json.dumps(meta)])
+    legacy = str(tmp_path / "legacy_state.npz")
+    np.savez(legacy, **arrays)
+    # Prolongation batch 1 : licite, pas total avance.
+    resumed = _train_tiny(tmp_path, "legacy", batch_size=1,
+                          resume_from=legacy, resume_mode="extend")
+    assert resumed["pas_total"] == 12.0
+    # Batch > 1 : refusé dans les deux modes.
+    for mode in ("exact", "extend"):
+        with pytest.raises(ValueError, match="batch_size"):
+            _train_tiny(tmp_path, "legacy", batch_size=2,
+                        resume_from=legacy, resume_mode=mode)
+    # Reprise exacte legacy : interruption à 3/6 (état capturé au
+    # checkpoint), champ retiré, continuation batch 1 bit à bit
+    # égale au run ininterrompu.
+    import shion.train as train_mod
+
+    cfg = replace(NANO, name="shion-nano-batch-test", d_model=48,
+                  n_layer=2, n_head=4, d_ff=96, window=64, use_rope=True)
+    kw = dict(seq_len=32, grad_accum_steps=2, lr=3e-3, log_every=6,
+              val_fraction=0.1, val_batches=4)
+    train(cfg, _TEXT, str(tmp_path / "full"), steps=6, **kw)
+    original_save = train_mod._save_training_state
+
+    def capture(path, *args, **kwargs):
+        original_save(path, *args, **kwargs)
+        if args[2] == 3:
+            with np.load(path) as data:
+                arrays = {k: data[k] for k in data.files}
+            meta = json.loads(str(arrays["meta_json"][0]))
+            meta["run"].pop("batch_size")
+            arrays["meta_json"] = np.array([json.dumps(meta)])
+            np.savez(str(tmp_path / "legacy_cut.npz"), **arrays)
+
+    train_mod._save_training_state = capture
+    try:
+        train(cfg, _TEXT, str(tmp_path / "cut"), steps=6,
+              save_every=3, **kw)
+    finally:
+        train_mod._save_training_state = original_save
+    train(cfg, _TEXT, str(tmp_path / "cut"), steps=3,
+          resume_from=str(tmp_path / "legacy_cut.npz"),
+          resume_mode="exact", **kw)
+    with np.load(tmp_path / "full" / "training_state.npz") as a, \
+            np.load(tmp_path / "cut" / "training_state.npz") as b:
+        for name in a.files:
+            if name.startswith(("param::", "m::", "v::")):
+                assert np.array_equal(a[name], b[name]), name
+
+
 @pytest.mark.parametrize("interrupt", [6, 7])
 def test_bpe_batch4_exact_resume_matches_uninterrupted(
         tmp_path, monkeypatch, interrupt):
