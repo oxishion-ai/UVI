@@ -1,0 +1,148 @@
+{
+  "dataset": "shion_data/data/train_v7_v6.jsonl",
+  "training_only": true,
+  "not_for_evaluation": true,
+  "grammar": "uvi-v7-indent",
+  "generator": "shion_data/synthetic_v6.py",
+  "generator_version": "v6",
+  "subcategory_count": 18,
+  "seed": 20261224,
+  "example_count": 12000,
+  "default_quotas": {
+    "long_state_composed": 3000,
+    "long_def_call_composed": 3000,
+    "long_loop_composed": 2400,
+    "long_list_composed": 1800,
+    "long_minimal_pair": 1800
+  },
+  "category_rationale": {
+    "long_state_composed": "given entry state preserved verbatim inside a long multi-step instruction; only the named variable changes, then loop/threshold/append and exact format",
+    "long_def_call_composed": "imposed function name and constants copied exactly through a long instruction with two calls, loop calls or a threshold verdict",
+    "long_loop_composed": "exact bounds stated among several requirements; accumulation/count/trace with an imposed final line",
+    "long_list_composed": "given list, exact appends, then length/first/last/sum in an imposed format, all inside a long instruction",
+    "long_minimal_pair": "minimal pairs in long instructions: identical text except one number, name or threshold; copying the sibling fails"
+  },
+  "by_category": {
+    "long_state_composed": 3000,
+    "long_def_call_composed": 3000,
+    "long_loop_composed": 2400,
+    "long_list_composed": 1800,
+    "long_minimal_pair": 1800
+  },
+  "by_subcategory": {
+    "long_state_composed/state_two_modifies": 750,
+    "long_state_composed/state_threshold_display": 750,
+    "long_state_composed/state_modify_loop": 750,
+    "long_state_composed/state_modify_format": 750,
+    "long_def_call_composed/def_two_args_format": 750,
+    "long_def_call_composed/def_two_calls_format": 750,
+    "long_def_call_composed/def_call_loop": 750,
+    "long_def_call_composed/def_threshold_result": 750,
+    "long_loop_composed/loop_count_threshold": 595,
+    "long_loop_composed/loop_accumulate_var_final": 603,
+    "long_loop_composed/loop_trace_sum_final": 601,
+    "long_loop_composed/loop_desc_label_final": 601,
+    "long_list_composed/list_state_append": 600,
+    "long_list_composed/list_append_stats": 600,
+    "long_list_composed/list_two_appends_trace_sum": 600,
+    "long_minimal_pair/pair_long_function_name": 600,
+    "long_minimal_pair/pair_long_threshold_flip": 600,
+    "long_minimal_pair/pair_long_call_arg": 600
+  },
+  "by_formulation": {
+    "long_composed": 12000
+  },
+  "by_register": {
+    "neutral": 12000
+  },
+  "by_copy_focus": {
+    "state_two_modify_long": 750,
+    "state_threshold_long": 750,
+    "state_loop_long": 750,
+    "state_modify_named_long": 750,
+    "def_two_args_long": 750,
+    "def_name_args_long": 750,
+    "def_loop_long": 750,
+    "def_threshold_long": 750,
+    "loop_count_long": 595,
+    "loop_accum_long": 603,
+    "loop_bounds_sum_long": 601,
+    "loop_desc_long": 601,
+    "list_state_long": 600,
+    "list_append_long": 600,
+    "list_two_append_long": 600,
+    "pair_long_name": 600,
+    "pair_long_threshold": 600,
+    "pair_long_number": 600
+  },
+  "prompt_length": {
+    "count": 12000,
+    "chars_min": 230,
+    "chars_median": 369.0,
+    "chars_mean": 373.0,
+    "chars_max": 545,
+    "words_median": 57.0,
+    "share_chars_le_120": 0.0,
+    "share_chars_le_170": 0.0,
+    "share_single_line": 0.7123,
+    "chars_median_by_category": {
+      "long_def_call_composed": 345.0,
+      "long_list_composed": 354.0,
+      "long_loop_composed": 290.0,
+      "long_minimal_pair": 432.0,
+      "long_state_composed": 396.5
+    }
+  },
+  "contrast_groups": 900,
+  "group_sizes": {
+    "1": 10200,
+    "2": 900
+  },
+  "generator_family_separation": {
+    "train_families": [
+      "train-v6/long_state_composed",
+      "train-v6/long_def_call_composed",
+      "train-v6/long_loop_composed",
+      "train-v6/long_list_composed",
+      "train-v6/long_minimal_pair"
+    ],
+    "eval_families_excluded": [
+      "composed_instructions",
+      "state_conservation",
+      "ordered_traces",
+      "diagnostics",
+      "write_fix_complete"
+    ],
+    "statement": "train generator families (train-v6/* templates and phrasings) are disjoint from eval generator families (PR #3): no shared category/subcategory names, skeletons or phrasings; skills overlap by design, templates do not. Eval public file used only for prompt/output digest rejection, in addition to this family separation."
+  },
+  "combined_pool_guidance": "v6 is sized (12,000) for a curated pool of about 6,000 (v6 4,500 + v5 replay 1,500) seen in full epochs; generate with --exclude-jsonl pointing at the v5 JSONL so no prompt/code digest is shared, and keep contrast_group together in train/val splits (group_aware_split; cg5- v5 and cg6- v6 group ids do not collide)",
+  "split_guidance": "keep contrast_group together in train/val splits (group_aware_split); minimal-pair variants must not straddle the split",
+  "generation": {
+    "attempts": 12011,
+    "group_attempts": 11111,
+    "accepted": 12000,
+    "rejected_verification": 0,
+    "duplicates_removed": 11,
+    "rejected_eval_overlap_prompt": 0,
+    "rejected_eval_overlap_output": 0,
+    "rejected_excluded_overlap": 0,
+    "rejected_groups": 11,
+    "skipped_group_too_big_for_quota": 0,
+    "verification_rejects_by_subcategory": {}
+  },
+  "verification": "every accepted example: parse without UnknownNode, tree-walker output == VM output == independently computed expected trace; every CALL targets a DEF in the same program; copied_values present in instruction and code/output; preserve_lines verbatim; untouched_names assigned once; prompts 170..1100 chars (long composed instructions); minimal pairs are groups of exactly 2 differing in one number, name or threshold value",
+  "deduplication": "by prompt_sha256 and code_sha256, plus optional exclusion digests from an existing pool (--exclude-jsonl); contrast groups accepted/rejected atomically, never truncated",
+  "provenance": "100% synthetic templates in synthetic_v6.py; no external data, no historical corpus read or trained on (deprecated/do-not-train), eval set used only for prompt/output digest rejection",
+  "file_sha256": "599f451c029c26cc33d238063dd7ca53b3c98ee2571c1bc2c342a67c1100674b",
+  "file_bytes": 32171352,
+  "user_assistant_chars": 6847708,
+  "approx_tokens_chars_div_4": 1711927,
+  "eval_disjointness": {
+    "eval_tasks_file": "tasks_public.jsonl",
+    "eval_task_count": 200,
+    "method": "reject candidate (and its whole contrast group) if prompt_sha256 in eval prompt hashes or expected_output_sha256 in eval expected-output hashes; public file used only for digests",
+    "prompt_overlap": 0,
+    "expected_output_overlap": 0,
+    "statement": "hash-disjoint from PR #3 eval set: 0 prompt overlaps and 0 expected-output overlaps among accepted examples"
+  }
+}
