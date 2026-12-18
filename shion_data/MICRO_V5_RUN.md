@@ -49,11 +49,15 @@ JSONL (non commité) dans `data/train_v7_v5_manifest.json` :
   (médiane 111, max requis 329) ; 5 359 enregistrements train
   gardés, 41 écartés trop longs (38 du rejeu v4, 3 v5), comptés,
   jamais tronqués ; val 596/600 gardés.
-- **3 époques complètes** sur les 5 359 gardés : 4 020 micro-lots
-  batch 4, accumulation 2 (2 010 pas d'optimiseur), 16 080
-  enregistrements vus, ~1 072 415 jetons supervisés vus attendus
+- **3 époques complètes visées** sur les 5 359 gardés : chaque
+  époque = 1 340 micro-lots batch 4 (lot final partiel de 3 inclus),
+  soit 4 020 micro-lots, accumulation 2 (2 010 pas d'optimiseur),
+  16 077 enregistrements vus si les 3 passages sont complets et
+  ininterrompus (et non 16 080 = 4 020 × 4, qui compterait le lot
+  partiel comme plein), ~1 072 415 jetons supervisés vus attendus
   (357 405/époque), completion-only, échantillonnage par époques
-  sans remise.
+  sans remise. Correction de libellé (revue Ylan PR #10) : le plan
+  corrigé annonce bornes min/max et époques complètes exactes.
 - Continuation du checkpoint v4 3 époques (pas 8 520, Micro
   RoPE+BPE 19 667 328 paramètres, mêmes fusions BPE vocab 2 048),
   LR pic 3e-04, warmup 50 pas d'optimiseur, cosinus vers 0,1 × pic,
@@ -66,7 +70,11 @@ JSONL (non commité) dans `data/train_v7_v5_manifest.json` :
 
 Tests : `tests/test_synthetic_v5.py` + `tests/test_v5_run.py`
 26 verts ; suite complète 1 489 passed, 1 skipped, 13 subtests
-(268 s, venv OpenBLAS).
+(268 s, venv OpenBLAS). Reconstruction PR #10 sur la base #9
+validée (garde-fous v4 portés dans `v5_run.py`, revue Ylan
+6417220750) : tests ciblés v5 30 verts + sous-ensemble garde-fous
+`test_v4_run.py` 7 verts ; suite complète non relancée
+(contention CPU du training v6 en cours), aucun nouveau score.
 
 ## Résultats
 
@@ -77,10 +85,14 @@ entier ; segment 1 : 8 520→9 320 (800 micro-lots, LR 3e-04 warmup
 50 cosinus) ; segment 2 : 9 320→11 820 (2 500 micro-lots, LR
 relancé 2,78e-04 sans warmup, cosinus vers 0,1×) ; segment 3 :
 11 820→12 540 (720 micro-lots, LR relancé 5,7e-05, cosinus
-plancher 0,49×, fin ≈ 2,8e-05). Total durable : 4 020 micro-lots =
-16 080 enregistrements vus = 3 époques sur les 5 359 gardés (les
-frontières de segments remélangent les permutations, donc le compte
-par enregistrement peut varier autour de 3). Temps mural ≈ 4,4 h,
+plancher 0,49×, fin ≈ 2,8e-05). Total durable : 4 020 micro-lots.
+Correction de libellé (revue Ylan PR #10) : ces 4 020 micro-lots ne
+prouvent ni 16 080 enregistrements vus ni 3 passages complets sur
+les 5 359 gardés — les segments redémarrés remélangent les
+permutations et reprennent en phase, donc le compte réel par
+enregistrement n'est pas établi par le seul total de lots (aucun
+compteur par enregistrement n'est inventé ici ; un passage complet
+ininterrompu vaudrait 1 340 lots et 5 359 enregistrements). Temps mural ≈ 4,4 h,
 gonflé par deux redémarrages runtime et une forte contention CPU
 d'autres agents sur la VM partagée (fenêtres propres mesurées à
 ~2,2–2,6 s/micro-lot, fenêtres disputées jusqu'à ~7 s) ; ce n'est

@@ -182,16 +182,183 @@ def test_train_batch_one_is_historical_path(tmp_path):
     assert explicit["jetons_vus"] == 6 * 1 * 32
 
 
-def test_train_batched_and_resume_other_batch(tmp_path):
+def test_train_batched_and_resume_other_batch_refused(tmp_path):
     summary = _train_tiny(tmp_path, "batched", batch_size=4)
     assert summary["batch_size"] == 4.0
     assert summary["jetons_vus"] == 6 * 4 * 32
     assert np.isfinite(summary["perte_finale"])
-    # Reprise avec un autre batch_size : licite (même moyenne de
-    # gradients), l'état ne le verrouille pas.
+    # batch_size fait partie de l'identité du run (revue Ylan PR #7) :
+    # en changer n'est ni une reprise exacte ni une prolongation du
+    # même protocole, c'est un nouveau run — refusé dans les deux modes.
     state = str(tmp_path / "batched" / "training_state.npz")
-    resumed = _train_tiny(tmp_path, "batched", batch_size=2,
-                          resume_from=state)
-    assert resumed["pas_total"] == 12.0
+    for mode in ("exact", "extend"):
+        with pytest.raises(ValueError, match="batch_size"):
+            _train_tiny(tmp_path, "batched", batch_size=2,
+                        resume_from=state, resume_mode=mode)
     with pytest.raises(ValueError):
         _train_tiny(tmp_path, "bad", batch_size=0)
+
+
+def test_legacy_state_without_batch_size_resumes_batch_one(tmp_path):
+    # Rejeu Ylan PR #7 : un checkpoint réellement produit par PR #6
+    # n'a pas de champ batch_size (il n'existait pas, seul batch 1
+    # était possible). Il doit reprendre en batch 1 (exact et extend),
+    # et rester refusé en batch > 1.
+    import json
+
+    _train_tiny(tmp_path, "legacy")
+    state = tmp_path / "legacy" / "training_state.npz"
+    with np.load(state) as data:
+        arrays = {k: data[k] for k in data.files}
+    meta = json.loads(str(arrays["meta_json"][0]))
+    assert meta["run"].pop("batch_size") == 1
+    arrays["meta_json"] = np.array([json.dumps(meta)])
+    legacy = str(tmp_path / "legacy_state.npz")
+    np.savez(legacy, **arrays)
+    # Prolongation batch 1 : licite, pas total avance.
+    resumed = _train_tiny(tmp_path, "legacy", batch_size=1,
+                          resume_from=legacy, resume_mode="extend")
+    assert resumed["pas_total"] == 12.0
+    # Batch > 1 : refusé dans les deux modes.
+    for mode in ("exact", "extend"):
+        with pytest.raises(ValueError, match="batch_size"):
+            _train_tiny(tmp_path, "legacy", batch_size=2,
+                        resume_from=legacy, resume_mode=mode)
+    # Reprise exacte legacy : interruption à 3/6 (état capturé au
+    # checkpoint), champ retiré, continuation batch 1 bit à bit
+    # égale au run ininterrompu.
+    import shion.train as train_mod
+
+    cfg = replace(NANO, name="shion-nano-batch-test", d_model=48,
+                  n_layer=2, n_head=4, d_ff=96, window=64, use_rope=True)
+    kw = dict(seq_len=32, grad_accum_steps=2, lr=3e-3, log_every=6,
+              val_fraction=0.1, val_batches=4)
+    train(cfg, _TEXT, str(tmp_path / "full"), steps=6, **kw)
+    original_save = train_mod._save_training_state
+
+    def capture(path, *args, **kwargs):
+        original_save(path, *args, **kwargs)
+        if args[2] == 3:
+            with np.load(path) as data:
+                arrays = {k: data[k] for k in data.files}
+            meta = json.loads(str(arrays["meta_json"][0]))
+            meta["run"].pop("batch_size")
+            arrays["meta_json"] = np.array([json.dumps(meta)])
+            np.savez(str(tmp_path / "legacy_cut.npz"), **arrays)
+
+    train_mod._save_training_state = capture
+    try:
+        train(cfg, _TEXT, str(tmp_path / "cut"), steps=6,
+              save_every=3, **kw)
+    finally:
+        train_mod._save_training_state = original_save
+    train(cfg, _TEXT, str(tmp_path / "cut"), steps=3,
+          resume_from=str(tmp_path / "legacy_cut.npz"),
+          resume_mode="exact", **kw)
+    with np.load(tmp_path / "full" / "training_state.npz") as a, \
+            np.load(tmp_path / "cut" / "training_state.npz") as b:
+        for name in a.files:
+            if name.startswith(("param::", "m::", "v::")):
+                assert np.array_equal(a[name], b[name]), name
+
+
+@pytest.mark.parametrize("interrupt", [6, 7])
+def test_bpe_batch4_exact_resume_matches_uninterrupted(
+        tmp_path, monkeypatch, interrupt):
+    # Revue Ylan PR #7 (protocole de son rejeu) : BPE + batch 4,
+    # 13 micro-pas, accumulation 3, warmup + cosinus, interruptions
+    # après 6 (bord d'accumulation) et 7 (milieu d'accumulation).
+    # Reprise exacte = mêmes lots, mêmes LR, poids ET moments Adam
+    # bit à bit égaux au run ininterrompu, compteur opt.t inclus.
+    import json
+    import os
+    import shutil
+
+    import shion.train as train_mod
+    from shion.bpe import ByteBPE
+
+    texts = [
+        "Q: Écris un programme UVI qui affiche les nombres pairs.\n"
+        "R: ```uvi\n@UVI\n@SYNTAX INDENT\n% 5 ->\n    ! \"pair\"\n```\n\n",
+        "Q: Compte les nombres de 1 à 10 dans compteur.\n"
+        "R: compteur = 0\n% 10 ->\n    compteur = compteur + 1\n"
+        "! compteur\n\n",
+    ] * 30
+    merges = str(tmp_path / "bpe_merges.json")
+    ByteBPE.train(texts, vocab_size=340).save(merges)
+    cfg = replace(NANO, name="shion-nano-batch-bpe-test", d_model=48,
+                  n_layer=2, n_head=4, d_ff=96, window=64, use_rope=True)
+    dataset = tmp_path / "train.jsonl"
+    dataset.write_text("".join(json.dumps({
+        "id": "uvi-train-v7-%04d" % i,
+        "messages": [
+            {"role": "system", "content": "sys"},
+            {"role": "user",
+             "content": "Écris un programme qui affiche %d." % i},
+            {"role": "assistant",
+             "content": "```uvi\n@UVI\n@SYNTAX INDENT\n! %d\n```" % i},
+        ]}) + "\n" for i in range(40)), encoding="utf-8")
+    kw = dict(seq_len=32, grad_accum_steps=3, batch_size=4, lr=3e-3,
+              warmup_steps=2, min_lr_ratio=0.1, log_every=13,
+              val_fraction=0.0, tokenizer_kind="bpe", merges_path=merges,
+              dataset_jsonl=str(dataset), seed=11)
+
+    lots, lrs = [], []
+    original_forward = train_mod.forward_loss
+    original_step = train_mod.OffloadedAdam.step
+
+    def recording_forward(params, config, ids, targets):
+        lots.append(np.array(ids, copy=True))
+        return original_forward(params, config, ids, targets)
+
+    def recording_step(self, params, grads):
+        lrs.append(self.lr)
+        return original_step(self, params, grads)
+
+    monkeypatch.setattr(train_mod, "forward_loss", recording_forward)
+    monkeypatch.setattr(train_mod.OffloadedAdam, "step", recording_step)
+
+    out_a = str(tmp_path / "a")
+    train(cfg, None, out_a, steps=13, **kw)
+    lots_a, lrs_a = list(lots), list(lrs)
+    lots.clear(); lrs.clear()
+
+    out_b = str(tmp_path / "b")
+    original_save = train_mod._save_training_state
+
+    def interrupt_after_checkpoint(path, *args, **kwargs):
+        original_save(path, *args, **kwargs)
+        if args[2] == interrupt:
+            shutil.copy(path, path + ".interrupt")
+
+    monkeypatch.setattr(train_mod, "_save_training_state",
+                        interrupt_after_checkpoint)
+    train(cfg, None, out_b, steps=13, save_every=interrupt, **kw)
+    monkeypatch.setattr(train_mod, "_save_training_state", original_save)
+    train(cfg, None, out_b, steps=13 - interrupt,
+          resume_from=os.path.join(out_b, "training_state.npz.interrupt"),
+          **kw)
+
+    # Mêmes lots tirés (formes batchées incluses) et mêmes LR appliqués :
+    # segment interrompu (avant le checkpoint) + segment repris, contre
+    # le run ininterrompu. Le run B complet sert à produire l'état
+    # d'interruption, ses lots postérieurs au checkpoint sont ignorés.
+    lots_b = lots[:interrupt] + lots[13:]
+    lrs_b = lrs[:interrupt // 3] + lrs[5:]
+    assert len(lots_b) == len(lots_a) == 13
+    for got, expected in zip(lots_b, lots_a):
+        assert got.shape == (4, 32)
+        assert np.array_equal(got, expected)
+    assert lrs_b == lrs_a
+    assert len(lrs_a) == 5  # ceil(13/3) pas d'optimiseur, partiel inclus
+
+    with np.load(os.path.join(out_a, "training_state.npz")) as a, \
+            np.load(os.path.join(out_b, "training_state.npz")) as b:
+        assert int(a["step"][0]) == int(b["step"][0]) == 13
+        assert int(a["opt_t"][0]) == int(b["opt_t"][0]) == 5
+        assert int(a["accum_count"][0]) == int(b["accum_count"][0]) == 0
+        names = [k for k in a.files
+                 if k.startswith(("param::", "m::", "v::"))]
+        assert len(names) == 54  # 18 tenseurs x (poids, m, v)
+        for name in names:
+            assert np.array_equal(a[name], b[name]), name

@@ -216,6 +216,113 @@ def test_plan_training_three_full_epochs():
     assert segment["records_seen"] == 4000
 
 
+def test_plan_training_partial_final_lot_per_epoch():
+    # Cas Ylan (revue PR #9, porté PR #10) : 21 exemples, batch 4, 3 époques.
+    # Chaque époque = 6 micro-lots (5 pleins + 1 de 1), donc 18 lots
+    # et 63 enregistrements, pas 16 lots / 64 tirages avec remise.
+    plan = v5_run.plan_training(21, 4, 3, 3, 112, 400)
+    assert plan["micro_steps_per_epoch"] == 6
+    assert plan["last_lot_size"] == 1
+    assert plan["micro_steps"] == 18
+    assert plan["records_seen"] == 63
+    assert plan["epochs_seen"] == 3.0
+    assert plan["complete_epochs"] == 3
+    assert plan["partial_epoch_fraction"] == 0
+    # Début d'époque : distingué des passages complets.
+    plan2 = v5_run.plan_training(21, 4, 3, 1.5, 112, 400)
+    assert plan2["complete_epochs"] == 1
+    assert plan2["partial_epoch_fraction"] == pytest.approx(0.5)
+    assert plan2["micro_steps"] == 6 + 3  # 11 records -> 3 lots
+    # Bucketing : le lot de 1 peut tomber parmi les 3 lots traversés,
+    # compte réel borné 21+9 .. 21+12, pas 32 annoncé comme réalisé.
+    assert plan2["records_seen_min"] == 21 + 9
+    assert plan2["records_seen_max"] == 21 + 12
+    assert plan2["records_seen_exact"] is False
+    # steps_override : le lot partiel borne les enregistrements vus.
+    plan3 = v5_run.plan_training(21, 4, 3, 0, 112, 400,
+                                 steps_override=6)
+    assert plan3["records_seen"] == 21
+    assert plan3["complete_epochs"] == 1
+    plan4 = v5_run.plan_training(21, 4, 3, 0, 112, 400,
+                                 steps_override=7)
+    assert plan4["records_seen"] == 25  # borne max (compat)
+    assert plan4["records_seen_min"] == 22
+    assert plan4["records_seen_max"] == 25
+    assert plan4["records_seen_exact"] is False
+    assert plan4["partial_epoch_fraction"] == pytest.approx(4 / 21)
+    # Cas Ylan : 21/4, --steps 5 -> 17 ou 20 selon la graine.
+    plan5 = v5_run.plan_training(21, 4, 1, 0, 112, 400,
+                                 steps_override=5)
+    assert (plan5["records_seen_min"],
+            plan5["records_seen_max"]) == (17, 20)
+    # Époques complètes : borne exacte.
+    assert plan["records_seen_exact"] is True
+    assert plan["records_seen_min"] == plan["records_seen_max"] == 63
+
+
+def test_resume_mode_explicit_phase_by_default():
+    parser = v5_run.build_parser()
+    # Parcours documenté : reprise checkpoint v4 -> pool v5 = phase.
+    args = parser.parse_args([])
+    assert args.resume_mode is None
+    assert v5_run.resolve_resume_mode(
+        args, v5_run.resolve_resume(args)) == "phase"
+    # Sans reprise : exact (sans objet), jamais phase implicite.
+    fresh = parser.parse_args(["--fresh"])
+    assert v5_run.resolve_resume_mode(
+        fresh, v5_run.resolve_resume(fresh)) == "exact"
+    # Mode explicite honoré tel quel, exact non affaibli.
+    for mode in ("exact", "extend", "phase"):
+        parsed = parser.parse_args(["--resume-mode", mode])
+        v5_run.validate_args(parsed)
+        assert v5_run.resolve_resume_mode(parsed, "/tmp/x") == mode
+    with pytest.raises(SystemExit):
+        parser.parse_args(["--resume-mode", "approx"])
+    bad = parser.parse_args([])
+    bad.resume_mode = "approx"
+    with pytest.raises(ValueError):
+        v5_run.validate_args(bad)
+    with pytest.raises(ValueError):
+        v5_run.resolve_resume_mode(bad, "/tmp/x")
+
+
+def test_eval_filter_always_pinned_even_skip_eval(tmp_path):
+    from shion_data.synthetic import (assert_pinned_eval_source,
+                                     load_eval_digests)
+    # --skip-eval / fichier public absent : empreintes commitées.
+    source = v5_run.resolve_eval_filter_source(
+        str(tmp_path / "absent" / "tasks_public.jsonl"))
+    assert source == v5_run.DEFAULT_EVAL_DIGESTS
+    assert_pinned_eval_source(source)
+    prompt_hashes, _output_hashes, n_eval = load_eval_digests(source)
+    assert n_eval == 200 and len(prompt_hashes) == 200
+    # Fichier public tronqué (1 tâche) : source choisie mais refusée
+    # par le contrôle épinglé, jamais un filtre partiel silencieux.
+    truncated = tmp_path / "tasks_public.jsonl"
+    truncated.write_text('{"id": "x"}\n', encoding="utf-8")
+    assert v5_run.resolve_eval_filter_source(
+        str(truncated)) == str(truncated)
+    with pytest.raises(ValueError):
+        assert_pinned_eval_source(str(truncated))
+    # Sidecar copié sans empreintes de traces (revue 6416976194) :
+    # déclarations source/commit conservées, contenu refusé quand même
+    # (octets canoniques épinglés + compte de traces).
+    import json as _json
+    data = _json.load(open(source, encoding="utf-8"))
+    data["expected_output_sha256"] = []
+    stripped = tmp_path / "eval_digests.json"
+    stripped.write_text(_json.dumps(data), encoding="utf-8")
+    with pytest.raises(ValueError):
+        assert_pinned_eval_source(str(stripped))
+    # Toute autre altération du sidecar est refusée aussi.
+    data = _json.load(open(source, encoding="utf-8"))
+    data["prompt_sha256"] = data["prompt_sha256"][::-1]
+    altered = tmp_path / "eval_digests2.json"
+    altered.write_text(_json.dumps(data), encoding="utf-8")
+    with pytest.raises(ValueError):
+        assert_pinned_eval_source(str(altered))
+
+
 def test_actual_accounting_reconciles_summary():
     plan = v5_run.plan_training(5400, 4, 2, 3.0, 224, 300000)
     actual = v5_run.actual_accounting({
@@ -404,3 +511,52 @@ def test_render_markdown_contains_v5_tables_and_sample():
     assert "Vs v4 PR #9" in text
     assert "réponse verbatim" in text
     assert "Shion désactivé" in text
+
+
+def test_checkpoint_merges_sha_real_training_state_format(tmp_path):
+    # Complément Ylan (issue #1 7851342779) : vrai training_state.npz
+    # BPE écrit par train(), pas une sentinelle plate. Le SHA est sous
+    # meta["config"], absent de la racine ; le précontrôle v5 doit le
+    # lire là, et toujours refuser un BPE différent.
+    import json as _json
+    from dataclasses import replace
+
+    import numpy as np
+
+    from shion.bpe import ByteBPE
+    from shion.config import NANO
+    from shion.train import train
+    texts = ["Q: Écris un programme UVI qui affiche les nombres.\n"
+             "R: ```uvi\n@UVI\n@SYNTAX INDENT\n! 1\n```\n\n"] * 30
+    bpe = ByteBPE.train(texts, vocab_size=340)
+    merges = str(tmp_path / "bpe_merges.json")
+    bpe.save(merges)
+    dataset = tmp_path / "train.jsonl"
+    dataset.write_text("".join(_json.dumps(r) + "\n"
+                               for r in [_record("r%d" % i)
+                                         for i in range(20)]),
+                       encoding="utf-8")
+    cfg = replace(NANO, name="shion-nano-bpe-v5-test", d_model=48,
+                  n_layer=2, n_head=4, d_ff=96, window=64,
+                  use_rope=True)
+    out = str(tmp_path / "ckpt")
+    train(cfg, None, out, steps=2, seq_len=32, grad_accum_steps=1,
+          log_every=2, val_fraction=0.0, tokenizer_kind="bpe",
+          merges_path=merges, dataset_jsonl=str(dataset))
+    with np.load(out + "/training_state.npz") as state:
+        meta = _json.loads(str(state["meta_json"][0]))
+    assert "tokenizer_merges_sha256" not in meta  # pas à la racine
+    assert meta["config"]["tokenizer_merges_sha256"] == \
+        bpe.merges_sha256()
+    assert v5_run.checkpoint_merges_sha256(meta) == \
+        bpe.merges_sha256()
+    # BPE différent : refusé par la comparaison du précontrôle.
+    other = ByteBPE.train(["autre texte sans rapport " * 20],
+                          vocab_size=300)
+    assert v5_run.checkpoint_merges_sha256(meta) != \
+        other.merges_sha256()
+    # Désaccord config vs racine : refusé, jamais tranché en silence.
+    conflict = dict(meta, tokenizer_merges_sha256="0" * 64)
+    with pytest.raises(ValueError):
+        v5_run.checkpoint_merges_sha256(conflict)
+    assert v5_run.checkpoint_merges_sha256({}) is None

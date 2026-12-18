@@ -36,10 +36,21 @@ Génération déterministe : graine par défaut 20261220 (v2 ; la v1
 utilisait 20261219), documentée dans le manifeste. Régénération
 depuis la racine du dépôt :
 
-    python3 -m shion_data.synthetic \
-        --eval-tasks ../UVI-eval-v7/eval_v7/tasks_public.jsonl
+    python3 -m shion_data.synthetic
 
-``--count N`` met les quotas à l'échelle proportionnellement,
+(par défaut, les empreintes publiques d'évaluation commitées dans
+``data/eval_digests.json`` sont utilisées ; ``--eval-tasks`` permet de relire
+directement ``tasks_public.jsonl`` de la PR #3.)
+
+Limite honnête de la disjonction : le filtrage par empreintes exactes
+(consigne/trace) rejette les recouvrements identiques, mais ne prouve
+pas une séparation sémantique — un scénario quasi identique avec
+d'autres valeurs passerait. Des familles de générateurs/scénarios
+entières doivent être réservées (jamais entraînées) pour confirmer la
+généralisation sur un jeu inédit ; ce lot ne prétend pas le contraire.
+
+``--eval-tasks <tasks_public.jsonl>`` relit directement le jeu public
+figé de la PR #3 au lieu des empreintes commitées ; ``--count N`` met les quotas à l'échelle proportionnellement,
 ``--seed`` change la graine, ``--v1-jsonl`` mesure le recouvrement
 avec le jeu v1 (rapporté au manifeste, jamais bloquant).
 """
@@ -59,6 +70,34 @@ HEADER = "@UVI\n@SYNTAX INDENT\n"
 GENERATOR_VERSION = "v2"
 DEFAULT_SEED = 20261220
 REFERENCE_COMMIT = "0eaa05354ddd0c9e5468069829239da1c79537aa"
+# Jeu public d'évaluation PR #3 FIGÉ (revue Ylan PR #7) : la
+# régénération v2 n'est définie que contre ces empreintes exactes.
+# tasks_public.jsonl à b6be874 (même fichier qu'à 6df1784, banc gelé) ;
+# data/eval_digests.json en est l'extraction commise. Toute autre
+# source d'empreintes est refusée : elle produirait un autre jeu en
+# silence (c'est l'origine de l'écart historique ci-dessous).
+PINNED_EVAL_TASKS_SHA256 = (
+    "48a9284b9885bd7cf21f6f5c4611f277b2feab8b77f4d04b33ee4c46b0e3140d")
+PINNED_EVAL_SOURCE_COMMIT = "b6be8747998af4681fec7a3cdd0dfc73c5a62ed6"
+PINNED_EVAL_TASK_COUNT = 200
+# Octets canoniques du sidecar commité data/eval_digests.json :
+# déclarer source_file_sha256/source_commit ne prouve pas le contenu
+# des listes (revue Ylan PR #9, 6416976194 : un sidecar sans aucune
+# empreinte de trace passait). Épingler le fichier entier, fail-closed.
+PINNED_EVAL_DIGESTS_SHA256 = (
+    "7fae1b8894c91f3e7ee535f6aa203f7ef4b459b905698a3475958533756e9103")
+PINNED_EVAL_OUTPUT_DIGEST_COUNT = 178  # traces distinctes (200 tâches)
+# Corpus v2 HISTORIQUE du run Micro « scale » (checkpoint hors dépôt,
+# 15/40 parse, 0/40 vm_faithful, chiffres rapportés non rejoués) :
+# généré contre le jeu d'évaluation PR #3 archivé
+# tasks_public_standalone_v1.jsonl (sha256 7e188af0…, avant le
+# contrat bench_provided ; 37 collisions de sortie rejetées,
+# contre 29 contre le jeu figé),
+# d'où un SHA différent à graine et générateur identiques. Le corpus
+# régénéré contre le jeu figé est un NOUVEAU corpus : ne pas attribuer
+# les chiffres du checkpoint historique au nouveau jeu, ni l'inverse.
+SUPERSEDED_HISTORICAL_DATASET_SHA256 = (
+    "8a7e9c2d705c21ec288310badfebf7b9f7dfc42e9e3d652067160616002b540d")
 
 SYSTEM_PROMPT = (
     "Tu es Shion, l'assistant intégré à l'IDE UVI. Tu réponds en français, "
@@ -2303,6 +2342,82 @@ _GENERATORS: Dict[str, List[Callable]] = {
 # Génération du jeu, déduplication et disjonction vis-à-vis de l'évaluation.
 # ---------------------------------------------------------------------------
 
+def load_eval_digests(path: str) -> Tuple[Set[str], Set[str], int]:
+    """Empreintes publiques du jeu d'évaluation PR #3 (consignes + traces).
+
+    Accepte soit ``tasks_public.jsonl`` (une tâche par ligne), soit le
+    fichier d'empreintes commité ``eval_digests.json`` (listes
+    ``prompt_sha256`` / ``expected_output_sha256`` + ``eval_task_count``),
+    qui permet la régénération en CI sans le checkout de la PR #3.
+    """
+    if path.endswith(".json"):
+        with open(path, encoding="utf-8") as handle:
+            data = json.load(handle)
+        return (set(data.get("prompt_sha256", [])),
+                set(data.get("expected_output_sha256", [])),
+                int(data.get("eval_task_count", 0)))
+    digests = load_record_digests(path)
+    return (digests["prompt_sha256"],  # type: ignore[return-value]
+            digests["expected_output_sha256"],  # type: ignore[return-value]
+            digests["count"])  # type: ignore[return-value]
+
+
+def assert_pinned_eval_source(path: str) -> None:
+    """Refuse toute source d'empreintes autre que le jeu figé PR #3.
+
+    ``tasks_public.jsonl`` : SHA-256 du fichier épinglé. ``eval_digests
+    .json`` commité : octets canoniques épinglés (PINNED_EVAL_DIGESTS
+    _SHA256) ET déclarations source/commit/200 tâches/empreintes
+    consignes+traces vérifiées. Fail-closed (ValueError), jamais de
+    génération non filtrée ou filtrée contre un autre jeu en silence."""
+    if path.endswith(".json"):
+        with open(path, "rb") as handle:
+            raw = handle.read()
+        data = json.loads(raw.decode("utf-8"))
+        problems = []
+        file_sha = hashlib.sha256(raw).hexdigest()
+        if file_sha != PINNED_EVAL_DIGESTS_SHA256:
+            problems.append("sha256 du sidecar=%s (attendu %s)"
+                            % (file_sha, PINNED_EVAL_DIGESTS_SHA256))
+        if data.get("source_file_sha256") != PINNED_EVAL_TASKS_SHA256:
+            problems.append("source_file_sha256=%r" % (
+                data.get("source_file_sha256"),))
+        if not str(data.get("source_commit", "")).startswith("b6be874"):
+            problems.append("source_commit=%r" % (data.get("source_commit"),))
+        if data.get("eval_task_count") != PINNED_EVAL_TASK_COUNT:
+            problems.append("eval_task_count=%r" % (
+                data.get("eval_task_count"),))
+        if len(set(data.get("prompt_sha256", []))) != \
+                PINNED_EVAL_TASK_COUNT:
+            problems.append("prompt_sha256: %d empreintes distinctes"
+                            % len(set(data.get("prompt_sha256", []))))
+        if len(set(data.get("expected_output_sha256", []))) != \
+                PINNED_EVAL_OUTPUT_DIGEST_COUNT:
+            problems.append(
+                "expected_output_sha256: %d empreintes distinctes "
+                "(attendu %d)"
+                % (len(set(data.get("expected_output_sha256", []))),
+                   PINNED_EVAL_OUTPUT_DIGEST_COUNT))
+        if problems:
+            raise ValueError(
+                "Empreintes d'évaluation refusées (%s) : %s ; attendu le "
+                "jeu figé PR #3 tasks_public.jsonl sha256=%s commit=%s."
+                % (path, " ; ".join(problems), PINNED_EVAL_TASKS_SHA256,
+                   PINNED_EVAL_SOURCE_COMMIT))
+        return
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    if digest.hexdigest() != PINNED_EVAL_TASKS_SHA256:
+        raise ValueError(
+            "Jeu d'évaluation refusé (%s) : sha256=%s, attendu le jeu "
+            "figé PR #3 sha256=%s (commit %s). Régénérer contre un "
+            "autre jeu produirait un autre corpus en silence."
+            % (path, digest.hexdigest(), PINNED_EVAL_TASKS_SHA256,
+               PINNED_EVAL_SOURCE_COMMIT))
+
+
 def scaled_quotas(total: int) -> Dict[str, int]:
     """Quotas proportionnels aux quotas par défaut, somme exacte ``total``.
 
@@ -2354,14 +2469,6 @@ def load_record_digests(path: str) -> Dict[str, object]:
                 if record.get(key):
                     digests[key].add(record[key])
     return {"count": count, **digests}
-
-
-def load_eval_digests(path: str) -> Tuple[Set[str], Set[str], int]:
-    """Empreintes publiques du jeu d'évaluation PR #3 (consignes + traces)."""
-    digests = load_record_digests(path)
-    return (digests["prompt_sha256"],  # type: ignore[return-value]
-            digests["expected_output_sha256"],
-            digests["count"])
 
 
 def _candidate_ok(cand: Candidate) -> bool:
@@ -2642,17 +2749,40 @@ def render_readme(manifest: dict) -> str:
             f"{v1_info['expected_output_overlap']}, codes = "
             f"{v1_info['code_overlap']}.",
         ]
+    historical = manifest.get("superseded_historical_dataset")
+    if historical:
+        lines += [
+            "",
+            "Corpus historique remplacé : le run Micro « scale » "
+            "(checkpoint hors dépôt, 15/40 parse, 0/40 `vm_faithful` "
+            "rapportés, non rejoués) a été entraîné sur un corpus v2 "
+            f"antérieur (sha256 `{historical['file_sha256']}`), généré "
+            "contre le jeu d'évaluation PR #3 archivé "
+            "`tasks_public_standalone_v1.jsonl` (sha256 `7e188af0…`, "
+            "avant le contrat bench_provided ; 37 collisions de "
+            "sortie rejetées, contre 29 contre le "
+            "jeu figé `b6be874`). Le corpus ci-dessus, régénéré contre "
+            "le jeu figé, est un nouveau corpus : les chiffres "
+            "historiques ne s'y appliquent pas.",
+        ]
     size_mb = manifest.get("file_bytes", 0) / 1_000_000
     lines += [
         "",
+        "Limite honnête : ce filtrage par empreintes exactes rejette les",
+        "recouvrements identiques (consigne/trace), mais ne prouve pas une",
+        "séparation sémantique — un scénario quasi identique avec d'autres",
+        "valeurs passerait. Des familles de générateurs/scénarios entières",
+        "doivent être réservées (jamais entraînées) pour confirmer la",
+        "généralisation sur un jeu inédit.",
+        "",
         "## Régénérer",
         "",
-        "Depuis la racine du dépôt (le chemin du jeu d'évaluation public",
-        "est nécessaire pour la disjonction) :",
+        "Depuis la racine du dépôt (les empreintes publiques d'évaluation",
+        "commitées dans `data/eval_digests.json` sont utilisées par défaut ;",
+        "`--eval-tasks <tasks_public.jsonl>` relit la PR #3 directement) :",
         "",
         "```bash",
-        "python3 -m shion_data.synthetic \\",
-        "    --eval-tasks ../UVI-eval-v7/eval_v7/tasks_public.jsonl",
+        "python3 -m shion_data.synthetic",
         "```",
         "",
         "`--seed N` change la graine, `--count N` met les quotas des",
@@ -2667,6 +2797,26 @@ def render_readme(manifest: dict) -> str:
         "commité dans le",
         "dépôt : le générateur déterministe + l'empreinte du manifeste",
         "suffisent à le reproduire et à le vérifier byte pour byte.",
+        "",
+        "Régénération obligatoire avant `pytest` : "
+        "`python3 -m shion_data.check_regeneration` régénère, vérifie "
+        "l'empreinte contre le manifeste et installe le JSONL ; le test "
+        "manifeste de la suite exige sa présence (pas d'ignoré sur copie "
+        "fraîche).",
+        "",
+        "## Runs d'entraînement Micro (mesures honnêtes)",
+        "",
+        "- `MICRO_BPE_RUN.md` : premier run PR #6 (v1, 4 000 exemples,",
+        "  128 000 jetons, éval PR #3 0/20, 0 parse valide).",
+        "- `MICRO_SCALE_RUN.md` : run « scale » historique (corpus v2 "
+        "antérieur",
+        "  `8a7e9c2d…`, entraînement batché batch 4, 768 000 jetons, "
+        "éval PR #3",
+        "  0/40 fidèles, 15/40 parse valide, non rejoués sur le corpus "
+        "régénéré",
+        "  ci-dessus). Commande de reproduction dans le rapport ; "
+        "checkpoint",
+        "  hors dépôt, jamais commité.",
         "",
     ]
     return "\n".join(lines)
@@ -2688,6 +2838,11 @@ def main(argv=None) -> int:
         help="chemin vers eval_v7/tasks_public.jsonl (PR #3) pour la "
              "disjonction par empreintes")
     parser.add_argument(
+        "--eval-digests",
+        default=str(Path(__file__).resolve().parent / "data" / "eval_digests.json"),
+        help="empreintes publiques d'évaluation commitées (défaut: "
+             "%(default)s ; ignoré si --eval-tasks est fourni)")
+    parser.add_argument(
         "--v1-jsonl", default="",
         help="chemin vers un JSONL v1 existant ; le recouvrement "
              "d'empreintes est rapporté au manifeste (non bloquant)")
@@ -2699,11 +2854,23 @@ def main(argv=None) -> int:
     eval_prompt_hashes: Set[str] = set()
     eval_output_hashes: Set[str] = set()
     eval_info = None
-    if args.eval_tasks:
+    eval_source = args.eval_tasks or args.eval_digests
+    if not Path(eval_source).is_file():
+        parser.error(
+            "source d'empreintes d'évaluation introuvable : %s "
+            "(jeu figé PR #3 requis, génération non filtrée refusée)"
+            % eval_source)
+    try:
+        assert_pinned_eval_source(eval_source)
+    except ValueError as exc:
+        parser.error(str(exc))
+    if True:
         eval_prompt_hashes, eval_output_hashes, eval_count = \
-            load_eval_digests(args.eval_tasks)
+            load_eval_digests(eval_source)
         eval_info = {
-            "eval_tasks_file": Path(args.eval_tasks).name,
+            "eval_tasks_file": Path(eval_source).name,
+            "eval_tasks_sha256": PINNED_EVAL_TASKS_SHA256,
+            "eval_source_commit": PINNED_EVAL_SOURCE_COMMIT,
             "eval_task_count": eval_count,
             "method": ("reject candidate if prompt_sha256 in eval prompt "
                        "hashes or expected_output_sha256 in eval "
@@ -2729,6 +2896,12 @@ def main(argv=None) -> int:
         eval_info["statement"] = (
             "hash-disjoint from PR #3 eval set: 0 prompt overlaps and "
             "0 expected-output overlaps among accepted examples")
+        eval_info["hash_filtering_limits"] = (
+            "exact-hash filtering only: it does not prove generator-"
+            "family separation; structurally identical programs after "
+            "name/literal neutralisation can exist on both sides. "
+            "Reserve whole generator families for any generalisation "
+            "confirmation (Ylan PR #5 review).")
 
     extra = {}
     if args.v1_jsonl:
@@ -2744,6 +2917,22 @@ def main(argv=None) -> int:
     jsonl_path = out_dir / "data" / "train_v7.jsonl"
     file_sha256 = write_jsonl(records, jsonl_path)
     extra.update(dataset_size_stats(records, jsonl_path.stat().st_size))
+    if file_sha256 != SUPERSEDED_HISTORICAL_DATASET_SHA256:
+        extra["superseded_historical_dataset"] = {
+            "file_sha256": SUPERSEDED_HISTORICAL_DATASET_SHA256,
+            "note": (
+                "corpus du run Micro scale historique (checkpoint hors "
+                "dépôt, 15/40 parse, 0/40 vm_faithful rapportés, non "
+                "rejoués), généré contre le jeu d'évaluation PR #3 "
+                "archivé "
+                "tasks_public_standalone_v1.jsonl (sha256 7e188af0…, "
+                "avant le contrat bench_provided ; 37 collisions de "
+                "sortie rejetées contre 29 contre le jeu figé "
+                "b6be874). Le présent "
+                "corpus, régénéré contre le jeu figé, est un nouveau "
+                "corpus : les chiffres historiques ne s'y appliquent "
+                "pas."),
+        }
     manifest = build_manifest(stats, args.seed, file_sha256, eval_info,
                               extra=extra)
     manifest_path = out_dir / "data" / "train_v7_manifest.json"

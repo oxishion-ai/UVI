@@ -198,8 +198,13 @@ def test_plan_training_epochs_and_steps_override():
     assert plan["epochs_seen"] == 1.0
     assert plan["effective_batch_records"] == 8
     assert plan["supervised_tokens_seen_expected"] == 2_700_000
-    assert plan["expected_unique_fraction"] == pytest.approx(
-        1.0 - math.exp(-1.0))
+    # Échantillonnage par époques sans remise : 1 époque complète =
+    # chaque enregistrement vu exactement une fois.
+    assert plan["complete_epochs"] == 1
+    assert plan["partial_epoch_fraction"] == 0
+    assert plan["expected_unique_records"] == 37800
+    assert plan["expected_unique_fraction"] == 1.0
+    assert "without replacement" in plan["sampling"]
 
     plan2 = v4_run.plan_training(
         kept_train_records=100, batch_size=4, grad_accum=2,
@@ -210,6 +215,113 @@ def test_plan_training_epochs_and_steps_override():
     assert plan2["epochs_seen"] == 60.0
     with pytest.raises(ValueError):
         v4_run.plan_training(0, 4, 2, 1.0, 128, 0)
+
+
+def test_plan_training_partial_final_lot_per_epoch():
+    # Cas Ylan (revue PR #9) : 21 exemples, batch 4, 3 époques.
+    # Chaque époque = 6 micro-lots (5 pleins + 1 de 1), donc 18 lots
+    # et 63 enregistrements, pas 16 lots / 64 tirages avec remise.
+    plan = v4_run.plan_training(21, 4, 3, 3, 112, 400)
+    assert plan["micro_steps_per_epoch"] == 6
+    assert plan["last_lot_size"] == 1
+    assert plan["micro_steps"] == 18
+    assert plan["records_seen"] == 63
+    assert plan["epochs_seen"] == 3.0
+    assert plan["complete_epochs"] == 3
+    assert plan["partial_epoch_fraction"] == 0
+    # Début d'époque : distingué des passages complets.
+    plan2 = v4_run.plan_training(21, 4, 3, 1.5, 112, 400)
+    assert plan2["complete_epochs"] == 1
+    assert plan2["partial_epoch_fraction"] == pytest.approx(0.5)
+    assert plan2["micro_steps"] == 6 + 3  # 11 records -> 3 lots
+    # Bucketing : le lot de 1 peut tomber parmi les 3 lots traversés,
+    # compte réel borné 21+9 .. 21+12, pas 32 annoncé comme réalisé.
+    assert plan2["records_seen_min"] == 21 + 9
+    assert plan2["records_seen_max"] == 21 + 12
+    assert plan2["records_seen_exact"] is False
+    # steps_override : le lot partiel borne les enregistrements vus.
+    plan3 = v4_run.plan_training(21, 4, 3, 0, 112, 400,
+                                 steps_override=6)
+    assert plan3["records_seen"] == 21
+    assert plan3["complete_epochs"] == 1
+    plan4 = v4_run.plan_training(21, 4, 3, 0, 112, 400,
+                                 steps_override=7)
+    assert plan4["records_seen"] == 25  # borne max (compat)
+    assert plan4["records_seen_min"] == 22
+    assert plan4["records_seen_max"] == 25
+    assert plan4["records_seen_exact"] is False
+    assert plan4["partial_epoch_fraction"] == pytest.approx(4 / 21)
+    # Cas Ylan : 21/4, --steps 5 -> 17 ou 20 selon la graine.
+    plan5 = v4_run.plan_training(21, 4, 1, 0, 112, 400,
+                                 steps_override=5)
+    assert (plan5["records_seen_min"],
+            plan5["records_seen_max"]) == (17, 20)
+    # Époques complètes : borne exacte.
+    assert plan["records_seen_exact"] is True
+    assert plan["records_seen_min"] == plan["records_seen_max"] == 63
+
+
+def test_resume_mode_explicit_phase_by_default():
+    parser = v4_run.build_parser()
+    # Parcours documenté : reprise PR #8 -> nouveau pool/mode = phase.
+    args = parser.parse_args([])
+    assert args.resume_mode is None
+    assert v4_run.resolve_resume_mode(
+        args, v4_run.resolve_resume(args)) == "phase"
+    # Sans reprise : exact (sans objet), jamais phase implicite.
+    fresh = parser.parse_args(["--fresh"])
+    assert v4_run.resolve_resume_mode(
+        fresh, v4_run.resolve_resume(fresh)) == "exact"
+    # Mode explicite honoré tel quel, exact non affaibli.
+    for mode in ("exact", "extend", "phase"):
+        parsed = parser.parse_args(["--resume-mode", mode])
+        v4_run.validate_args(parsed)
+        assert v4_run.resolve_resume_mode(parsed, "/tmp/x") == mode
+    with pytest.raises(SystemExit):
+        parser.parse_args(["--resume-mode", "approx"])
+    bad = parser.parse_args([])
+    bad.resume_mode = "approx"
+    with pytest.raises(ValueError):
+        v4_run.validate_args(bad)
+    with pytest.raises(ValueError):
+        v4_run.resolve_resume_mode(bad, "/tmp/x")
+
+
+def test_eval_filter_always_pinned_even_skip_eval(tmp_path):
+    from shion_data.synthetic import (assert_pinned_eval_source,
+                                     load_eval_digests)
+    # --skip-eval / fichier public absent : empreintes commitées.
+    source = v4_run.resolve_eval_filter_source(
+        str(tmp_path / "absent" / "tasks_public.jsonl"))
+    assert source == v4_run.DEFAULT_EVAL_DIGESTS
+    assert_pinned_eval_source(source)
+    prompt_hashes, _output_hashes, n_eval = load_eval_digests(source)
+    assert n_eval == 200 and len(prompt_hashes) == 200
+    # Fichier public tronqué (1 tâche) : source choisie mais refusée
+    # par le contrôle épinglé, jamais un filtre partiel silencieux.
+    truncated = tmp_path / "tasks_public.jsonl"
+    truncated.write_text('{"id": "x"}\n', encoding="utf-8")
+    assert v4_run.resolve_eval_filter_source(
+        str(truncated)) == str(truncated)
+    with pytest.raises(ValueError):
+        assert_pinned_eval_source(str(truncated))
+    # Sidecar copié sans empreintes de traces (revue 6416976194) :
+    # déclarations source/commit conservées, contenu refusé quand même
+    # (octets canoniques épinglés + compte de traces).
+    import json as _json
+    data = _json.load(open(source, encoding="utf-8"))
+    data["expected_output_sha256"] = []
+    stripped = tmp_path / "eval_digests.json"
+    stripped.write_text(_json.dumps(data), encoding="utf-8")
+    with pytest.raises(ValueError):
+        assert_pinned_eval_source(str(stripped))
+    # Toute autre altération du sidecar est refusée aussi.
+    data = _json.load(open(source, encoding="utf-8"))
+    data["prompt_sha256"] = data["prompt_sha256"][::-1]
+    altered = tmp_path / "eval_digests2.json"
+    altered.write_text(_json.dumps(data), encoding="utf-8")
+    with pytest.raises(ValueError):
+        assert_pinned_eval_source(str(altered))
 
 
 def test_actual_accounting_reconciles_summary():
@@ -398,3 +510,281 @@ def test_epoch_sampling_covers_every_record_each_epoch():
         seen.extend(int(v) for v in batch_ids[:, 0])
     # 15 lots de 4 = 60 tirages = 3 époques exactes de 20.
     assert sorted(seen) == sorted(list(range(n)) * 3)
+
+
+# --- Reprise exacte par époques (revue Ylan PR #9) ---------------------
+# Protocole Ylan : 21 exemples, batch 4 avec bucketing (dont un lot
+# de 1), accumulation 3, 15 micro-pas, graine 13, warmup + cosinus,
+# coupures réelles après sauvegarde aux pas 3, 6 (frontière d'époque)
+# et 7 (milieu d'accumulation). Avant correctif, les trois reprises
+# repartaient au premier lot de l'époque initiale (30/30 tableaux
+# FP32 et moments Adam divergents) : le parcours d'époque n'était
+# pas persisté.
+
+def _epoch_dataset_file(tmp_path, n=21):
+    import json as _json
+    records = []
+    for i in range(n):
+        lines = "\n".join("! %d" % (i + j) for j in range(1 + i % 7))
+        records.append({
+            "id": "epoch-%04d" % i,
+            "messages": [
+                {"role": "system", "content": "sys"},
+                {"role": "user",
+                 "content": "Écris un programme qui affiche %d." % i},
+                {"role": "assistant",
+                 "content": "```uvi\n@UVI\n@SYNTAX INDENT\n%s\n```"
+                            % lines}]})
+    path = tmp_path / "epoch.jsonl"
+    path.write_text("".join(_json.dumps(r) + "\n" for r in records),
+                    encoding="utf-8")
+    return str(path)
+
+
+def _epoch_tiny_cfg():
+    from dataclasses import replace
+    from shion.config import NANO
+    return replace(NANO, name="shion-nano-epoch-test", d_model=48,
+                   n_layer=2, n_head=4, d_ff=96, window=64,
+                   use_rope=True)
+
+
+def _epoch_kw(dataset):
+    return dict(seq_len=128, grad_accum_steps=3, batch_size=4, lr=3e-3,
+                seed=13, warmup_steps=2, log_every=15, val_fraction=0.0,
+                dataset_jsonl=dataset, completion_only=True,
+                completion_length_bucket=True,
+                completion_epoch_sampling=True)
+
+
+def _capture_epoch_states(monkeypatch, tmp_path, cuts, tag=""):
+    import shutil
+    from shion import train as train_mod
+    original = train_mod._save_training_state
+    captured = {}
+
+    def capture(path, params, opt, step, config, **kwargs):
+        original(path, params, opt, step, config, **kwargs)
+        if step in cuts:
+            dest = str(tmp_path / ("epoch_state%s_at_%d.npz"
+                                   % (tag, step)))
+            shutil.copyfile(path, dest)
+            captured[step] = dest
+
+    monkeypatch.setattr(train_mod, "_save_training_state", capture)
+    return captured
+
+
+def _assert_epoch_states_bit_equal(path_a, path_b):
+    import json as _json
+
+    import numpy as np
+    with np.load(path_a) as data:
+        a = {k: data[k].copy() for k in data.files}
+    with np.load(path_b) as data:
+        b = {k: data[k].copy() for k in data.files}
+    assert set(a) == set(b)
+    for key in a:
+        if key == "meta_json":
+            # Identité complète : mode d'échantillonnage, split,
+            # calendrier LR, RNG et parcours d'époque identiques.
+            assert _json.loads(str(a[key][0])) == \
+                _json.loads(str(b[key][0]))
+        else:
+            assert np.array_equal(a[key], b[key]), key
+
+
+def test_epoch_sampling_coverage_per_epoch_with_partial_lot():
+    # Couverture vérifiée PAR époque : 21 exemples, batch 4
+    # bucketing -> 6 lots par époque (4+4+4+4+4+1), chaque
+    # enregistrement exactement une fois par époque.
+    import numpy as np
+    from shion.train import iter_completion_batches
+    n, width = 21, 12
+    ids = np.tile(np.arange(n, dtype=np.int64)[:, None], (1, width))
+    targets = ids.copy()
+    mask = np.zeros((n, width), dtype=np.float64)
+    for i in range(n):
+        mask[i, :2 + i % 9] = 1.0
+    rng = np.random.default_rng(13)
+    batches = [batch_ids for batch_ids, _t, _m in
+               iter_completion_batches(
+                   (ids, targets, mask), steps=12, rng=rng,
+                   batch_size=4, length_bucket=True,
+                   epoch_sampling=True)]
+    for epoch in range(2):
+        lots = batches[epoch * 6:(epoch + 1) * 6]
+        assert sorted(len(lot) for lot in lots) == [1, 4, 4, 4, 4, 4]
+        seen = [int(v) for lot in lots for v in lot[:, 0]]
+        assert sorted(seen) == list(range(n))
+
+
+def test_exact_resume_epoch_sampling_bit_equal(tmp_path, monkeypatch):
+    from shion.train import train
+    dataset = _epoch_dataset_file(tmp_path)
+    kw = _epoch_kw(dataset)
+    captured = _capture_epoch_states(monkeypatch, tmp_path,
+                                     cuts=(3, 6, 7))
+    full = str(tmp_path / "full")
+    train(_epoch_tiny_cfg(), None, full, steps=15, save_every=1, **kw)
+    assert set(captured) == {3, 6, 7}
+    for cut in (3, 6, 7):
+        resumed = str(tmp_path / ("resumed%d" % cut))
+        train(_epoch_tiny_cfg(), None, resumed, steps=15 - cut,
+              resume_from=captured[cut], resume_mode="exact", **kw)
+        _assert_epoch_states_bit_equal(
+            full + "/training_state.npz",
+            resumed + "/training_state.npz")
+
+
+def test_extend_epoch_sampling_interrupted_bit_equal(tmp_path,
+                                                     monkeypatch):
+    # Prolongation par époques interrompue puis continuée en exact :
+    # même parcours, même calendrier, bit à bit.
+    from shion.train import train
+    dataset = _epoch_dataset_file(tmp_path)
+    kw = _epoch_kw(dataset)
+    captured = _capture_epoch_states(monkeypatch, tmp_path, cuts=(6,))
+    train(_epoch_tiny_cfg(), None, str(tmp_path / "base"), steps=15,
+          save_every=1, **kw)
+    ext_kw = dict(kw, lr=1e-3, warmup_steps=1)
+    captured_ext = _capture_epoch_states(monkeypatch, tmp_path,
+                                         cuts=(10,), tag="_ext")
+    extended = str(tmp_path / "extended")
+    train(_epoch_tiny_cfg(), None, extended, steps=9, save_every=1,
+          resume_from=captured[6], resume_mode="extend", **ext_kw)
+    assert set(captured_ext) == {10}
+    resumed = str(tmp_path / "extended_resumed")
+    train(_epoch_tiny_cfg(), None, resumed, steps=5,
+          resume_from=captured_ext[10], resume_mode="exact", **ext_kw)
+    _assert_epoch_states_bit_equal(
+        extended + "/training_state.npz",
+        resumed + "/training_state.npz")
+
+
+def test_legacy_v4_epoch_state_refused_exact_extend_phase_ok(
+        tmp_path, monkeypatch):
+    # État v4 historique : échantillonnage par époques sans parcours
+    # persisté ni identité de mode. Exact/extend refusés
+    # (fail-closed), transition de phase explicite acceptée, et la
+    # phase se reprend ensuite exactement.
+    import json as _json
+
+    import numpy as np
+    from shion.train import train
+    dataset = _epoch_dataset_file(tmp_path)
+    kw = _epoch_kw(dataset)
+    captured = _capture_epoch_states(monkeypatch, tmp_path, cuts=(6,))
+    train(_epoch_tiny_cfg(), None, str(tmp_path / "base"), steps=15,
+          save_every=1, **kw)
+    with np.load(captured[6]) as data:
+        arrays = {k: data[k].copy() for k in data.files}
+    meta = _json.loads(str(arrays["meta_json"][0]))
+    meta["run"].pop("completion_epoch_sampling", None)
+    meta.pop("sampler_state", None)
+    arrays["meta_json"] = np.array([_json.dumps(meta)])
+    legacy = str(tmp_path / "v4_legacy_state.npz")
+    np.savez(legacy, **arrays)
+    for mode in ("exact", "extend"):
+        with pytest.raises(ValueError):
+            train(_epoch_tiny_cfg(), None,
+                  str(tmp_path / ("bad_" + mode)), steps=4,
+                  resume_from=legacy, resume_mode=mode, **kw)
+    # Le mode d'échantillonnage fait partie de l'identité : un état
+    # par époques repris sans époques est refusé en exact.
+    with pytest.raises(ValueError):
+        train(_epoch_tiny_cfg(), None, str(tmp_path / "bad_mode"),
+              steps=4, resume_from=captured[6], resume_mode="exact",
+              **dict(kw, completion_epoch_sampling=False))
+    captured_phase = _capture_epoch_states(monkeypatch, tmp_path,
+                                           cuts=(9,), tag="_phase")
+    summary = train(_epoch_tiny_cfg(), None, str(tmp_path / "phase"),
+                    steps=6, save_every=1, resume_from=legacy,
+                    resume_mode="phase", **kw)
+    assert summary["completion_epoch_sampling"] == 1.0
+    assert summary["pas_total"] == 12.0
+    train(_epoch_tiny_cfg(), None, str(tmp_path / "phase_resumed"),
+          steps=3, resume_from=captured_phase[9],
+          resume_mode="exact", **kw)
+    _assert_epoch_states_bit_equal(
+        str(tmp_path / "phase" / "training_state.npz"),
+        str(tmp_path / "phase_resumed" / "training_state.npz"))
+
+
+def test_epoch_sampler_state_validation_fail_closed():
+    import numpy as np
+    from shion.train import CompletionBatchSampler
+    n, width = 21, 6
+    ids = np.tile(np.arange(n, dtype=np.int64)[:, None], (1, width))
+    mask = np.ones((n, width), dtype=np.float64)
+    sampler = CompletionBatchSampler((ids, ids.copy(), mask), 4,
+                                     length_bucket=True,
+                                     epoch_sampling=True)
+    rng = np.random.default_rng(13)
+    list(sampler.batches(3, rng))
+    state = sampler.state_dict()
+    assert state["mode"] == "epoch" and state["cursor"] == 3
+    # Parcours corrompu (doublon, curseur hors bornes) : refusé.
+    bad = dict(state, chunks=[list(c) for c in state["chunks"]])
+    bad["chunks"][0][0] = bad["chunks"][1][0]
+    with pytest.raises(ValueError):
+        sampler.load_state(bad)
+    with pytest.raises(ValueError):
+        sampler.load_state(dict(state, cursor=99))
+    with pytest.raises(ValueError):
+        sampler.load_state(None)
+    with pytest.raises(ValueError):
+        sampler.load_state({})
+    # État bucketing avec remise : refusé en mode époques.
+    with pytest.raises(ValueError):
+        sampler.load_state({"pool": list(range(8)),
+                            "order": [0, 1], "cursor": 0})
+
+
+def test_checkpoint_merges_sha_real_training_state_format(tmp_path):
+    # Complément Ylan (issue #1 7851342779) : vrai training_state.npz
+    # BPE écrit par train(), pas une sentinelle plate. Le SHA est sous
+    # meta["config"], absent de la racine ; le précontrôle v4 doit le
+    # lire là, et toujours refuser un BPE différent.
+    import json as _json
+    from dataclasses import replace
+
+    import numpy as np
+
+    from shion.bpe import ByteBPE
+    from shion.config import NANO
+    from shion.train import train
+    texts = ["Q: Écris un programme UVI qui affiche les nombres.\n"
+             "R: ```uvi\n@UVI\n@SYNTAX INDENT\n! 1\n```\n\n"] * 30
+    bpe = ByteBPE.train(texts, vocab_size=340)
+    merges = str(tmp_path / "bpe_merges.json")
+    bpe.save(merges)
+    dataset = tmp_path / "train.jsonl"
+    dataset.write_text("".join(_json.dumps(r) + "\n"
+                               for r in [_record("r%d" % i)
+                                         for i in range(20)]),
+                       encoding="utf-8")
+    cfg = replace(NANO, name="shion-nano-bpe-v4-test", d_model=48,
+                  n_layer=2, n_head=4, d_ff=96, window=64,
+                  use_rope=True)
+    out = str(tmp_path / "ckpt")
+    train(cfg, None, out, steps=2, seq_len=32, grad_accum_steps=1,
+          log_every=2, val_fraction=0.0, tokenizer_kind="bpe",
+          merges_path=merges, dataset_jsonl=str(dataset))
+    with np.load(out + "/training_state.npz") as state:
+        meta = _json.loads(str(state["meta_json"][0]))
+    assert "tokenizer_merges_sha256" not in meta  # pas à la racine
+    assert meta["config"]["tokenizer_merges_sha256"] == \
+        bpe.merges_sha256()
+    assert v4_run.checkpoint_merges_sha256(meta) == \
+        bpe.merges_sha256()
+    # BPE différent : refusé par la comparaison du précontrôle.
+    other = ByteBPE.train(["autre texte sans rapport " * 20],
+                          vocab_size=300)
+    assert v4_run.checkpoint_merges_sha256(meta) != \
+        other.merges_sha256()
+    # Désaccord config vs racine : refusé, jamais tranché en silence.
+    conflict = dict(meta, tokenizer_merges_sha256="0" * 64)
+    with pytest.raises(ValueError):
+        v4_run.checkpoint_merges_sha256(conflict)
+    assert v4_run.checkpoint_merges_sha256({}) is None

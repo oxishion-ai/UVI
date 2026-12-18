@@ -349,19 +349,18 @@ def test_fake_eval_and_excluded_hashes_rejected_atomically():
     assert not {r["code_sha256"] for r in records3} & excluded_codes
 
 
-def test_real_eval_digests_disjoint_if_present():
-    candidates = [
-        os.path.join(ROOT, "..", "UVI-eval-v7", "eval_v7",
-                     "tasks_public.jsonl"),
-        os.path.join(ROOT, "eval_v7", "tasks_public.jsonl"),
-    ]
-    path = next((p for p in candidates if os.path.exists(p)), None)
-    if path is None:
-        pytest.skip("jeu d'évaluation public absent de ce checkout")
+def test_real_eval_digests_disjoint():
+    # Source partagée avec le lanceur v4 : les empreintes publiques
+    # commitées et épinglées (SHA du tasks_public.jsonl de la PR #3),
+    # jamais un checkout voisin. Aucun skip sur copie fraîche :
+    # load_eval_digests échoue fermé si le fichier est absent,
+    # tronqué ou différent de l'épingle.
+    path = os.path.join(ROOT, "shion_data", "data", "eval_digests.json")
     # Empreintes uniquement : jamais de gabarit ni de contenu.
     prompt_hashes, output_hashes, count = \
         synthetic_v4.load_eval_digests(path)
-    assert count > 0 and prompt_hashes and output_hashes
+    assert count == synthetic.PINNED_EVAL_TASK_COUNT
+    assert prompt_hashes and output_hashes
     records, stats = synthetic_v4.generate_dataset(
         quotas=synthetic_v4.scaled_quotas(280),
         eval_prompt_hashes=prompt_hashes,

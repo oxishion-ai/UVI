@@ -245,24 +245,26 @@ def test_fake_eval_and_excluded_hashes_rejected_atomically():
         {r["expected_output_sha256"] for r in kept3}
 
 
-def test_real_eval_digests_disjoint_if_present():
-    path = os.path.join(os.path.dirname(ROOT),
-                        "UVI-eval-frozen-6df1784", "eval_v7",
-                        "tasks_public.jsonl")
-    if not os.path.isfile(path):
-        pytest.skip("banc gelé absent de ce checkout")
+def test_real_eval_digests_disjoint_pinned_committed():
+    # Source partagée avec les lanceurs v4/v5 : les empreintes
+    # publiques commitées et épinglées (octets canoniques du sidecar,
+    # 200 tâches), jamais un checkout voisin. Aucun skip sur copie
+    # fraîche : load_eval_digests échoue fermé si le fichier est
+    # absent, tronqué ou différent de l'épingle (revue Ylan PR #10).
+    path = os.path.join(ROOT, "shion_data", "data",
+                        "eval_digests.json")
     prompt_hashes, output_hashes, count = \
-        synthetic.load_eval_digests(path)
-    assert count > 0
+        synthetic_v5.load_eval_digests(path)
+    assert count == synthetic.PINNED_EVAL_TASK_COUNT == 200
+    assert len(prompt_hashes) == 200 and output_hashes
     records, stats = synthetic_v5.generate_dataset(
         quotas=synthetic_v5.scaled_quotas(350),
         eval_prompt_hashes=prompt_hashes,
         eval_output_hashes=output_hashes)
     assert stats["accepted"] == 350
-    overlap = synthetic.overlap_counts(records, prompt_hashes,
-                                       output_hashes)
-    assert overlap == {"prompt_overlap": 0,
-                       "expected_output_overlap": 0}
+    assert synthetic_v5.overlap_counts(
+        records, prompt_hashes, output_hashes) == {
+            "prompt_overlap": 0, "expected_output_overlap": 0}
 
 
 def test_write_jsonl_manifest_and_cli(tmp_path, capsys):

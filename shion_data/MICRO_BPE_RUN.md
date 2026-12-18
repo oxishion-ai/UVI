@@ -1,4 +1,13 @@
-# Run Micro RoPE+BPE — mesure honnête (Track B)
+# Run Micro BPE (PR #6)
+
+> **Reconstruction 18 déc. 2026 (revue Ylan PR #6)** : la branche a été
+> reconstruite sur les dernières #4 (`cc473fd`, reprise exacte) et #5
+> (`101796d`, tokenizer synthétique propre), ajouts isolés de #6
+> réappliqués. Les chiffres du run ci-dessous sont ceux du run
+> historique publié (non relancé : aucun gain de score revendiqué) ;
+> la reprise exacte avec BPE est désormais testée en A/B (13 micro-pas,
+> accumulation 3, interruptions 6/7, poids et moments strictement
+> égaux), et les anciennes fusions mixtes sont refusées par empreinte.
 
 Premier entraînement Micro de bout en bout sur identifiants BPE, données
 **synthétiques v7 vérifiées uniquement**. Le corpus historique
