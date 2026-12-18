@@ -109,8 +109,9 @@ def _safe_name(name: str) -> str:
 # issu des fusions, empreinte déclarée dans checkpoint et état de reprise.
 # Les anciennes fusions MIXTES (synthétique + corpus historique déprécié,
 # première tête PR #5) sont refusées par empreinte de fichier ET empreinte
-# canonique, même renommées/reformatées ; un manifeste de provenance
-# voisin incohérent ou déclarant le corpus historique est aussi refusé.
+# canonique, même renommées/reformatées ; le manifeste de provenance
+# CORRESPONDANT (<stem>_manifest.json) illisible, incohérent ou
+# déclarant le corpus historique est aussi refusé (fail-closed).
 # Les fusions à provenance autorisée (synthétique vérifié, corpus jouet
 # de test) restent acceptées : ce n'est pas une liste blanche fermée.
 
@@ -132,25 +133,52 @@ def _check_merges_provenance(merges_path: str, bpe) -> None:
             "corpus historique déprécié (empreinte bloquée). Utiliser les "
             "fusions synthétiques seules de shion_data/data/ "
             "(bpe_merges.json PR #5 ou bpe_merges_synthetic.json PR #6).")
+    # Manifeste CORRESPONDANT à l'artefact : <stem>_manifest.json
+    # (bpe_merges.json -> bpe_merges_manifest.json, PR #5 ;
+    # bpe_merges_synthetic.json -> bpe_merges_synthetic_manifest.json,
+    # PR #6). Seul ce manifeste est contrôlé : celui d'un autre artefact
+    # coexistant dans le même dossier ne concerne pas celui-ci. Sans
+    # manifeste correspondant (fixtures locales), l'artefact reste
+    # accepté -- pas de liste blanche fermée. Mais un manifeste
+    # correspondant présent est vérifié fail-closed : illisible,
+    # incohérent (artifact ou empreinte) ou déclarant le corpus
+    # historique => refus, jamais de retour silencieux.
+    stem = os.path.splitext(os.path.basename(merges_path))[0]
     manifest_path = os.path.join(
         os.path.dirname(os.path.abspath(merges_path)),
-        "bpe_merges_manifest.json")
+        stem + "_manifest.json")
     if os.path.isfile(manifest_path):
         try:
             with open(manifest_path, "r", encoding="utf-8") as handle:
                 manifest = json.load(handle)
-        except (OSError, ValueError):
-            return
-        declared = manifest.get("merges_sha256")
+        except (OSError, ValueError) as exc:
+            raise ValueError(
+                "Fusions BPE refusées : manifeste de provenance "
+                "correspondant illisible (%s) : %s"
+                % (manifest_path, exc)) from exc
+        if not isinstance(manifest, dict):
+            raise ValueError(
+                "Fusions BPE refusées : manifeste de provenance "
+                "correspondant incohérent (pas un objet JSON) : %s"
+                % manifest_path)
         artifact = os.path.basename(str(manifest.get("artifact", "")))
-        if declared and artifact == os.path.basename(merges_path) \
-                and declared != file_sha:
+        if artifact != os.path.basename(merges_path):
+            raise ValueError(
+                "Fusions BPE refusées : le manifeste correspondant %s "
+                "désigne un autre artefact (%r != %r)."
+                % (manifest_path, artifact,
+                   os.path.basename(merges_path)))
+        declared = manifest.get("merges_sha256")
+        if declared != file_sha:
             raise ValueError(
                 "Fusions BPE refusées : empreinte %s != manifeste de "
                 "provenance %s" % (file_sha, declared))
         historical = manifest.get("historical_corpus") or {}
-        if artifact == os.path.basename(merges_path) \
-                and historical.get("trained_on"):
+        if not isinstance(historical, dict):
+            raise ValueError(
+                "Fusions BPE refusées : manifeste de provenance "
+                "correspondant incohérent (historical_corpus).")
+        if historical.get("trained_on"):
             raise ValueError(
                 "Fusions BPE refusées : le manifeste déclare un "
                 "entraînement sur le corpus historique déprécié.")
@@ -713,14 +741,51 @@ def train(
     return resume
 
 
+def _assert_not_historical(path: str, data: Optional[bytes] = None,
+                           fingerprints=None) -> str:
+    """Contrôle PR #5 (shion_data.tokenizer_hookup.assert_not_historical :
+    chemin sous shion/corpus/, nom historique, empreinte SHA-256),
+    converti en ValueError testable. Fail-closed : module ou manifeste
+    corpus illisible => refus, rien n'est entraîné."""
+    try:
+        from shion_data.tokenizer_hookup import assert_not_historical
+    except ImportError as exc:
+        raise ValueError(
+            "Corpus refusé : contrôle du corpus historique "
+            "indisponible (%s), rien n'est entraîné." % exc) from exc
+    try:
+        return assert_not_historical(path, data, fingerprints)
+    except SystemExit as exc:
+        raise ValueError(str(exc)) from None
+
+
 def _corpus_from_dir(corpus_dir: str) -> str:
+    # --corpus-dir explicite ne contourne pas la politique corpus
+    # (décision d'Axel, 18 déc. 2026) : le dossier ET chaque fichier
+    # .txt passent le contrôle PR #5 avant tout entraînement, et le
+    # dossier est vérifié avant même de lister/lire son contenu.
+    # Empreintes chargées une fois, fail-closed si le manifeste corpus
+    # est illisible.
+    try:
+        from shion_data.tokenizer_hookup import historical_fingerprints
+        fingerprints = historical_fingerprints()
+    except ImportError as exc:
+        raise ValueError(
+            "Corpus refusé : contrôle du corpus historique "
+            "indisponible (%s), rien n'est entraîné." % exc) from exc
+    except SystemExit as exc:
+        raise ValueError(str(exc)) from None
+    _assert_not_historical(corpus_dir, data=b"", fingerprints=fingerprints)
     textes = []
     if os.path.isdir(corpus_dir):
         for nom in sorted(os.listdir(corpus_dir)):
             chemin = os.path.join(corpus_dir, nom)
             if nom.endswith(".txt") and os.path.isfile(chemin):
-                with open(chemin, "r", encoding="utf-8") as f:
-                    textes.append(f.read())
+                with open(chemin, "rb") as f:
+                    data = f.read()
+                _assert_not_historical(chemin, data=data,
+                                       fingerprints=fingerprints)
+                textes.append(data.decode("utf-8"))
     if not textes:
         raise FileNotFoundError(
             "Aucun corpus .txt trouvé dans %r. Le corpus historique "
@@ -739,9 +804,11 @@ if __name__ == "__main__":
     parser.add_argument("--preset", default="shion-nano", choices=sorted(PRESETS),
                          help="Palier à entraîner (voir config.py).")
     parser.add_argument("--corpus-dir", default=None,
-                         help="Dossier de .txt explicite. Sans défaut : le "
-                              "corpus historique shion/corpus/ est déprécié "
-                              "et ne doit pas être entraîné ; préférer "
+                         help="Dossier de .txt explicite, contrôlé contre le "
+                              "corpus historique (chemin, nom, empreinte : "
+                              "refus fail-closed). Sans défaut : le corpus "
+                              "historique shion/corpus/ est déprécié et ne "
+                              "doit pas être entraîné ; préférer "
                               "--dataset-jsonl.")
     parser.add_argument("--out", default=None,
                          help="Dossier de sortie. Défaut : shion/weights/<preset>.")

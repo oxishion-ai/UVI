@@ -276,3 +276,109 @@ def test_bpe_exact_resume_matches_uninterrupted(tmp_path, monkeypatch,
         assert len(names) == 54  # 18 tenseurs x (poids, m, v)
         for name in names:
             assert np.array_equal(a[name], b[name]), name
+
+
+def _synthetic_merges_file(tmp_path, vocab=340):
+    bpe = ByteBPE.train(_TEXTS, vocab_size=vocab)
+    path = str(tmp_path / "bpe_merges_synthetic.json")
+    bpe.save(path)
+    return bpe, path
+
+
+def test_synthetic_merges_corresponding_manifest_fail_closed(tmp_path):
+    # Revue PR #6 (6413869622) : le manifeste CORRESPONDANT
+    # bpe_merges_synthetic_manifest.json doit être lu, fail-closed.
+    import hashlib
+
+    _bpe, merges = _synthetic_merges_file(tmp_path)
+    file_sha = hashlib.sha256(open(merges, "rb").read()).hexdigest()
+    manifest_path = tmp_path / "bpe_merges_synthetic_manifest.json"
+    # Sans manifeste correspondant : fixture locale acceptée.
+    resolve_tokenizer(NANO, "bpe", merges)
+    # Manifeste du voisin bpe_merges.json seul : ne concerne pas
+    # l'artefact synthétique, même s'il déclare le corpus historique.
+    (tmp_path / "bpe_merges_manifest.json").write_text(json.dumps({
+        "artifact": "shion_data/data/bpe_merges.json",
+        "merges_sha256": "0" * 64,
+        "historical_corpus": {"trained_on": True}}), encoding="utf-8")
+    resolve_tokenizer(NANO, "bpe", merges)
+    base = {"artifact": "shion_data/data/bpe_merges_synthetic.json",
+            "merges_sha256": file_sha,
+            "historical_corpus": {"trained_on": False}}
+    # Cohérent : accepté.
+    manifest_path.write_text(json.dumps(base), encoding="utf-8")
+    resolve_tokenizer(NANO, "bpe", merges)
+    # trained_on=true : refusé.
+    bad = dict(base, historical_corpus={"trained_on": True})
+    manifest_path.write_text(json.dumps(bad), encoding="utf-8")
+    with pytest.raises(ValueError, match="historique"):
+        resolve_tokenizer(NANO, "bpe", merges)
+    # SHA différent : refusé.
+    manifest_path.write_text(
+        json.dumps(dict(base, merges_sha256="0" * 64)), encoding="utf-8")
+    with pytest.raises(ValueError, match="manifeste"):
+        resolve_tokenizer(NANO, "bpe", merges)
+    # Artifact différent dans le manifeste correspondant : refusé.
+    manifest_path.write_text(json.dumps(dict(
+        base, artifact="shion_data/data/bpe_merges.json")),
+        encoding="utf-8")
+    with pytest.raises(ValueError, match="autre artefact"):
+        resolve_tokenizer(NANO, "bpe", merges)
+    # JSON invalide : refusé (fail-closed, pas de retour silencieux).
+    manifest_path.write_text("{pas du json", encoding="utf-8")
+    with pytest.raises(ValueError, match="illisible"):
+        resolve_tokenizer(NANO, "bpe", merges)
+
+
+def test_corpus_from_dir_refuses_historical(tmp_path, monkeypatch):
+    # Revue PR #6 (6413869622) : --corpus-dir explicite ne doit pas
+    # accepter le corpus historique. Fixtures tmp uniquement, le vrai
+    # shion/corpus/ n'est jamais lu.
+    import hashlib
+
+    import shion_data.tokenizer_hookup as hookup
+    from shion.train import _corpus_from_dir
+
+    # Dossier légitime hors corpus historique : accepté.
+    legit = tmp_path / "textes"
+    legit.mkdir()
+    (legit / "exemple.txt").write_text("bonjour UVI\n", encoding="utf-8")
+    assert "bonjour UVI" in _corpus_from_dir(str(legit))
+    # Dossier simulant shion/corpus (chemin historique monkeypatché) :
+    # refusé avant lecture de son contenu.
+    fake_corpus = tmp_path / "shion" / "corpus"
+    fake_corpus.mkdir(parents=True)
+    (fake_corpus / "ancien.txt").write_text("vieux motif\n",
+                                            encoding="utf-8")
+    monkeypatch.setattr(hookup, "HISTORICAL_CORPUS_DIR", str(fake_corpus))
+    with pytest.raises(ValueError, match="corpus historique"):
+        _corpus_from_dir(str(fake_corpus))
+    with pytest.raises(ValueError, match="corpus historique"):
+        _corpus_from_dir(str(tmp_path / "shion" / "corpus" / "."))
+    monkeypatch.undo()
+    # Fichier au nom historique (fixture) : refusé.
+    monkeypatch.setattr(hookup, "historical_filenames",
+                        lambda *a, **k: {"ancien.txt"})
+    named = tmp_path / "copie"
+    named.mkdir()
+    (named / "ancien.txt").write_text("contenu quelconque\n",
+                                      encoding="utf-8")
+    with pytest.raises(ValueError, match="nom d'un fichier"):
+        _corpus_from_dir(str(named))
+    monkeypatch.undo()
+    # Fichier à empreinte historique (fixture, autre nom) : refusé.
+    payload = b"contenu historique simule\n"
+    monkeypatch.setattr(
+        hookup, "historical_fingerprints",
+        lambda *a, **k: {hashlib.sha256(payload).hexdigest()})
+    copied = tmp_path / "renomme"
+    copied.mkdir()
+    (copied / "nouveau_nom.txt").write_bytes(payload)
+    with pytest.raises(ValueError, match="empreinte SHA-256"):
+        _corpus_from_dir(str(copied))
+    # Manifeste corpus illisible : fail-closed.
+    def _unreadable(*a, **k):
+        raise SystemExit("ERREUR: manifeste corpus illisible (fixture)")
+    monkeypatch.setattr(hookup, "historical_fingerprints", _unreadable)
+    with pytest.raises(ValueError, match="illisible"):
+        _corpus_from_dir(str(legit))
