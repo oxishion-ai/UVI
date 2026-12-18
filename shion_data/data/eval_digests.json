@@ -384,5 +384,7 @@
     "f802f8cc822540d45154a762f7961a4b0d363a882c73b73af314e0ec70c5df71",
     "fa676092a7bcacdd125398cc349b3bec5e2ab6c351c6b41e02980c94bcb90856",
     "fd7251c4efa098828574f8caabaa3d353aa89304cfdea743a4d6c785bfb66e8e"
-  ]
+  ],
+  "source_commit": "b6be874 (PR #3)",
+  "source_file_sha256": "48a9284b9885bd7cf21f6f5c4611f277b2feab8b77f4d04b33ee4c46b0e3140d"
 }
