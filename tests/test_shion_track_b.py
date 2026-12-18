@@ -132,8 +132,7 @@ def test_checkpoint_meta_roundtrip_and_legacy_defaults(tmp_path):
     rng = np.random.default_rng(0)
     params = init_params(cfg, rng)
     out = str(tmp_path / "ckpt")
-    # Checkpoint BPE : les fusions sont obligatoires (embarquées +
-    # empreinte au meta) ; sans elles, save_checkpoint refuse.
+    # Checkpoint BPE : fusions obligatoires (embarquées + empreinte).
     with pytest.raises(ValueError):
         save_checkpoint(out, params, cfg)
     bpe = ByteBPE([(260 + i - 1 if i else 0, 1) for i in range(252)])
@@ -190,9 +189,11 @@ def test_train_validation_and_resume(tmp_path):
     assert os.path.isfile(state)
     assert load_meta(out)["use_rope"] is True
 
+    # Prolongation explicite au-delà du run prévu (nouveau calendrier).
     resumed = train(cfg, _CORPUS, out, steps=8, seq_len=32,
                     grad_accum_steps=4, lr=3e-3, seed=1, log_every=8,
-                    val_fraction=0.2, val_batches=2, resume_from=state)
+                    val_fraction=0.2, val_batches=2, resume_from=state,
+                    resume_mode="extend")
     assert resumed["pas_total"] == 24
     assert np.isfinite(resumed["perte_finale"])
 
@@ -205,6 +206,162 @@ def test_resume_rejects_incompatible_config(tmp_path):
         train(_tiny(use_rope=False, vocab_size=260), _CORPUS, out, steps=4, seq_len=32,
               grad_accum_steps=2, log_every=4, val_fraction=0.0,
               resume_from=os.path.join(out, "training_state.npz"))
+
+
+def _load_state_arrays(path):
+    with np.load(path) as data:
+        return {k: data[k].copy() for k in data.files}
+
+
+@pytest.mark.parametrize("interrupt", [6, 7])
+def test_exact_resume_matches_uninterrupted(tmp_path, monkeypatch, interrupt):
+    # Revue PR #4 : interruption au milieu d'un run prévu à la même
+    # longueur (12 micro-pas, accumulation 3), à la frontière d'un
+    # groupe (6) et en milieu de groupe (7, gradients partiels en
+    # attente) ; même graine, même suite de lots/LR (warmup+cosinus) ;
+    # poids ET moments Adam strictement égaux au run ininterrompu.
+    import shutil
+
+    import shion.train as train_mod
+
+    cfg = _tiny(use_rope=True, vocab_size=260)
+    kw = dict(seq_len=32, grad_accum_steps=3, lr=3e-3, seed=7,
+              log_every=100, warmup_steps=1, min_lr_ratio=0.1,
+              val_fraction=0.0)
+    out_a = str(tmp_path / "a")
+    train(cfg, _CORPUS, out_a, steps=12, **kw)
+    state_a = _load_state_arrays(os.path.join(out_a, "training_state.npz"))
+
+    out_b = str(tmp_path / "b")
+    original = train_mod._save_training_state
+
+    def interrupt_after_checkpoint(path, *args, **kwargs):
+        original(path, *args, **kwargs)
+        if args[2] == interrupt:  # step positionnel
+            shutil.copy(path, path + ".interrupt")
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(train_mod, "_save_training_state",
+                        interrupt_after_checkpoint)
+    with pytest.raises(KeyboardInterrupt):
+        train(cfg, _CORPUS, out_b, steps=12, save_every=interrupt, **kw)
+    monkeypatch.undo()
+
+    train(cfg, _CORPUS, out_b, steps=12 - interrupt,
+          resume_from=os.path.join(out_b, "training_state.npz.interrupt"),
+          **kw)
+    state_b = _load_state_arrays(os.path.join(out_b, "training_state.npz"))
+    for key, arr in state_a.items():
+        if key.startswith(("param::", "m::", "v::")):
+            assert np.array_equal(arr, state_b[key]), key
+    assert int(state_b["opt_t"][0]) == int(state_a["opt_t"][0])
+    assert int(state_b["step"][0]) == 12
+
+
+def test_exact_resume_rejects_config_and_schedule_changes(tmp_path):
+    cfg = _tiny(use_rope=True, vocab_size=260)
+    out = str(tmp_path / "run")
+    kw = dict(seq_len=32, grad_accum_steps=3, lr=3e-3, seed=7,
+              log_every=100, warmup_steps=1, val_fraction=0.0)
+    train(cfg, _CORPUS, out, steps=12, **kw)
+    state = os.path.join(out, "training_state.npz")
+    # n_head / rope_theta différents : refusés (config complète vérifiée).
+    for changed in (_tiny(use_rope=True, vocab_size=260, n_head=2),
+                    _tiny(use_rope=True, vocab_size=260, rope_theta=500.0)):
+        with pytest.raises(ValueError):
+            train(changed, _CORPUS, out, steps=3, resume_from=state, **kw)
+    # Dépassement de la longueur prévue en mode exact : refusé.
+    with pytest.raises(ValueError):
+        train(cfg, _CORPUS, out, steps=3, resume_from=state, **kw)
+    # Calendrier différent en mode exact : refusé ; en prolongation
+    # explicite, accepté.
+    with pytest.raises(ValueError):
+        train(cfg, _CORPUS, out, steps=3, resume_from=state,
+              **dict(kw, lr=1e-3))
+    summary = train(cfg, _CORPUS, out, steps=3, resume_from=state,
+                    resume_mode="extend", **dict(kw, lr=1e-3))
+    assert summary["pas_total"] == 15
+
+
+@pytest.mark.parametrize("interrupt", [6, 7])
+def test_interrupted_extend_then_exact_matches_uninterrupted(
+        tmp_path, monkeypatch, interrupt):
+    # Rejeu Ylan PR #4 (18 déc.) : run initial achevé à 9 micro-pas,
+    # prolongation extend prévue sur 12, interruption à 6/7 micro-pas
+    # dans la prolongation, continuation exact. Sans origine du
+    # calendrier persistée, exact réindexait le cosinus sur opt.t
+    # absolu et les poids divergeaient ; avec schedule_start_opt_t,
+    # poids ET moments Adam sont strictement égaux à la prolongation
+    # ininterrompue.
+    import shutil
+
+    import shion.train as train_mod
+
+    cfg = _tiny(use_rope=True, vocab_size=260)
+    kw = dict(seq_len=32, grad_accum_steps=3, lr=3e-3, seed=7,
+              log_every=100, warmup_steps=1, min_lr_ratio=0.1,
+              val_fraction=0.0)
+    ext_kw = dict(kw, lr=2e-3)  # nouveau calendrier de prolongation
+
+    out_a = str(tmp_path / "a")
+    train(cfg, _CORPUS, out_a, steps=9, **kw)
+    train(cfg, _CORPUS, out_a, steps=12, resume_mode="extend",
+          resume_from=os.path.join(out_a, "training_state.npz"), **ext_kw)
+    state_a = _load_state_arrays(os.path.join(out_a, "training_state.npz"))
+
+    out_b = str(tmp_path / "b")
+    train(cfg, _CORPUS, out_b, steps=9, **kw)
+    original = train_mod._save_training_state
+
+    def interrupt_after_checkpoint(path, *args, **kwargs):
+        original(path, *args, **kwargs)
+        if args[2] == 9 + interrupt:  # pas global dans la prolongation
+            shutil.copy(path, path + ".interrupt")
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(train_mod, "_save_training_state",
+                        interrupt_after_checkpoint)
+    with pytest.raises(KeyboardInterrupt):
+        train(cfg, _CORPUS, out_b, steps=12, resume_mode="extend",
+              save_every=interrupt,
+              resume_from=os.path.join(out_b, "training_state.npz"),
+              **ext_kw)
+    monkeypatch.undo()
+
+    train(cfg, _CORPUS, out_b, steps=12 - interrupt,
+          resume_from=os.path.join(out_b, "training_state.npz.interrupt"),
+          **ext_kw)
+    state_b = _load_state_arrays(os.path.join(out_b, "training_state.npz"))
+    for key, arr in state_a.items():
+        if key.startswith(("param::", "m::", "v::")):
+            assert np.array_equal(arr, state_b[key]), key
+    assert int(state_b["opt_t"][0]) == int(state_a["opt_t"][0])
+    assert int(state_b["step"][0]) == 21
+
+
+def test_exact_resume_refuses_state_without_schedule_origin(tmp_path):
+    # État écrit avant la persistance de schedule_start_opt_t : origine
+    # inconnue (run initial ou prolongation indiscernables) -> exact
+    # refuse explicitement, extend reste possible.
+    import json as _json
+
+    cfg = _tiny(use_rope=True, vocab_size=260)
+    out = str(tmp_path / "run")
+    kw = dict(seq_len=32, grad_accum_steps=3, lr=3e-3, seed=7,
+              log_every=100, warmup_steps=1, val_fraction=0.0)
+    train(cfg, _CORPUS, out, steps=9, **kw)
+    state = os.path.join(out, "training_state.npz")
+    arrays = _load_state_arrays(state)
+    meta = _json.loads(str(arrays["meta_json"][0]))
+    del meta["run"]["schedule_start_opt_t"]
+    arrays["meta_json"] = np.array([_json.dumps(meta)])
+    legacy = os.path.join(out, "legacy_state.npz")
+    np.savez(legacy, **arrays)
+    with pytest.raises(ValueError, match="schedule_start_opt_t"):
+        train(cfg, _CORPUS, out, steps=3, resume_from=legacy, **kw)
+    summary = train(cfg, _CORPUS, out, steps=3, resume_from=legacy,
+                    resume_mode="extend", **kw)
+    assert summary["pas_total"] == 12
 
 
 # ------------------------------------------------------------------ BPE

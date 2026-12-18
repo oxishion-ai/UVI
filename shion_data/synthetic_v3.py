@@ -61,8 +61,9 @@ Génération déterministe, graine par défaut 20261221, 24 000 exemples
 par défaut (quotas proportionnels via ``scaled_quotas``). Régénération
 depuis la racine du dépôt :
 
-    python3 -m shion_data.synthetic_v3 \
-        --eval-tasks ../UVI-eval-v7/eval_v7/tasks_public.jsonl
+    python3 -m shion_data.synthetic_v3
+    (empreintes publiques épinglées du jeu figé PR #3 par défaut ;
+    --eval-tasks n'accepte que ce même fichier figé)
 """
 from __future__ import annotations
 
@@ -77,8 +78,11 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from shion_data.synthetic import (
+    PINNED_EVAL_SOURCE_COMMIT,
+    PINNED_EVAL_TASKS_SHA256,
     SYSTEM_PROMPT,
     Candidate,
+    assert_pinned_eval_source,
     code_digest,
     dataset_size_stats,
     load_eval_digests,
@@ -2427,21 +2431,39 @@ def main(argv=None) -> int:
              "proportionnellement (défaut : %d)" % DEFAULT_COUNT)
     parser.add_argument(
         "--eval-tasks", default="",
-        help="chemin vers eval_v7/tasks_public.jsonl (PR #3) ; seules "
-             "ses empreintes sont lues, pour la disjonction")
+        help="chemin vers eval_v7/tasks_public.jsonl (PR #3, jeu figé "
+             "épinglé uniquement) ; seules ses empreintes sont lues, "
+             "pour la disjonction")
+    parser.add_argument(
+        "--eval-digests",
+        default=str(Path(__file__).resolve().parent / "data"
+                    / "eval_digests.json"),
+        help="empreintes publiques d'évaluation commitées (défaut: "
+             "%(default)s ; ignoré si --eval-tasks est fourni)")
     parser.add_argument(
         "--out-dir", default=str(Path(__file__).resolve().parent),
         help="dossier shion_data de sortie")
     args = parser.parse_args(argv)
 
-    eval_prompt_hashes: Set[str] = set()
-    eval_output_hashes: Set[str] = set()
-    eval_info = None
-    if args.eval_tasks:
-        eval_prompt_hashes, eval_output_hashes, eval_count = \
-            load_eval_digests(args.eval_tasks)
-        eval_info = {
-            "eval_tasks_file": Path(args.eval_tasks).name,
+    # Disjonction OBLIGATOIRE contre le jeu figé PR #3 épinglé
+    # (revue Ylan PR #8 : pas de génération non filtrée en silence,
+    # pas d'autre jeu). Par défaut les empreintes publiques commitées.
+    eval_source = args.eval_tasks or args.eval_digests
+    if not Path(eval_source).is_file():
+        parser.error(
+            "source d'empreintes d'évaluation introuvable : %s "
+            "(jeu figé PR #3 requis, génération non filtrée refusée)"
+            % eval_source)
+    try:
+        assert_pinned_eval_source(eval_source)
+    except ValueError as exc:
+        parser.error(str(exc))
+    eval_prompt_hashes, eval_output_hashes, eval_count = \
+        load_eval_digests(eval_source)
+    eval_info = {
+            "eval_tasks_file": Path(eval_source).name,
+            "eval_tasks_sha256": PINNED_EVAL_TASKS_SHA256,
+            "eval_source_commit": PINNED_EVAL_SOURCE_COMMIT,
             "eval_task_count": eval_count,
             "method": ("reject candidate (and its whole contrast "
                        "group) if prompt_sha256 in eval prompt hashes "
