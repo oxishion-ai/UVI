@@ -179,8 +179,11 @@ def _save_training_state(path, params, opt, step, config, *, rng=None,
     paramètres FP32, moments Adam et compteur, état du générateur de
     tirage des lots, gradients partiels accumulés et leur compteur
     (interruption en milieu de groupe d'accumulation), calendrier LR
-    global et longueur prévue du run, identité du corpus et config
-    complète (voir _load_training_state pour la vérification)."""
+    et son origine (`schedule_start_opt_t` : 0 sur un run neuf, opt.t
+    au lancement d'une prolongation extend — sans elle, la reprise
+    exacte d'une prolongation interrompue réindexerait le calendrier
+    sur opt.t absolu), longueur prévue du run, identité du corpus et
+    config complète (voir _load_training_state pour la vérification)."""
     import numpy as _np
     arrays = {"step": _np.array([step]), "opt_t": _np.array([opt.t]),
               "accum_count": _np.array([accum_count])}
@@ -266,6 +269,13 @@ def _load_training_state(path, params, opt, config, *, rng=None,
         opt.t = int(data["opt_t"][0])
         step = int(data["step"][0])
         accum_count = int(data["accum_count"][0])
+        origin = run_meta.get("schedule_start_opt_t")
+        if origin is not None and (not isinstance(origin, int)
+                                   or not 0 <= origin <= opt.t):
+            raise ValueError(
+                "Reprise impossible : origine du calendrier LR "
+                "incohérente (schedule_start_opt_t=%r, opt_t=%r)"
+                % (origin, opt.t))
         planned = run_meta.get("planned_total_steps")
         accum_steps = run_meta.get("grad_accum_steps")
         if not isinstance(planned, int) or not 0 <= step <= planned \
@@ -329,7 +339,17 @@ def train(
         tirage et gradients partiels continuent, mais un NOUVEAU
         calendrier (warmup + cosinus sur les `steps` demandés) démarre ;
         ce n'est pas la continuation exacte du run initial. L'identité
-        du corpus et seq_len restent exigées.
+        du corpus et seq_len restent exigées. L'origine du calendrier
+        (schedule_start_opt_t) est persistée : interrompre la
+        prolongation puis la continuer en mode exact reproduit la
+        prolongation ininterrompue bit à bit. L'origine du nouveau
+        calendrier (`schedule_start_opt_t` = opt.t au lancement) est
+        persistée dans l'état : interrompre la prolongation puis la
+        continuer en mode exact reproduit donc exactement la
+        prolongation ininterrompue. Un état ancien sans origine
+        connue est refusé en mode exact (impossible de savoir si son
+        calendrier partait de 0 ou d'une prolongation) ; extend reste
+        possible, avec une nouvelle origine.
       L'état est réécrit à chaque checkpoint intermédiaire et à la fin,
       dans <out_dir>/training_state.npz.
     - `save_every` : checkpoint intermédiaire tous les N micro-pas."""
@@ -370,6 +390,13 @@ def train(
     start_step = 0
     accum_grads = zero_like_params(params)
     accum_count = 0
+    # Origine du calendrier LR (opt.t au lancement du segment courant) :
+    # 0 sur un run neuf, opt.t au lancement d'une prolongation, valeur
+    # restaurée en reprise exacte. Persistée dans l'état : sans elle,
+    # une prolongation interrompue puis continuée en exact indexerait
+    # le cosinus sur opt.t absolu au lieu de l'indice dans le segment
+    # (revue PR #4, rejeu du 18 déc.).
+    schedule_start_opt_t = 0
     # Longueur prévue du run (micro-pas) et horizon du calendrier LR.
     planned_total = steps
     total_opt_steps = max(1, math.ceil(steps / grad_accum_steps))
@@ -384,6 +411,18 @@ def train(
             resume_from, params, opt, config, rng=rng,
             expected_run=expected)
         if resume_mode == "exact":
+            if "schedule_start_opt_t" not in saved_run:
+                # État écrit avant la persistance de l'origine : on ne
+                # peut pas distinguer un run initial (origine 0) d'une
+                # prolongation (origine > 0), donc pas de promesse
+                # d'exactitude. Une prolongation explicite reste
+                # possible : elle démarre un nouveau calendrier.
+                raise ValueError(
+                    "Reprise exacte impossible : état sans origine du "
+                    "calendrier LR (schedule_start_opt_t absent) ; "
+                    "utiliser resume_mode='extend' pour repartir sur "
+                    "un nouveau calendrier")
+            schedule_start_opt_t = int(saved_run["schedule_start_opt_t"])
             planned_total = int(saved_run["planned_total_steps"])
             total_opt_steps = int(saved_run["total_opt_steps"])
             if start_step + steps > planned_total:
@@ -394,31 +433,32 @@ def train(
                     % (start_step, steps, planned_total))
         else:
             planned_total = start_step + steps
+            schedule_start_opt_t = opt.t
         print("Reprise (%s) depuis %s au pas %d"
               % (resume_mode, resume_from, start_step))
     run_meta["planned_total_steps"] = planned_total
     run_meta["total_opt_steps"] = total_opt_steps
+    run_meta["schedule_start_opt_t"] = schedule_start_opt_t
     losses = []
     val_losses = []
     clipped = 0
-    segment_opt_steps = 0
     t0 = time.time()
     val_every = val_every or log_every
 
     def optimizer_step():
-        nonlocal accum_grads, accum_count, clipped, segment_opt_steps
+        nonlocal accum_grads, accum_count, clipped
         for name in accum_grads:
             accum_grads[name] /= accum_count
         if clip_grads(accum_grads, max_grad_norm) > max_grad_norm > 0:
             clipped += 1
-        # Exact/frais : indice GLOBAL dans le calendrier prévu.
-        # Prolongation : indice dans le nouveau segment.
-        schedule_step = (segment_opt_steps + 1 if resume_from
-                         and resume_mode == "extend" else opt.t + 1)
+        # Indice dans le segment courant, uniformément : run neuf
+        # (origine 0), prolongation (origine = opt.t au lancement) et
+        # reprise exacte d'une prolongation interrompue (origine
+        # restaurée) partagent la même formule.
+        schedule_step = opt.t - schedule_start_opt_t + 1
         opt.lr = lr_at_step(schedule_step, total_opt_steps, lr,
                             warmup_steps=warmup_steps, min_lr_ratio=min_lr_ratio)
         opt.step(params, accum_grads)
-        segment_opt_steps += 1
         accum_grads = zero_like_params(params)
         accum_count = 0
 
