@@ -23,11 +23,25 @@ Provenance : 100 % synthétique, gabarits paramétrés de ce fichier,
 aucune donnée externe, aucune sortie de modèle propriétaire.
 Licence : celle du dépôt (GPL-3.0). Bibliothèque standard uniquement.
 
-Génération déterministe : graine par défaut 20261219 (documentée dans
-le manifeste). Régénération depuis la racine du dépôt :
+Version 2 du générateur (lot « scale data ») : 16 000 exemples par
+défaut (contre 4 000 en v1), 82 sous-catégories (formes composées :
+boucles imbriquées, accumulateurs/compteurs filtrés, fonctions à
+garde/plusieurs paramètres/récursives, tableaux construits et
+filtrés, chaînes scannées/jointes, conditions composées), bassins de
+noms/valeurs élargis, formulations de consignes variées. La
+vérification par exécution et la disjonction par empreintes vis-à-vis
+de l'évaluation sont inchangées et toujours strictes.
+
+Génération déterministe : graine par défaut 20261220 (v2 ; la v1
+utilisait 20261219), documentée dans le manifeste. Régénération
+depuis la racine du dépôt :
 
     python3 -m shion_data.synthetic \
         --eval-tasks ../UVI-eval-v7/eval_v7/tasks_public.jsonl
+
+``--count N`` met les quotas à l'échelle proportionnellement,
+``--seed`` change la graine, ``--v1-jsonl`` mesure le recouvrement
+avec le jeu v1 (rapporté au manifeste, jamais bloquant).
 """
 from __future__ import annotations
 
@@ -42,7 +56,8 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Set, Tuple
 
 HEADER = "@UVI\n@SYNTAX INDENT\n"
-DEFAULT_SEED = 20261219
+GENERATOR_VERSION = "v2"
+DEFAULT_SEED = 20261220
 REFERENCE_COMMIT = "0eaa05354ddd0c9e5468069829239da1c79537aa"
 
 SYSTEM_PROMPT = (
@@ -60,27 +75,49 @@ SYSTEM_PROMPT = (
 )
 
 QUOTAS = {
-    "write_program": 1200,
-    "fix_bug": 800,
-    "complete_function": 700,
-    "explain_code": 600,
-    "edit_proposal": 700,
+    "write_program": 4800,
+    "fix_bug": 3200,
+    "complete_function": 2800,
+    "explain_code": 2400,
+    "edit_proposal": 2800,
 }
 
 # Vocabulaire propre à ce lot (distinct de celui du générateur d'évaluation).
 _VARS = ["solde", "quota", "réserve", "marge", "charge", "cumul",
-         "écart", "butin", "palier", "débit", "reste", "jauge"]
+         "écart", "butin", "palier", "débit", "reste", "jauge",
+         "stock", "crédit", "avance", "plafond", "seuil2", "bonus",
+         "points", "jetons", "niveau", "score", "total2", "compte"]
 _WORDS = ["cascade", "velours", "phare", "grenier", "boussole", "atelier",
           "marée", "orchestre", "sentier", "cristal", "murmure", "horizon",
           "prairie", "tonnerre", "librairie", "cabane", "lanterne",
-          "ruisseau"]
+          "ruisseau", "jardin", "montagne", "rivière", "soleil", "nuage",
+          "forêt", "désert", "océan", "vallée", "colline", "brume",
+          "étoile", "comète", "planète", "galaxie", "météore", "aurore",
+          "crépuscule", "tempête", "avalanche", "volcan", "glacier",
+          "savane", "jungle", "oasis", "lagune", "falaises", "dunes",
+          "prairies", "verger"]
 _PEOPLE = ["Inès", "Ruben", "Sofia", "Elias", "Anna", "Milo", "Célia",
-           "Yanis", "Nora", "Tomas"]
+           "Yanis", "Nora", "Tomas", "Léa", "Hugo", "Emma", "Louis",
+           "Jade", "Raphaël", "Chloé", "Nathan", "Mia", "Adam",
+           "Zoé", "Ethan", "Lina", "Maël"]
 _FUNCS = ["Ajuster", "Jauger", "Calibrer", "Majorer", "Sommer", "Baliser",
-          "Reduire", "Etalonner", "Ponderer", "Amplifier"]
+          "Reduire", "Etalonner", "Ponderer", "Amplifier", "Borner",
+          "Plafonner", "Cumuler", "Filtrer", "Compter", "Mesurer",
+          "Convertir", "Arrondir", "Doubler", "Tripler", "Partager",
+          "Classer", "Noter", "Estimer"]
+_ARRAYS = ["relevés2", "mesures2", "jauges", "charges", "paliers",
+           "valeurs", "nombres", "scores", "points2", "lectures",
+           "échantillons", "données2"]
 _INTROS = ["Voici le programme :", "Voilà ce que je propose :",
            "Voici une version qui fait exactement cela :",
-           "D'accord, voici le code complet :"]
+           "D'accord, voici le code complet :",
+           "Voici le code, en syntaxe indentée v7 :",
+           "Je te propose ce programme :",
+           "Voilà, tout est dans ce bloc :",
+           "Voici une solution complète :"]
+_OPENERS = ["", "", "", "Salut Shion, ", "Petit défi : ",
+            "J'ai besoin d'aide : ", "Dans mon projet UVI, ",
+            "Question de code : "]
 
 
 # ---------------------------------------------------------------------------
@@ -207,6 +244,10 @@ _SUFFIXES = [
 
 
 def _ask(rng: random.Random, body_instruction: str) -> str:
+    opener = rng.choice(_OPENERS)
+    if opener and body_instruction:
+        body_instruction = (opener + body_instruction[0].lower()
+                            + body_instruction[1:])
     return body_instruction + rng.choice(_SUFFIXES)
 
 
@@ -425,9 +466,9 @@ def _write_string_contains(rng):
 
 
 def _write_modulo(rng):
-    depart = rng.randint(0, 12)
-    n = rng.randint(6, 16)
-    d = rng.choice([3, 4, 5])
+    depart = rng.randint(0, 30)
+    n = rng.randint(6, 20)
+    d = rng.choice([3, 4, 5, 6])
     trace = []
     for i in range(depart + 1, depart + n + 1):
         trace.append(f"{i} : multiple de {d}" if i % d == 0
@@ -449,7 +490,7 @@ def _write_modulo(rng):
 
 
 def _write_grid(rng):
-    lignes, colonnes = rng.randint(2, 6), rng.randint(2, 6)
+    lignes, colonnes = rng.randint(2, 8), rng.randint(2, 8)
     base = rng.randint(0, 15)
     trace = [f"{i + base} x {j} = {(i + base) * j}"
              for i in range(1, lignes + 1)
@@ -803,10 +844,18 @@ def _complete_while_steps(rng):
 # ---------------------------------------------------------------------------
 
 def _explain_candidate(rng, subcategory, code, expected, explication):
-    instruction = (
+    amorce = rng.choice([
         "Explique ce programme UVI v7 à un débutant : dis ce que fait "
         "chaque partie importante, puis donne sa sortie exacte, ligne "
-        f"par ligne.\n{_block(code)}")
+        "par ligne.",
+        "Que fait ce programme UVI v7, exactement ? Explique chaque "
+        "partie importante, puis donne sa sortie exacte, ligne par "
+        "ligne.",
+        "Je débute en UVI. Peux-tu m'expliquer ce programme pas à pas "
+        "et me dire précisément ce qu'il affiche ?",
+        "Analyse ce programme UVI v7 : rôle de chaque bloc, puis "
+        "sortie exacte ligne par ligne."])
+    instruction = amorce + f"\n{_block(code)}"
     sortie = "\n".join(expected) if expected else "(aucune sortie)"
     assistant = (explication + "\n\n" + _block(code) +
                  "\n\nSortie exacte :\n" + sortie)
@@ -1036,11 +1085,13 @@ def _edit_extend_loop(rng):
 
 
 def _edit_add_push(rng):
-    vals = [rng.randint(2, 70) for _ in range(3)]
+    taille = rng.randint(2, 5)
+    vals = [rng.randint(2, 70) for _ in range(taille)]
     ajout = rng.randint(2, 70)
-    nom = rng.choice(["jauges", "charges", "paliers", "mesures2"])
+    nom = rng.choice(_ARRAYS)
+    mot = rng.choice(_WORDS)
     premiere = f"TAB {nom} = {', '.join(map(str, vals))}"
-    suite = [f"TAB.LEN {nom} -> n", '! "taille={n}"']
+    suite = [f"TAB.LEN {nom} -> n", f'! "{mot} : taille={{n}}"']
     original = _prog("\n".join([premiere] + suite))
     edited = _prog("\n".join(
         [premiere, f"TAB.PUSH {nom} -> {ajout}"] + suite))
@@ -1048,7 +1099,8 @@ def _edit_add_push(rng):
         rng, "add_array_push",
         f"juste après la création du tableau, ajoute {ajout} à la fin "
         f"de `{nom}` avec `TAB.PUSH`, avant le calcul de la taille.",
-        original, edited, ["taille=4"], [premiere] + suite)
+        original, edited, [f"{mot} : taille={taille + 1}"],
+        [premiere] + suite)
 
 
 def _edit_change_multiplier(rng):
@@ -1089,26 +1141,1161 @@ def _edit_add_branch(rng):
         original, edited, [f"{mot} : {var}={valeur}", verdict], corps)
 
 
+# ---------------------------------------------------------------------------
+# Générateur v2 : formes composées supplémentaires (même vérification
+# stricte, même grammaire indentée v7, traces calculées indépendamment).
+# ---------------------------------------------------------------------------
+
+def _write_nested_accumulator(rng):
+    lignes, colonnes = rng.randint(2, 9), rng.randint(2, 9)
+    base = rng.randint(0, 15)
+    total = sum(i * j + base
+                for i in range(1, lignes + 1)
+                for j in range(1, colonnes + 1))
+    code = _prog(
+        "total = 0\ni = 0\n"
+        f"% {lignes} ->\n"
+        "    i = i + 1\n"
+        "    j = 0\n"
+        f"    % {colonnes} ->\n"
+        "        j = j + 1\n"
+        f"        total = total + i * j + {base}\n"
+        '! "total={total}"')
+    return Candidate(
+        "write_program", "nested_loop_accumulator",
+        _ask(rng, f"Avec deux boucles imbriquées : pour i de 1 à "
+                  f"{lignes} et, pour chaque i, j de 1 à {colonnes}, "
+                  f"ajoute i * j + {base} à un accumulateur `total` "
+                  f"initialisé à 0. Affiche à la fin `total=<valeur>`."),
+        code, [f"total={total}"], _answer(rng, code))
+
+
+def _write_loop_filter(rng):
+    depart = rng.randint(0, 25)
+    n = rng.randint(10, 30)
+    d = rng.choice([3, 4, 5, 6, 7])
+    retenus = [i for i in range(depart + 1, depart + n + 1) if i % d == 0]
+    code = _prog(
+        f"i = {depart}\ncompteur = 0\nsomme = 0\n"
+        f"% {n} ->\n"
+        "    i = i + 1\n"
+        f"    ~ i % {d} == 0 ->\n"
+        "        compteur = compteur + 1\n"
+        "        somme = somme + i\n"
+        '! "multiples={compteur} somme={somme}"')
+    return Candidate(
+        "write_program", "loop_filter_count_sum",
+        _ask(rng, f"Parcours les nombres de {depart + 1} à "
+                  f"{depart + n} avec une boucle. "
+                  f"Compte combien sont divisibles par {d} et calcule "
+                  f"leur somme, puis affiche "
+                  f"`multiples=<compte> somme=<somme>`."),
+        code, [f"multiples={len(retenus)} somme={sum(retenus)}"],
+        _answer(rng, code))
+
+
+def _write_clamp_function(rng):
+    fn = rng.choice(_FUNCS)
+    bas = rng.choice([5, 10, 15, 20, 25])
+    haut = bas + rng.choice([20, 30, 40, 50])
+    dessous = bas - rng.randint(1, bas + 5)
+    milieu = rng.randint(bas + 1, haut - 1)
+    dessus = haut + rng.randint(1, 40)
+    code = _prog(
+        f"DEF {fn}(x) ->\n"
+        f"    ~ x < {bas} ->\n"
+        f"        _retour = {bas}\n"
+        "    || ->\n"
+        f"        ~ x > {haut} ->\n"
+        f"            _retour = {haut}\n"
+        "        || ->\n"
+        "            _retour = x\n"
+        f"CALL {fn}({dessous}) -> a\n"
+        f"CALL {fn}({milieu}) -> b\n"
+        f"CALL {fn}({dessus}) -> c\n"
+        '! "borné : {a} {b} {c}"')
+    return Candidate(
+        "write_program", "function_guard_clamp",
+        _ask(rng, f"Définis une fonction `{fn}` qui borne son argument "
+                  f"x entre {bas} et {haut} : elle renvoie {bas} si "
+                  f"x < {bas}, {haut} si x > {haut}, et x sinon. "
+                  f"Appelle-la avec {dessous}, {milieu} puis {dessus}, "
+                  f"et affiche `borné : <a> <b> <c>` sur une ligne."),
+        code, [f"borné : {bas} {milieu} {haut}"], _answer(rng, code))
+
+
+def _write_function_three_args(rng):
+    fn = rng.choice(_FUNCS)
+    k1, k2 = rng.randint(2, 9), rng.randint(2, 9)
+    args = [(rng.randint(1, 30), rng.randint(1, 30), rng.randint(1, 20))
+            for _ in range(2)]
+    lignes = [f"DEF {fn}(a, b, c) ->",
+              f"    _retour = a * {k1} + b * {k2} - c"]
+    resultats = []
+    for idx, (a, b, c) in enumerate(args):
+        dest = "premier" if idx == 0 else "second"
+        lignes.append(f"CALL {fn}({a}, {b}, {c}) -> {dest}")
+        resultats.append(a * k1 + b * k2 - c)
+    lignes.append('! "premier={premier} second={second}"')
+    code = _prog("\n".join(lignes))
+    return Candidate(
+        "write_program", "function_three_args",
+        _ask(rng, f"Définis une fonction `{fn}` à trois paramètres "
+                  f"a, b et c qui renvoie a * {k1} + b * {k2} - c. "
+                  f"Appelle-la avec {args[0]} puis avec {args[1]}, et "
+                  f"affiche `premier=<résultat> second=<résultat>`."),
+        code,
+        [f"premier={resultats[0]} second={resultats[1]}"],
+        _answer(rng, code))
+
+
+def _write_array_filter(rng):
+    vals = [rng.randint(2, 95) for _ in range(rng.randint(5, 8))]
+    nom = rng.choice(_ARRAYS)
+    seuil = rng.choice([25, 40, 50, 60, 75])
+    retenus = [v for v in vals if v >= seuil]
+    code = _prog(
+        f"TAB {nom} = {', '.join(map(str, vals))}\n"
+        f"TAB.LEN {nom} -> n\n"
+        "i = 0\ncompteur = 0\nsomme = 0\n"
+        "%% i < n ->\n"
+        f"    TAB.GET {nom} -> i -> v\n"
+        f"    ~ v >= {seuil} ->\n"
+        "        compteur = compteur + 1\n"
+        "        somme = somme + v\n"
+        "    i = i + 1\n"
+        '! "retenus={compteur} somme={somme}"')
+    return Candidate(
+        "write_program", "array_filter_count",
+        _ask(rng, f"Stocke {', '.join(map(str, vals))} dans un tableau "
+                  f"`{nom}`. Parcours-le avec une boucle WHILE : compte "
+                  f"les valeurs qui atteignent au moins {seuil} et "
+                  f"calcule leur somme. Affiche "
+                  f"`retenus=<compte> somme=<somme>`."),
+        code, [f"retenus={len(retenus)} somme={sum(retenus)}"],
+        _answer(rng, code))
+
+
+def _write_array_min_max(rng):
+    vals = rng.sample(range(2, 120), rng.randint(5, 8))
+    nom = rng.choice(_ARRAYS)
+    code = _prog(
+        f"TAB {nom} = {', '.join(map(str, vals))}\n"
+        f"TAB.LEN {nom} -> n\n"
+        f"TAB.GET {nom} -> 0 -> minimum\n"
+        f"TAB.GET {nom} -> 0 -> maximum\n"
+        "i = 1\n"
+        "%% i < n ->\n"
+        f"    TAB.GET {nom} -> i -> v\n"
+        "    ~ v < minimum ->\n"
+        "        minimum = v\n"
+        "    ~ v > maximum ->\n"
+        "        maximum = v\n"
+        "    i = i + 1\n"
+        "ecart = maximum - minimum\n"
+        '! "min={minimum} max={maximum} écart={ecart}"')
+    return Candidate(
+        "write_program", "array_min_max_range",
+        _ask(rng, f"Stocke {', '.join(map(str, vals))} dans un tableau "
+                  f"`{nom}`. En le parcourant avec une boucle WHILE "
+                  f"(minimum et maximum initialisés au premier élément), "
+                  f"trouve le minimum, le maximum et leur écart, puis "
+                  f"affiche `min=<min> max=<max> écart=<max-min>`."),
+        code,
+        [f"min={min(vals)} max={max(vals)} écart={max(vals) - min(vals)}"],
+        _answer(rng, code))
+
+
+def _write_array_build(rng):
+    n = rng.randint(3, 9)
+    k = rng.randint(2, 9)
+    base = rng.randint(0, 20)
+    nom = rng.choice(_ARRAYS)
+    valeurs = [i * k + base for i in range(1, n + 1)]
+    code = _prog(
+        f"TAB.CREATE {nom}\n"
+        "i = 0\n"
+        f"% {n} ->\n"
+        "    i = i + 1\n"
+        f"    valeur = i * {k} + {base}\n"
+        f"    TAB.PUSH {nom} -> valeur\n"
+        f"TAB.LEN {nom} -> taille\n"
+        f"TAB.GET {nom} -> 0 -> premier\n"
+        f"TAB.GET {nom} -> {n - 1} -> dernier\n"
+        '! "taille={taille} premier={premier} dernier={dernier}"')
+    return Candidate(
+        "write_program", "array_build_push_loop",
+        _ask(rng, f"Crée un tableau vide `{nom}` avec `TAB.CREATE`. "
+                  f"Avec une boucle, ajoute-lui successivement les "
+                  f"valeurs i * {k} + {base} pour i de 1 à {n} : "
+                  f"{k + base}, {2 * k + base}, ..., {n * k + base} "
+                  f"({n} valeurs, avec `TAB.PUSH`). Affiche ensuite "
+                  f"`taille=<taille> premier=<premier> "
+                  f"dernier=<dernier>`."),
+        code,
+        [f"taille={n} premier={valeurs[0]} dernier={valeurs[-1]}"],
+        _answer(rng, code))
+
+
+def _write_string_build(rng):
+    mot = rng.choice(_WORDS)
+    sep = rng.choice(["-", "*", "/", "_"])
+    n = rng.randint(2, 6)
+    phrase = (mot + sep) * n
+    code = _prog(
+        'phrase = ""\n'
+        f"% {n} ->\n"
+        f'    phrase = phrase + "{mot}" + "{sep}"\n'
+        "STR.LEN phrase -> longueur\n"
+        '! "{phrase} ({longueur})"')
+    return Candidate(
+        "write_program", "string_build_repeat",
+        _ask(rng, f"Construis une chaîne en répétant {n} fois le motif "
+                  f"« {mot}{sep} » par concaténation dans une boucle "
+                  f"(pars d'une chaîne vide). Affiche la chaîne obtenue "
+                  f"suivie de sa longueur entre parenthèses, sous la "
+                  f"forme `<chaîne> (<longueur>)`."),
+        code, [f"{phrase} ({len(phrase)})"], _answer(rng, code))
+
+
+def _write_string_checks(rng):
+    mot = rng.choice(_WORDS)
+    prefixe = mot[:2] if rng.random() < 0.6 else rng.choice(["zz", "qx", "w"])
+    suffixe = mot[-2:] if rng.random() < 0.6 else rng.choice(["zz", "yy"])
+    debut = rng.randint(0, max(0, len(mot) - 3))
+    fragment = mot[debut:debut + 3]
+    code = _prog(
+        f'mot = "{mot}"\n'
+        f'STR.STARTS mot -> "{prefixe}" -> debut_ok\n'
+        f'STR.ENDS mot -> "{suffixe}" -> fin_ok\n'
+        f'STR.INDEX mot -> "{fragment}" -> position\n'
+        '! "début={debut_ok} fin={fin_ok} position={position}"')
+    return Candidate(
+        "write_program", "string_starts_ends_index",
+        _ask(rng, f"Le mot est « {mot} ». Teste s'il commence par "
+                  f"« {prefixe} » (`STR.STARTS`), s'il se termine par "
+                  f"« {suffixe} » (`STR.ENDS`), et cherche la position "
+                  f"du fragment « {fragment} » (`STR.INDEX`). Affiche "
+                  f"`début=<True/False> fin=<True/False> "
+                  f"position=<position>` sur une ligne."),
+        code,
+        [f"début={mot.startswith(prefixe)} fin={mot.endswith(suffixe)} "
+         f"position={mot.index(fragment)}"],
+        _answer(rng, code))
+
+
+def _write_while_guard(rng):
+    var = rng.choice(["réserve", "charge", "quota", "solde", "stock"])
+    depart, pas = rng.randint(60, 320), rng.randint(4, 19)
+    seuil = rng.randint(0, 30)
+    necessaires = 0
+    reste = depart
+    while reste > seuil:
+        reste -= pas
+        necessaires += 1
+    max_tours = max(1, necessaires + rng.choice([-3, -1, 0, 2, 5]))
+    reste, tours = depart, 0
+    while reste > seuil and tours < max_tours:
+        reste -= pas
+        tours += 1
+    verdict = "objectif atteint" if reste <= seuil else "limite de tours"
+    code = _prog(
+        f"{var} = {depart}\ntours = 0\n"
+        f"%% {var} > {seuil} and tours < {max_tours} ->\n"
+        f"    {var} = {var} - {pas}\n"
+        "    tours = tours + 1\n"
+        f'! "tours={{tours}} {var}={{{var}}}"\n'
+        f"~ {var} <= {seuil} ->\n"
+        '    ! "objectif atteint"\n'
+        "|| ->\n"
+        '    ! "limite de tours"')
+    return Candidate(
+        "write_program", "while_compound_guard",
+        _ask(rng, f"`{var}` commence à {depart}. Avec une boucle WHILE "
+                  f"à condition composée, retire {pas} à `{var}` tant "
+                  f"qu'il dépasse {seuil} ET que le nombre de tours "
+                  f"reste inférieur à {max_tours}. Affiche "
+                  f"`tours=<tours> {var}=<{var}>`, puis « objectif "
+                  f"atteint » si `{var}` est descendu à {seuil} ou "
+                  f"moins, sinon « limite de tours »."),
+        code, [f"tours={tours} {var}={reste}", verdict],
+        _answer(rng, code))
+
+
+def _write_crossing(rng):
+    var = rng.choice(["cumul", "score", "points", "niveau", "compte"])
+    depart = rng.randint(0, 40)
+    pas = rng.randint(3, 17)
+    cible = depart + rng.randint(20, 160)
+    valeur, tours = depart, 0
+    while valeur < cible:
+        valeur += pas
+        tours += 1
+    code = _prog(
+        f"{var} = {depart}\ntours = 0\n"
+        f"%% {var} < {cible} ->\n"
+        f"    {var} = {var} + {pas}\n"
+        "    tours = tours + 1\n"
+        f'! "cible {cible} atteinte en {{tours}} tours : {var}={{{var}}}"')
+    return Candidate(
+        "write_program", "accumulator_threshold_crossing",
+        _ask(rng, f"`{var}` démarre à {depart}. Ajoute-lui {pas} à "
+                  f"chaque tour de boucle WHILE jusqu'à atteindre ou "
+                  f"dépasser {cible}, en comptant les tours. Affiche "
+                  f"`cible {cible} atteinte en <tours> tours : "
+                  f"{var}=<valeur>`."),
+        code,
+        [f"cible {cible} atteinte en {tours} tours : {var}={valeur}"],
+        _answer(rng, code))
+
+
+def _write_composed_report(rng):
+    personne = rng.choice(_PEOPLE)
+    mot = rng.choice(_WORDS)
+    fn = rng.choice(_FUNCS)
+    k, c = rng.randint(2, 9), rng.randint(1, 25)
+    base = rng.randint(3, 40)
+    seuil = rng.choice([40, 60, 80, 100, 130])
+    resultat = base * k + c
+    verdict = "objectif atteint" if resultat >= seuil else "objectif manqué"
+    code = _prog(
+        f"DEF {fn}(n) ->\n    _retour = n * {k} + {c}\n"
+        f"CALL {fn}({base}) -> resultat\n"
+        f'! "{personne} / {mot} : résultat={{resultat}}"\n'
+        f"~ resultat >= {seuil} ->\n"
+        '    ! "objectif atteint"\n'
+        "|| ->\n"
+        '    ! "objectif manqué"')
+    return Candidate(
+        "write_program", "composed_report",
+        _ask(rng, f"Programme en trois étapes. 1) Définis une fonction "
+                  f"`{fn}` qui renvoie n * {k} + {c}. 2) Appelle-la "
+                  f"avec {base} et affiche "
+                  f"`{personne} / {mot} : résultat=<résultat>`. "
+                  f"3) Si le résultat atteint {seuil}, affiche "
+                  f"« objectif atteint », sinon « objectif manqué »."),
+        code, [f"{personne} / {mot} : résultat={resultat}", verdict],
+        _answer(rng, code))
+
+
+def _write_array_join(rng):
+    mots = rng.sample(_WORDS, 3)
+    sep = rng.choice(["-", " / ", "_", " + "])
+    phrase = sep.join(mots)
+    code = _prog(
+        f"TAB mots = {', '.join(chr(34) + m + chr(34) for m in mots)}\n"
+        f'STR.JOIN mots -> "{sep}" -> phrase\n'
+        "STR.LEN phrase -> longueur\n"
+        "STR.UPPER phrase -> majuscules\n"
+        '! "{phrase} ({longueur})"\n'
+        '! "{majuscules}"')
+    return Candidate(
+        "write_program", "array_string_join",
+        _ask(rng, f"Stocke les mots « {mots[0]} », « {mots[1]} » et "
+                  f"« {mots[2]} » dans un tableau `mots`. Joins-les "
+                  f"avec le séparateur « {sep} » (`STR.JOIN`), affiche "
+                  f"`<phrase> (<longueur>)`, puis la phrase en "
+                  f"majuscules sur la ligne suivante."),
+        code, [f"{phrase} ({len(phrase)})", phrase.upper()],
+        _answer(rng, code))
+
+
+def _write_string_scan(rng):
+    mot = rng.choice(_WORDS)
+    personne = rng.choice(_PEOPLE)
+    lettre = rng.choice(sorted(set(mot))) if rng.random() < 0.7 \
+        else rng.choice("zqxywk")
+    compte = mot.count(lettre)
+    code = _prog(
+        f'mot = "{mot}"\n'
+        "STR.LEN mot -> n\n"
+        "i = 0\ncompteur = 0\n"
+        "%% i < n ->\n"
+        "    j = i + 1\n"
+        "    STR.SLICE mot -> i -> j -> lettre\n"
+        f'    ~ lettre == "{lettre}" ->\n'
+        "        compteur = compteur + 1\n"
+        "    i = i + 1\n"
+        f'! "{personne} : lettre {lettre} : {{compteur}} fois"')
+    return Candidate(
+        "write_program", "string_scan_count_letter",
+        _ask(rng, f"Le mot est « {mot} ». Parcours-le lettre par "
+                  f"lettre avec une boucle WHILE et `STR.SLICE` "
+                  f"(extrait la lettre d'indice i), compte les "
+                  f"occurrences de la lettre « {lettre} », puis "
+                  f"affiche `{personne} : lettre {lettre} : <compte> "
+                  f"fois`."),
+        code, [f"{personne} : lettre {lettre} : {compte} fois"],
+        _answer(rng, code))
+
+
+def _write_recursive_sum(rng):
+    fn = rng.choice(_FUNCS)
+    n1, n2 = rng.sample(range(3, 16), 2)
+    code = _prog(
+        f"DEF {fn}(n) ->\n"
+        "    ~ n <= 1 ->\n"
+        "        _retour = n\n"
+        "    || ->\n"
+        f"        CALL {fn}(n - 1) -> precedent\n"
+        "        _retour = n + precedent\n"
+        f"CALL {fn}({n1}) -> premier\n"
+        f"CALL {fn}({n2}) -> second\n"
+        '! "sommes : {premier} et {second}"')
+    return Candidate(
+        "write_program", "recursive_function_sum",
+        _ask(rng, f"Définis une fonction récursive `{fn}` qui renvoie "
+                  f"la somme 1 + 2 + ... + n : si n <= 1, elle renvoie "
+                  f"n, sinon elle s'appelle avec n - 1 et ajoute n au "
+                  f"résultat. Appelle-la avec {n1} puis {n2} et "
+                  f"affiche `sommes : <premier> et <second>`."),
+        code,
+        [f"sommes : {n1 * (n1 + 1) // 2} et {n2 * (n2 + 1) // 2}"],
+        _answer(rng, code))
+
+
+# fix_bug v2 : erreurs composées (accumulateur, garde, ordre, imbrication).
+
+def _fix_accumulator_update(rng):
+    n = rng.randint(4, 14)
+    k = rng.randint(2, 12)
+    base = rng.randint(0, 15)
+    somme = k * n * (n + 1) // 2 + base * n
+    broken = _prog(
+        "i = 0\ntotal = 0\n"
+        f"% {n} ->\n"
+        "    i = i + 1\n"
+        f"    total = i * {k} + {base}\n"
+        '! "total={total}"')
+    fixed = _prog(
+        "i = 0\ntotal = 0\n"
+        f"% {n} ->\n"
+        "    i = i + 1\n"
+        f"    total = total + i * {k} + {base}\n"
+        '! "total={total}"')
+    goal = (f"additionner dans `total` les valeurs i * {k} + {base} "
+            f"pour i de "
+            f"1 à {n}, puis afficher `total=<somme>`.")
+    return _fix_candidate(rng, "wrong_accumulator_update", goal, broken,
+                          fixed, [f"total={somme}"])
+
+
+def _fix_counter_step(rng):
+    var = rng.choice(_VARS)
+    depart, pas, n = rng.randint(0, 40), rng.randint(2, 14), rng.randint(3, 9)
+    def body(step):
+        return (f"{var} = {depart}\nétape = 0\n% {n} ->\n"
+                f"    étape = étape + {step}\n"
+                f"    {var} = {var} + {pas}\n"
+                f'    ! "étape {{étape}} : {{{var}}}"')
+    broken, fixed = _prog(body(2)), _prog(body(1))
+    expected = [f"étape {i} : {depart + pas * i}"
+                for i in range(1, n + 1)]
+    goal = (f"`{var}` démarre à {depart} ; à chaque tour (il y en a "
+            f"{n}), le numéro d'étape augmente de 1, `{var}` augmente "
+            f"de {pas}, et on affiche `étape <numéro> : <{var}>`.")
+    return _fix_candidate(rng, "wrong_counter_step", goal, broken, fixed,
+                          expected)
+
+
+def _fix_swapped_args(rng):
+    fn = rng.choice(_FUNCS)
+    k = rng.randint(3, 12)
+    a, b = rng.sample(range(2, 45), 2)
+    broken = _prog(
+        f"DEF {fn}(a, b) ->\n    _retour = a * {k} - b\n"
+        f"CALL {fn}({b}, {a}) -> r\n! \"résultat={{r}}\"")
+    fixed = _prog(
+        f"DEF {fn}(a, b) ->\n    _retour = a * {k} - b\n"
+        f"CALL {fn}({a}, {b}) -> r\n! \"résultat={{r}}\"")
+    goal = (f"appeler `{fn}` (qui renvoie a * {k} - b) avec a = {a} "
+            f"et b = {b}, dans cet ordre, et afficher "
+            f"`résultat=<valeur>`.")
+    return _fix_candidate(rng, "swapped_function_args", goal, broken,
+                          fixed, [f"résultat={a * k - b}"])
+
+
+def _fix_string_case_op(rng):
+    mot = rng.choice(_WORDS)
+    personne = rng.choice(_PEOPLE)
+    broken = _prog(
+        f'mot = "{mot}"\nSTR.LOWER mot -> transforme\n'
+        f'! "{personne} : {{transforme}}"')
+    fixed = _prog(
+        f'mot = "{mot}"\nSTR.UPPER mot -> transforme\n'
+        f'! "{personne} : {{transforme}}"')
+    goal = (f"afficher le mot « {mot} » en MAJUSCULES sous la forme "
+            f"`{personne} : <MOT>`.")
+    return _fix_candidate(rng, "wrong_string_case_op", goal, broken,
+                          fixed, [f"{personne} : {mot.upper()}"])
+
+
+def _fix_zero_guard(rng):
+    total = rng.randint(3, 60) * rng.choice([5, 10, 15, 20, 25, 30])
+    mot = rng.choice(_WORDS)
+    broken = _prog(
+        "parts = 0\n"
+        f"part = {total} / parts\n"
+        f'! "{mot} : part={{part}}"')
+    fixed = _prog(
+        "parts = 0\n"
+        "~ parts != 0 ->\n"
+        f"    part = {total} / parts\n"
+        f'    ! "{mot} : part={{part}}"\n'
+        "|| ->\n"
+        f'    ! "{mot} : division évitée, parts vaut 0"')
+    goal = (f"partager {total} entre `parts` personnes, mais `parts` "
+            f"vaut 0 : le programme doit tester ce cas et afficher "
+            f"« {mot} : division évitée, parts vaut 0 » au lieu de "
+            f"planter.")
+    return _fix_candidate(
+        rng, "missing_zero_guard", goal, broken, fixed,
+        [f"{mot} : division évitée, parts vaut 0"])
+
+
+def _fix_len_before_push(rng):
+    vals = [rng.randint(2, 70) for _ in range(rng.randint(2, 5))]
+    ajout = rng.randint(2, 70)
+    nom = rng.choice(_ARRAYS)
+    premiere = f"TAB {nom} = {', '.join(map(str, vals))}"
+    broken = _prog("\n".join(
+        [premiere, f"TAB.LEN {nom} -> n",
+         f"TAB.PUSH {nom} -> {ajout}", '! "taille={n}"']))
+    fixed = _prog("\n".join(
+        [premiere, f"TAB.PUSH {nom} -> {ajout}",
+         f"TAB.LEN {nom} -> n", '! "taille={n}"']))
+    goal = (f"ajouter {ajout} au tableau `{nom}`, puis afficher sa "
+            f"nouvelle taille sous la forme `taille=<taille>`.")
+    return _fix_candidate(rng, "len_before_push_ordering", goal, broken,
+                          fixed, [f"taille={len(vals) + 1}"])
+
+
+def _fix_nesting_level(rng):
+    n = rng.randint(3, 10)
+    k = rng.randint(2, 12)
+    base = rng.randint(0, 20)
+    broken = _prog(
+        "i = 0\n"
+        f"% {n} ->\n"
+        "    i = i + 1\n"
+        f"    valeur = i * {k} + {base}\n"
+        '! "{i} -> {valeur}"')
+    fixed = _prog(
+        "i = 0\n"
+        f"% {n} ->\n"
+        "    i = i + 1\n"
+        f"    valeur = i * {k} + {base}\n"
+        '    ! "{i} -> {valeur}"')
+    expected = [f"{i} -> {i * k + base}" for i in range(1, n + 1)]
+    goal = (f"pour i de 1 à {n}, afficher `<i> -> <i * {k} + {base}>` à "
+            f"chaque tour de boucle (une ligne par tour).")
+    return _fix_candidate(rng, "wrong_nesting_level", goal, broken,
+                          fixed, expected)
+
+
+def _fix_and_or_swap(rng):
+    var = rng.choice(_VARS)
+    bas, haut = sorted(rng.sample([20, 35, 50, 65, 80, 100], 2))
+    valeur = rng.choice([bas - rng.randint(1, 15),
+                         haut + rng.randint(1, 25)])
+    mot = rng.choice(_WORDS)
+    broken = _prog(
+        f"{var} = {valeur}\n"
+        f"~ {var} < {bas} and {var} > {haut} ->\n"
+        f'    ! "{mot} : hors zone"\n'
+        "|| ->\n"
+        f'    ! "{mot} : dans la zone"')
+    fixed = _prog(
+        f"{var} = {valeur}\n"
+        f"~ {var} < {bas} or {var} > {haut} ->\n"
+        f'    ! "{mot} : hors zone"\n'
+        "|| ->\n"
+        f'    ! "{mot} : dans la zone"')
+    goal = (f"afficher « {mot} : hors zone » quand `{var}` ({valeur}) "
+            f"est inférieur à {bas} OU supérieur à {haut}, et "
+            f"« {mot} : dans la zone » sinon.")
+    return _fix_candidate(rng, "and_or_condition_swap", goal, broken,
+                          fixed, [f"{mot} : hors zone"])
+
+
+# complete_function v2 : gardes, boucles internes, récursion, tableaux.
+
+def _complete_clamp(rng):
+    fn = rng.choice(_FUNCS)
+    bas = rng.choice([5, 10, 15, 20])
+    haut = bas + rng.choice([25, 35, 45])
+    arg = rng.choice([bas - rng.randint(1, 12),
+                      rng.randint(bas + 1, haut - 1),
+                      haut + rng.randint(1, 30)])
+    resultat = min(max(arg, bas), haut)
+    stub = _prog(
+        f"# TODO : borner n entre {bas} et {haut}\n"
+        f"DEF {fn}(n) ->\n    _retour = n\n"
+        f"CALL {fn}({arg}) -> r\n! \"borné : {{r}}\"")
+    fixed = _prog(
+        f"DEF {fn}(n) ->\n"
+        f"    ~ n < {bas} ->\n"
+        f"        _retour = {bas}\n"
+        "    || ->\n"
+        f"        ~ n > {haut} ->\n"
+        f"            _retour = {haut}\n"
+        "        || ->\n"
+        "            _retour = n\n"
+        f"CALL {fn}({arg}) -> r\n! \"borné : {{r}}\"")
+    return _complete_candidate(
+        rng, "clamp_inside",
+        f"`{fn}` doit borner n entre {bas} et {haut} (renvoyer {bas} "
+        f"si n < {bas}, {haut} si n > {haut}, n sinon), avec des tests "
+        f"imbriqués.", stub, fixed, [f"borné : {resultat}"])
+
+
+def _complete_count_multiples(rng):
+    fn = rng.choice(_FUNCS)
+    d = rng.choice([3, 4, 5, 6])
+    arg = rng.randint(12, 45)
+    compte = arg // d
+    stub = _prog(
+        f"# TODO : compter les multiples de {d} entre 1 et n\n"
+        f"DEF {fn}(n) ->\n    _retour = 0\n"
+        f"CALL {fn}({arg}) -> r\n! \"multiples de {d} : {{r}}\"")
+    fixed = _prog(
+        f"DEF {fn}(n) ->\n"
+        "    i = 0\n"
+        "    compteur = 0\n"
+        "    % n ->\n"
+        "        i = i + 1\n"
+        f"        ~ i % {d} == 0 ->\n"
+        "            compteur = compteur + 1\n"
+        "    _retour = compteur\n"
+        f"CALL {fn}({arg}) -> r\n! \"multiples de {d} : {{r}}\"")
+    return _complete_candidate(
+        rng, "count_multiples_inside",
+        f"`{fn}` compte, avec une boucle et un test de modulo, combien "
+        f"de nombres entre 1 et n sont divisibles par {d}, et renvoie "
+        f"ce compte.", stub, fixed, [f"multiples de {d} : {compte}"])
+
+
+def _complete_array_sum(rng):
+    fn = rng.choice(_FUNCS)
+    vals = [rng.randint(2, 80) for _ in range(rng.randint(3, 7))]
+    nom = rng.choice(_ARRAYS)
+    stub = _prog(
+        "# TODO : renvoyer la somme des éléments du tableau t\n"
+        f"DEF {fn}(t) ->\n    _retour = 0\n"
+        f"TAB {nom} = {', '.join(map(str, vals))}\n"
+        f"CALL {fn}({nom}) -> r\n! \"somme du tableau : {{r}}\"")
+    fixed = _prog(
+        f"DEF {fn}(t) ->\n"
+        "    TAB.LEN t -> n\n"
+        "    i = 0\n"
+        "    somme = 0\n"
+        "    %% i < n ->\n"
+        "        TAB.GET t -> i -> v\n"
+        "        somme = somme + v\n"
+        "        i = i + 1\n"
+        "    _retour = somme\n"
+        f"TAB {nom} = {', '.join(map(str, vals))}\n"
+        f"CALL {fn}({nom}) -> r\n! \"somme du tableau : {{r}}\"")
+    return _complete_candidate(
+        rng, "array_sum_inside",
+        f"`{fn}` reçoit un tableau t et renvoie la somme de ses "
+        f"éléments, calculée avec `TAB.LEN`, une boucle WHILE et "
+        f"`TAB.GET`.", stub, fixed, [f"somme du tableau : {sum(vals)}"])
+
+
+def _complete_min_three(rng):
+    fn = rng.choice(_FUNCS)
+    vals = rng.sample(range(2, 99), 3)
+    stub = _prog(
+        "# TODO : renvoyer le plus petit des trois paramètres\n"
+        f"DEF {fn}(a, b, c) ->\n    _retour = a\n"
+        f"CALL {fn}({vals[0]}, {vals[1]}, {vals[2]}) -> r\n"
+        '! "le plus petit : {r}"')
+    fixed = _prog(
+        f"DEF {fn}(a, b, c) ->\n"
+        "    ~ a <= b ->\n"
+        "        ~ a <= c ->\n"
+        "            _retour = a\n"
+        "        || ->\n"
+        "            _retour = c\n"
+        "    || ->\n"
+        "        ~ b <= c ->\n"
+        "            _retour = b\n"
+        "        || ->\n"
+        "            _retour = c\n"
+        f"CALL {fn}({vals[0]}, {vals[1]}, {vals[2]}) -> r\n"
+        '! "le plus petit : {r}"')
+    return _complete_candidate(
+        rng, "min_of_three",
+        f"`{fn}` doit renvoyer le plus petit de ses trois paramètres, "
+        f"avec des tests imbriqués.", stub, fixed,
+        [f"le plus petit : {min(vals)}"])
+
+
+def _complete_recursive(rng):
+    fn = rng.choice(_FUNCS)
+    mot = rng.choice(_WORDS)
+    arg = rng.randint(4, 18)
+    stub = _prog(
+        "# TODO : renvoyer 1 + 2 + ... + n, par récursion\n"
+        f"DEF {fn}(n) ->\n    _retour = n\n"
+        f"CALL {fn}({arg}) -> r\n! \"{mot} : somme jusqu'à {arg} : {{r}}\"")
+    fixed = _prog(
+        f"DEF {fn}(n) ->\n"
+        "    ~ n <= 1 ->\n"
+        "        _retour = n\n"
+        "    || ->\n"
+        f"        CALL {fn}(n - 1) -> precedent\n"
+        "        _retour = n + precedent\n"
+        f"CALL {fn}({arg}) -> r\n! \"{mot} : somme jusqu'à {arg} : {{r}}\"")
+    return _complete_candidate(
+        rng, "recursive_sum_inside",
+        f"`{fn}` renvoie 1 + 2 + ... + n par récursion : si n <= 1, "
+        f"elle renvoie n, sinon elle s'appelle avec n - 1 et ajoute n.",
+        stub, fixed,
+        [f"{mot} : somme jusqu'à {arg} : {arg * (arg + 1) // 2}"])
+
+
+def _complete_sum_squares(rng):
+    fn = rng.choice(_FUNCS)
+    arg = rng.randint(3, 14)
+    k = rng.randint(2, 6)
+    stub = _prog(
+        f"# TODO : renvoyer {k} * (1*1 + 2*2 + ... + n*n)\n"
+        f"DEF {fn}(n) ->\n    _retour = 0\n"
+        f"CALL {fn}({arg}) -> r\n! \"somme des carrés : {{r}}\"")
+    fixed = _prog(
+        f"DEF {fn}(n) ->\n"
+        "    cumul = 0\n"
+        "    i = 0\n"
+        "    % n ->\n"
+        "        i = i + 1\n"
+        f"        cumul = cumul + i * i * {k}\n"
+        "    _retour = cumul\n"
+        f"CALL {fn}({arg}) -> r\n! \"somme des carrés : {{r}}\"")
+    return _complete_candidate(
+        rng, "sum_squares_inside",
+        f"`{fn}` renvoie {k} * (1*1 + 2*2 + ... + n*n), calculée "
+        f"avec une boucle `% n ->` et un accumulateur.", stub, fixed,
+        [f"somme des carrés : "
+         f"{k * sum(i * i for i in range(1, arg + 1))}"])
+
+
+def _complete_starts_bonus(rng):
+    fn = rng.choice(_FUNCS)
+    mot = rng.choice(_WORDS)
+    prefixe = mot[:2] if rng.random() < 0.6 else rng.choice(["zz", "qx"])
+    bonus = rng.randint(3, 15)
+    resultat = len(mot) + (bonus if mot.startswith(prefixe) else 0)
+    stub = _prog(
+        f"# TODO : longueur du mot, + {bonus} s'il commence par "
+        f"« {prefixe} »\n"
+        f"DEF {fn}(mot) ->\n    _retour = 0\n"
+        f'CALL {fn}("{mot}") -> r\n! "score du mot : {{r}}"')
+    fixed = _prog(
+        f"DEF {fn}(mot) ->\n"
+        "    STR.LEN mot -> taille\n"
+        f'    STR.STARTS mot -> "{prefixe}" -> commence\n'
+        "    ~ commence ->\n"
+        f"        _retour = taille + {bonus}\n"
+        "    || ->\n"
+        "        _retour = taille\n"
+        f'CALL {fn}("{mot}") -> r\n! "score du mot : {{r}}"')
+    return _complete_candidate(
+        rng, "starts_with_bonus",
+        f"`{fn}` reçoit un mot et renvoie sa longueur, augmentée de "
+        f"{bonus} si le mot commence par « {prefixe} » "
+        f"(`STR.LEN` + `STR.STARTS` + test).", stub, fixed,
+        [f"score du mot : {resultat}"])
+
+
+# explain_code v2 : formes composées à expliquer avec sortie exacte.
+
+def _explain_nested(rng):
+    mot = rng.choice(_WORDS)
+    lignes, colonnes = rng.randint(2, 6), rng.randint(2, 6)
+    base = rng.randint(0, 12)
+    total = sum(i * j + base for i in range(1, lignes + 1)
+                for j in range(1, colonnes + 1))
+    code = _prog(
+        "total = 0\ni = 0\n"
+        f"% {lignes} ->\n"
+        "    i = i + 1\n"
+        "    j = 0\n"
+        f"    % {colonnes} ->\n"
+        "        j = j + 1\n"
+        f"        total = total + i * j + {base}\n"
+        f'! "{mot} : total={{total}}"')
+    explication = (
+        f"Deux boucles sont imbriquées : la boucle externe fait passer "
+        f"`i` de 1 à {lignes}, et pour chaque valeur de `i`, la boucle "
+        f"interne (indentée de huit espaces) fait passer `j` de 1 à "
+        f"{colonnes}. À chaque tour interne, on ajoute i * j + {base} à "
+        f"l'accumulateur `total`, qui démarre à 0. Au bout des "
+        f"{lignes * colonnes} tours internes, `total` vaut {total}, "
+        f"que la dernière ligne affiche.")
+    return _explain_candidate(rng, "nested_loops", code,
+                              [f"{mot} : total={total}"], explication)
+
+
+def _explain_array_filter(rng):
+    vals = [rng.randint(2, 95) for _ in range(rng.randint(4, 7))]
+    nom = rng.choice(_ARRAYS)
+    seuil = rng.choice([30, 45, 60, 75])
+    retenus = [v for v in vals if v >= seuil]
+    code = _prog(
+        f"TAB {nom} = {', '.join(map(str, vals))}\n"
+        f"TAB.LEN {nom} -> n\n"
+        "i = 0\ncompteur = 0\n"
+        "%% i < n ->\n"
+        f"    TAB.GET {nom} -> i -> v\n"
+        f"    ~ v >= {seuil} ->\n"
+        "        compteur = compteur + 1\n"
+        "    i = i + 1\n"
+        f'! "valeurs >= {seuil} : {{compteur}}"')
+    explication = (
+        f"Le tableau `{nom}` contient {len(vals)} nombres et "
+        f"`TAB.LEN` range cette taille dans `n`. La boucle WHILE "
+        f"parcourt les indices i de 0 à {len(vals) - 1} : `TAB.GET` "
+        f"lit l'élément courant dans `v`, et le test imbriqué "
+        f"n'incrémente `compteur` que si `v` atteint au moins {seuil}. "
+        f"Parmi {', '.join(map(str, vals))}, {len(retenus)} "
+        f"valeur(s) remplissent ce critère, d'où l'affichage final.")
+    return _explain_candidate(
+        rng, "array_filter_loop", code,
+        [f"valeurs >= {seuil} : {len(retenus)}"], explication)
+
+
+def _explain_clamp(rng):
+    fn = rng.choice(_FUNCS)
+    bas = rng.choice([5, 10, 15, 20])
+    haut = bas + rng.choice([25, 35, 45])
+    arg = rng.choice([bas - rng.randint(1, 12),
+                      rng.randint(bas + 1, haut - 1),
+                      haut + rng.randint(1, 30)])
+    resultat = min(max(arg, bas), haut)
+    code = _prog(
+        f"DEF {fn}(x) ->\n"
+        f"    ~ x < {bas} ->\n"
+        f"        _retour = {bas}\n"
+        "    || ->\n"
+        f"        ~ x > {haut} ->\n"
+        f"            _retour = {haut}\n"
+        "        || ->\n"
+        "            _retour = x\n"
+        f"CALL {fn}({arg}) -> r\n"
+        '! "borné : {r}"')
+    if arg < bas:
+        detail = (f"Comme {arg} est inférieur à {bas}, c'est le premier "
+                  f"bloc qui s'exécute et `_retour` vaut {bas}.")
+    elif arg > haut:
+        detail = (f"Comme {arg} dépasse {haut}, le premier test est "
+                  f"faux, le test imbriqué est vrai et `_retour` vaut "
+                  f"{haut}.")
+    else:
+        detail = (f"Comme {arg} est déjà entre {bas} et {haut}, les "
+                  f"deux tests sont faux et `_retour` garde la valeur "
+                  f"{arg}.")
+    explication = (
+        f"La fonction `{fn}` borne son argument entre {bas} et {haut} "
+        f"grâce à deux tests imbriqués : en dessous de {bas} elle "
+        f"renvoie {bas}, au-dessus de {haut} elle renvoie {haut}, et "
+        f"entre les deux elle renvoie x inchangé. On l'appelle avec "
+        f"{arg}. {detail} La dernière ligne affiche ce résultat, "
+        f"{resultat}.")
+    return _explain_candidate(rng, "function_guard_clamp", code,
+                              [f"borné : {resultat}"], explication)
+
+
+def _explain_split_join(rng):
+    mots = rng.sample(_WORDS, 3)
+    sep = rng.choice(["-", "_", "/"])
+    phrase = sep.join(mots)
+    code = _prog(
+        f'phrase = "{phrase}"\n'
+        f'STR.SPLIT phrase -> "{sep}" -> parties\n'
+        "TAB.LEN parties -> n\n"
+        "TAB.GET parties -> 1 -> milieu\n"
+        f'STR.JOIN parties -> " + " -> recomposee\n'
+        '! "n={n} milieu={milieu}"\n'
+        '! "{recomposee}"')
+    explication = (
+        f"`STR.SPLIT` découpe la chaîne « {phrase} » à chaque "
+        f"« {sep} » et range les morceaux dans le tableau `parties` : "
+        f"il y en a {len(mots)}, ce que `TAB.LEN` confirme dans `n`. "
+        f"`TAB.GET parties -> 1` lit le deuxième morceau (indices à "
+        f"partir de 0), « {mots[1]} ». Enfin `STR.JOIN` recolle les "
+        f"morceaux avec « + » comme séparateur, ce qui donne la "
+        f"seconde ligne affichée.")
+    return _explain_candidate(
+        rng, "string_split_join", code,
+        [f"n={len(mots)} milieu={mots[1]}", " + ".join(mots)],
+        explication)
+
+
+def _explain_recursion(rng):
+    fn = rng.choice(_FUNCS)
+    mot = rng.choice(_WORDS)
+    n = rng.randint(4, 14)
+    code = _prog(
+        f"DEF {fn}(n) ->\n"
+        "    ~ n <= 1 ->\n"
+        "        _retour = n\n"
+        "    || ->\n"
+        f"        CALL {fn}(n - 1) -> precedent\n"
+        "        _retour = n + precedent\n"
+        f"CALL {fn}({n}) -> r\n"
+        f'! "{mot} : somme jusqu\'à {n} : {{r}}"')
+    explication = (
+        f"La fonction `{fn}` est récursive : pour n > 1, elle "
+        f"s'appelle elle-même avec n - 1, puis ajoute n au résultat. "
+        f"Le cas de base n <= 1 renvoie n directement, ce qui arrête "
+        f"la descente. Pour n = {n}, l'appel se déplie en "
+        f"{' + '.join(str(i) for i in range(n, 0, -1))}, soit "
+        f"{n * (n + 1) // 2}, la valeur affichée.")
+    return _explain_candidate(
+        rng, "recursion", code,
+        [f"{mot} : somme jusqu'à {n} : {n * (n + 1) // 2}"],
+        explication)
+
+
+def _explain_compound(rng):
+    var = rng.choice(_VARS)
+    bas, haut = sorted(rng.sample([20, 35, 50, 65, 80, 100], 2))
+    valeur = rng.choice([bas - rng.randint(1, 15),
+                         rng.randint(bas, haut),
+                         haut + rng.randint(1, 25)])
+    mot = rng.choice(_WORDS)
+    dedans = bas <= valeur <= haut
+    code = _prog(
+        f"{var} = {valeur}\n"
+        f"~ {var} >= {bas} and {var} <= {haut} ->\n"
+        f'    ! "{mot} : dans la zone"\n'
+        "|| ->\n"
+        f'    ! "{mot} : hors zone"')
+    explication = (
+        f"`{var}` vaut {valeur}. Le test combine deux conditions avec "
+        f"`and` : il faut à la fois {var} >= {bas} et {var} <= {haut} "
+        f"pour entrer dans le premier bloc. Ici, "
+        f"{valeur} {'respecte' if dedans else 'ne respecte pas'} les "
+        f"deux bornes, donc c'est le bloc "
+        f"{'du test' if dedans else 'de l’alternative `|| ->`'} qui "
+        f"s'exécute et affiche « {mot} : "
+        f"{'dans la zone' if dedans else 'hors zone'} ».")
+    return _explain_candidate(
+        rng, "compound_condition", code,
+        [f"{mot} : {'dans la zone' if dedans else 'hors zone'}"],
+        explication)
+
+
+# edit_proposal v2 : insertions, gardes, compteurs, changements composés.
+
+def _edit_add_guard(rng):
+    total = rng.randint(3, 60) * rng.choice([5, 10, 15, 20, 25, 30])
+    mot = rng.choice(_WORDS)
+    corps = ["parts = 0",
+             f"part = {total} / parts",
+             f'! "{mot} : part={{part}}"']
+    original = _prog("\n".join(
+        ["parts = 4", f"part = {total} / parts",
+         f'! "{mot} : part={{part}}"']))
+    # L'original divise par 4 (valide) ; la modification demandée
+    # remplace le diviseur par une variable gardée : on insère la
+    # garde avant la division et on change l'initialisation.
+    edited = _prog("\n".join(
+        corps[:1] + ["~ parts == 0 ->", "    parts = 1"] + corps[1:]))
+    return _edit_candidate(
+        rng, "add_zero_guard",
+        f"le nombre de parts doit pouvoir valoir 0 sans planter : "
+        f"initialise `parts` à 0, puis, juste avant la division, "
+        f"ajoute une garde qui remet `parts` à 1 s'il vaut 0.",
+        original, edited, [f"{mot} : part={float(total)}"],
+        corps[1:])
+
+
+def _edit_change_step(rng):
+    var = rng.choice(_VARS)
+    depart = rng.randint(0, 40)
+    ancien, nouveau = rng.sample(range(2, 16), 2)
+    n = rng.randint(3, 8)
+    corps = [f"{var} = {depart}", f"% {n} ->"]
+    bloc = [f'    ! "{{{var}}}"']
+    original = _prog("\n".join(
+        corps + [f"    {var} = {var} + {ancien}"] + bloc))
+    edited = _prog("\n".join(
+        corps + [f"    {var} = {var} + {nouveau}"] + bloc))
+    expected = [str(depart + nouveau * i) for i in range(1, n + 1)]
+    return _edit_candidate(
+        rng, "change_step_size",
+        f"dans la boucle, ajoute {nouveau} à `{var}` à chaque tour "
+        f"au lieu de {ancien}.",
+        original, edited, expected, corps + bloc)
+
+
+def _edit_add_set(rng):
+    vals = [rng.randint(2, 80) for _ in range(rng.randint(3, 6))]
+    nom = rng.choice(_ARRAYS)
+    index = rng.randrange(len(vals))
+    nouvelle = rng.randint(81, 140)
+    premiere = f"TAB {nom} = {', '.join(map(str, vals))}"
+    suite = [f"TAB.GET {nom} -> {index} -> choisi",
+             '! "choisi={choisi}"']
+    original = _prog("\n".join([premiere] + suite))
+    edited = _prog("\n".join(
+        [premiere, f"TAB.SET {nom} -> {index} -> {nouvelle}"] + suite))
+    return _edit_candidate(
+        rng, "add_array_set",
+        f"juste après la création du tableau, remplace l'élément "
+        f"d'indice {index} de `{nom}` par {nouvelle} avec `TAB.SET`, "
+        f"avant la lecture.",
+        original, edited, [f"choisi={nouvelle}"], [premiere] + suite)
+
+
+def _edit_change_call_arg(rng):
+    fn = rng.choice(_FUNCS)
+    k, c = rng.randint(2, 11), rng.randint(1, 30)
+    ancien, nouveau = rng.sample(range(2, 45), 2)
+    tete = [f"DEF {fn}(n) ->", f"    _retour = n * {k} + {c}"]
+    queue = ['! "résultat={r}"']
+    original = _prog("\n".join(
+        tete + [f"CALL {fn}({ancien}) -> r"] + queue))
+    edited = _prog("\n".join(
+        tete + [f"CALL {fn}({nouveau}) -> r"] + queue))
+    return _edit_candidate(
+        rng, "change_call_argument",
+        f"appelle `{fn}` avec {nouveau} au lieu de {ancien} (la "
+        f"définition de la fonction ne change pas).",
+        original, edited, [f"résultat={nouveau * k + c}"], tete + queue)
+
+
+def _edit_add_counter(rng):
+    var = rng.choice(_VARS)
+    depart, pas, n = rng.randint(0, 50), rng.randint(2, 15), rng.randint(3, 9)
+    corps = [f"{var} = {depart}", f"% {n} ->",
+             f"    {var} = {var} + {pas}", f'! "{var}={{{var}}}"']
+    original = _prog("\n".join(corps))
+    edited = _prog("\n".join(
+        corps[:1] + ["tours = 0"] + corps[1:3]
+        + ["    tours = tours + 1"] + corps[3:]
+        + ['! "tours={tours}"']))
+    expected = [f"{var}={depart + pas * n}", f"tours={n}"]
+    return _edit_candidate(
+        rng, "add_counter_tracking",
+        f"ajoute un compteur de tours : initialise `tours` à 0 avant "
+        f"la boucle, incrémente-le dans la boucle, et affiche "
+        f"« tours=<tours> » à la toute fin.",
+        original, edited, expected, corps)
+
+
+def _edit_change_last_element(rng):
+    vals = [rng.randint(2, 80) for _ in range(rng.randint(2, 5))]
+    ajout = rng.randint(2, 80)
+    nom = rng.choice(_ARRAYS)
+    suite = [f"TAB.LEN {nom} -> n",
+             f"TAB.GET {nom} -> {len(vals)} -> dernier",
+             '! "taille={n} dernier={dernier}"']
+    # L'original lit l'indice len(vals) : il doit rester valide, donc
+    # l'original contient déjà un élément de plus (une autre valeur).
+    autre = ajout + rng.choice([-7, 5, 11])
+    original = _prog("\n".join(
+        [f"TAB {nom} = {', '.join(map(str, vals + [autre]))}"] + suite))
+    edited = _prog("\n".join(
+        [f"TAB {nom} = {', '.join(map(str, vals + [ajout]))}"] + suite))
+    return _edit_candidate(
+        rng, "change_last_array_element",
+        f"dans la création du tableau `{nom}`, remplace le dernier "
+        f"élément ({autre}) par {ajout}.",
+        original, edited,
+        [f"taille={len(vals) + 1} dernier={ajout}"], suite)
+
+
+def _edit_add_else(rng):
+    var = rng.choice(_VARS)
+    seuil = rng.choice([30, 50, 70, 90, 110])
+    valeur = seuil - rng.randint(1, 25)
+    mot = rng.choice(_WORDS)
+    corps = [f"{var} = {valeur}", f"~ {var} >= {seuil} ->",
+             f'    ! "{mot} : seuil atteint"']
+    original = _prog("\n".join(corps + [f'! "{var}={{{var}}}"']))
+    edited = _prog("\n".join(
+        corps + ["|| ->", f'    ! "{mot} : seuil manqué"',
+                 f'! "{var}={{{var}}}"']))
+    return _edit_candidate(
+        rng, "add_else_branch",
+        f"ajoute l'alternative manquante au test : si `{var}` "
+        f"n'atteint pas {seuil}, affiche « {mot} : seuil manqué » "
+        f"(bloc `|| ->` juste après le bloc du test, avant "
+        f"l'affichage final).",
+        original, edited,
+        [f"{mot} : seuil manqué", f"{var}={valeur}"],
+        corps + [f'! "{var}={{{var}}}"'])
+
+
+def _edit_composed_two_changes(rng):
+    var = rng.choice(_VARS)
+    ancien_seuil = rng.choice([40, 60, 80, 100])
+    nouveau_seuil = ancien_seuil + rng.choice([-25, 25, 40])
+    bas, haut = min(ancien_seuil, nouveau_seuil), \
+        max(ancien_seuil, nouveau_seuil)
+    valeur = rng.randint(bas + 1, haut - 1)
+    ancien_mot, nouveau_mot = rng.sample(_WORDS, 2)
+    original = _prog(
+        f"{var} = {valeur}\n~ {var} >= {ancien_seuil} ->\n"
+        f'    ! "{ancien_mot} : ok"\n|| ->\n'
+        f'    ! "{ancien_mot} : pas encore"')
+    edited = _prog(
+        f"{var} = {valeur}\n~ {var} >= {nouveau_seuil} ->\n"
+        f'    ! "{nouveau_mot} : ok"\n|| ->\n'
+        f'    ! "{nouveau_mot} : pas encore"')
+    verdict = "ok" if valeur >= nouveau_seuil else "pas encore"
+    return _edit_candidate(
+        rng, "composed_two_changes",
+        f"deux changements : remplace le seuil {ancien_seuil} par "
+        f"{nouveau_seuil} dans le test, et remplace le libellé "
+        f"« {ancien_mot} » par « {nouveau_mot} » dans les deux "
+        f"affichages.",
+        original, edited, [f"{nouveau_mot} : {verdict}"],
+        [f"{var} = {valeur}", "|| ->"])
+
+
+
 _GENERATORS: Dict[str, List[Callable]] = {
     "write_program": [
         _write_arithmetic, _write_tiers, _write_repeat, _write_while_drain,
         _write_function_two_args, _write_array_stats, _write_string_ops,
-        _write_string_contains, _write_modulo, _write_grid],
+        _write_string_contains, _write_modulo, _write_grid,
+        _write_nested_accumulator, _write_loop_filter,
+        _write_clamp_function, _write_function_three_args,
+        _write_array_filter, _write_array_min_max, _write_array_build,
+        _write_string_build, _write_string_checks, _write_while_guard,
+        _write_crossing, _write_composed_report, _write_array_join,
+        _write_string_scan, _write_recursive_sum],
     "fix_bug": [
         _fix_wrong_operator, _fix_off_by_one, _fix_inverted_condition,
         _fix_wrong_initial, _fix_missing_indent, _fix_wrong_index,
-        _fix_function_return, _fix_while_direction],
+        _fix_function_return, _fix_while_direction,
+        _fix_accumulator_update, _fix_counter_step, _fix_swapped_args,
+        _fix_string_case_op, _fix_zero_guard, _fix_len_before_push,
+        _fix_nesting_level, _fix_and_or_swap],
     "complete_function": [
         _complete_affine, _complete_square, _complete_tiered,
         _complete_sum_loop, _complete_max_two, _complete_string_length,
-        _complete_while_steps],
+        _complete_while_steps, _complete_clamp,
+        _complete_count_multiples, _complete_array_sum,
+        _complete_min_three, _complete_recursive, _complete_sum_squares,
+        _complete_starts_bonus],
     "explain_code": [
         _explain_loop, _explain_condition, _explain_function,
-        _explain_array, _explain_string, _explain_while],
+        _explain_array, _explain_string, _explain_while,
+        _explain_nested, _explain_array_filter, _explain_clamp,
+        _explain_split_join, _explain_recursion, _explain_compound],
     "edit_proposal": [
         _edit_change_threshold, _edit_add_output, _edit_change_label,
         _edit_extend_loop, _edit_add_push, _edit_change_multiplier,
-        _edit_add_branch],
+        _edit_add_branch, _edit_add_guard, _edit_change_step,
+        _edit_add_set, _edit_change_call_arg, _edit_add_counter,
+        _edit_change_last_element, _edit_add_else,
+        _edit_composed_two_changes],
 }
 
 
@@ -1116,10 +2303,46 @@ _GENERATORS: Dict[str, List[Callable]] = {
 # Génération du jeu, déduplication et disjonction vis-à-vis de l'évaluation.
 # ---------------------------------------------------------------------------
 
-def load_eval_digests(path: str) -> Tuple[Set[str], Set[str], int]:
-    """Empreintes publiques du jeu d'évaluation PR #3 (consignes + traces)."""
-    prompt_hashes: Set[str] = set()
-    output_hashes: Set[str] = set()
+def scaled_quotas(total: int) -> Dict[str, int]:
+    """Quotas proportionnels aux quotas par défaut, somme exacte ``total``.
+
+    Répartition déterministe au plus fort reste ; chaque catégorie
+    reçoit au moins 1 si ``total`` le permet."""
+    if total <= 0:
+        raise ValueError("count doit être strictement positif")
+    base_total = sum(QUOTAS.values())
+    quotas = {}
+    remainders = []
+    for category, quota in QUOTAS.items():
+        exact = total * quota / base_total
+        quotas[category] = int(exact)
+        remainders.append((exact - int(exact), category))
+    leftover = total - sum(quotas.values())
+    for _frac, category in sorted(remainders, reverse=True)[:leftover]:
+        quotas[category] += 1
+    return quotas
+
+
+def overlap_counts(records: List[dict], prompt_hashes: Set[str],
+                   output_hashes: Set[str]) -> Dict[str, int]:
+    """Recouvrements d'empreintes (consignes et traces) avec un jeu donné.
+
+    Sert à la fois à la disjonction vis-à-vis de l'évaluation PR #3
+    (doit valoir 0/0) et au rapport de recouvrement avec le jeu v1."""
+    return {
+        "prompt_overlap": sum(
+            1 for r in records if r["prompt_sha256"] in prompt_hashes),
+        "expected_output_overlap": sum(
+            1 for r in records
+            if r["expected_output_sha256"] in output_hashes),
+    }
+
+
+def load_record_digests(path: str) -> Dict[str, object]:
+    """Empreintes consignes/traces/code d'un JSONL (éval ou entraînement)."""
+    digests: Dict[str, Set[str]] = {
+        "prompt_sha256": set(), "expected_output_sha256": set(),
+        "code_sha256": set()}
     count = 0
     with open(path, encoding="utf-8") as handle:
         for line in handle:
@@ -1127,11 +2350,18 @@ def load_eval_digests(path: str) -> Tuple[Set[str], Set[str], int]:
                 continue
             record = json.loads(line)
             count += 1
-            if record.get("prompt_sha256"):
-                prompt_hashes.add(record["prompt_sha256"])
-            if record.get("expected_output_sha256"):
-                output_hashes.add(record["expected_output_sha256"])
-    return prompt_hashes, output_hashes, count
+            for key in digests:
+                if record.get(key):
+                    digests[key].add(record[key])
+    return {"count": count, **digests}
+
+
+def load_eval_digests(path: str) -> Tuple[Set[str], Set[str], int]:
+    """Empreintes publiques du jeu d'évaluation PR #3 (consignes + traces)."""
+    digests = load_record_digests(path)
+    return (digests["prompt_sha256"],  # type: ignore[return-value]
+            digests["expected_output_sha256"],
+            digests["count"])
 
 
 def _candidate_ok(cand: Candidate) -> bool:
@@ -1228,8 +2458,10 @@ def generate_dataset(seed: int = DEFAULT_SEED,
                 "prompt_sha256": p_hash,
                 "code_sha256": c_hash,
                 "expected_output_sha256": o_hash,
-                "source": "synthetic:shion_data/synthetic.py templates, "
-                          "execution-verified (tree-walker + VM)",
+                "generator_version": GENERATOR_VERSION,
+                "source": "synthetic:shion_data/synthetic.py templates "
+                          "(generator %s), execution-verified "
+                          "(tree-walker + VM)" % GENERATOR_VERSION,
                 "license": "GPL-3.0 (repo license); synthetic template "
                            "output",
             })
@@ -1260,12 +2492,16 @@ def write_jsonl(records: List[dict], path: Path) -> str:
 
 
 def build_manifest(stats: dict, seed: int, file_sha256: str,
-                   eval_info: Optional[dict]) -> dict:
+                   eval_info: Optional[dict],
+                   extra: Optional[dict] = None) -> dict:
     manifest = {
         "dataset": "shion_data/data/train_v7.jsonl",
         "training_only": True,
         "not_for_evaluation": True,
         "grammar": "uvi-v7-indent",
+        "generator": "shion_data/synthetic.py",
+        "generator_version": GENERATOR_VERSION,
+        "subcategory_count": len(stats["by_subcategory"]),
         "reference_commit": REFERENCE_COMMIT,
         "seed": seed,
         "example_count": stats["accepted"],
@@ -1292,9 +2528,23 @@ def build_manifest(stats: dict, seed: int, file_sha256: str,
         "deduplication": "by prompt_sha256 and code_sha256",
         "file_sha256": file_sha256,
     }
+    if extra:
+        manifest.update(extra)
     if eval_info is not None:
         manifest["eval_disjointness"] = eval_info
     return manifest
+
+
+def dataset_size_stats(records: List[dict], file_bytes: int) -> dict:
+    """Tailles du jeu : octets du JSONL et caractères user+assistant."""
+    chars = sum(len(m["content"]) for r in records
+                for m in r["messages"] if m["role"] in ("user",
+                                                        "assistant"))
+    return {
+        "file_bytes": file_bytes,
+        "user_assistant_chars": chars,
+        "approx_tokens_chars_div_4": chars // 4,
+    }
 
 
 def render_readme(manifest: dict) -> str:
@@ -1315,7 +2565,15 @@ def render_readme(manifest: dict) -> str:
         "- Grammaire : UVI v7 indentée (`@UVI` / `@SYNTAX INDENT`, blocs",
         "  de quatre espaces), moteur de référence commit",
         f"  `{manifest['reference_commit']}`.",
-        f"- Graine de génération : {manifest['seed']} (déterministe).",
+        f"- Graine de génération : {manifest['seed']} (déterministe ;",
+        "  la v1 du générateur utilisait 20261219 pour 4 000 exemples).",
+        f"- Générateur : `synthetic.py` "
+        f"{manifest.get('generator_version', 'v1')}, "
+        f"{manifest.get('subcategory_count', '?')} sous-catégories "
+        f"(formes composées : boucles imbriquées, accumulateurs et",
+        "  compteurs filtrés, fonctions à garde / plusieurs paramètres /",
+        "  récursives, tableaux construits et filtrés, chaînes scannées",
+        "  et jointes, conditions composées).",
         "",
         "## Contenu",
         "",
@@ -1324,7 +2582,8 @@ def render_readme(manifest: dict) -> str:
         "`grammar`, `messages` (system/user/assistant ; la réponse contient",
         "un bloc ```uvi, sauf `explain_code` qui ajoute l'explication et la",
         "sortie exacte), `expected_output`, `prompt_sha256`,",
-        "`code_sha256`, `expected_output_sha256`, `source`, `license`.",
+        "`code_sha256`, `expected_output_sha256`, `generator_version`,",
+        "`source`, `license`.",
         "",
         "| Catégorie | Exemples |",
         "| --- | ---: |",
@@ -1373,6 +2632,17 @@ def render_readme(manifest: dict) -> str:
             "Généré sans le fichier d'évaluation : disjonction NON",
             "vérifiée pour cette génération (voir manifeste).",
         ]
+    v1_info = manifest.get("v1_overlap")
+    if v1_info:
+        lines += [
+            "",
+            f"Recouvrement avec le jeu v1 ({v1_info['v1_example_count']} "
+            f"exemples, rapporté à titre d'information, non bloquant) : "
+            f"consignes = {v1_info['prompt_overlap']}, traces = "
+            f"{v1_info['expected_output_overlap']}, codes = "
+            f"{v1_info['code_overlap']}.",
+        ]
+    size_mb = manifest.get("file_bytes", 0) / 1_000_000
     lines += [
         "",
         "## Régénérer",
@@ -1385,10 +2655,16 @@ def render_readme(manifest: dict) -> str:
         "    --eval-tasks ../UVI-eval-v7/eval_v7/tasks_public.jsonl",
         "```",
         "",
+        "`--seed N` change la graine, `--count N` met les quotas des",
+        "cinq catégories à l'échelle proportionnellement (défaut :",
+        f"{sum(QUOTAS.values())} exemples), `--v1-jsonl CHEMIN` mesure",
+        "le recouvrement avec un JSONL v1 existant.",
+        "",
         "Cela réécrit `data/train_v7.jsonl`,",
         "`data/train_v7_manifest.json` et ce README. À graine égale, le",
-        "fichier JSONL régénéré est identique (empreinte dans le",
-        "manifeste). Le JSONL généré (8,3 Mo) n'est pas commité dans le",
+        "fichier JSONL régénéré est identique (empreinte SHA-256 dans le",
+        f"manifeste). Le JSONL généré ({size_mb:.1f} Mo) n'est pas "
+        "commité dans le",
         "dépôt : le générateur déterministe + l'empreinte du manifeste",
         "suffisent à le reproduire et à le vérifier byte pour byte.",
         "",
@@ -1400,11 +2676,21 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(
         description="Génère les données d'entraînement synthétiques "
                     "UVI v7 (TRAINING-ONLY).")
-    parser.add_argument("--seed", type=int, default=DEFAULT_SEED)
+    parser.add_argument("--seed", type=int, default=DEFAULT_SEED,
+                        help="graine déterministe (défaut v2 : %d)"
+                             % DEFAULT_SEED)
+    parser.add_argument(
+        "--count", type=int, default=sum(QUOTAS.values()),
+        help="nombre total d'exemples ; quotas mis à l'échelle "
+             "proportionnellement (défaut : %d)" % sum(QUOTAS.values()))
     parser.add_argument(
         "--eval-tasks", default="",
         help="chemin vers eval_v7/tasks_public.jsonl (PR #3) pour la "
              "disjonction par empreintes")
+    parser.add_argument(
+        "--v1-jsonl", default="",
+        help="chemin vers un JSONL v1 existant ; le recouvrement "
+             "d'empreintes est rapporté au manifeste (non bloquant)")
     parser.add_argument(
         "--out-dir", default=str(Path(__file__).resolve().parent),
         help="dossier shion_data de sortie")
@@ -1429,24 +2715,37 @@ def main(argv=None) -> int:
 
     start = time.time()
     records, stats = generate_dataset(
-        seed=args.seed,
+        seed=args.seed, quotas=scaled_quotas(args.count),
         eval_prompt_hashes=eval_prompt_hashes,
         eval_output_hashes=eval_output_hashes)
     elapsed = time.time() - start
+    if stats["accepted"] != args.count:
+        print("ATTENTION : %d exemples acceptés pour %d demandés"
+              % (stats["accepted"], args.count), file=sys.stderr)
 
     if eval_info is not None:
-        eval_info["prompt_overlap"] = sum(
-            1 for r in records if r["prompt_sha256"] in eval_prompt_hashes)
-        eval_info["expected_output_overlap"] = sum(
-            1 for r in records
-            if r["expected_output_sha256"] in eval_output_hashes)
+        eval_info.update(overlap_counts(records, eval_prompt_hashes,
+                                        eval_output_hashes))
         eval_info["statement"] = (
             "hash-disjoint from PR #3 eval set: 0 prompt overlaps and "
             "0 expected-output overlaps among accepted examples")
 
+    extra = {}
+    if args.v1_jsonl:
+        v1 = load_record_digests(args.v1_jsonl)
+        v1_overlap = overlap_counts(records, v1["prompt_sha256"],
+                                    v1["expected_output_sha256"])
+        v1_overlap["code_overlap"] = sum(
+            1 for r in records if r["code_sha256"] in v1["code_sha256"])
+        v1_overlap["v1_example_count"] = v1["count"]
+        extra["v1_overlap"] = v1_overlap
+
     out_dir = Path(args.out_dir)
-    file_sha256 = write_jsonl(records, out_dir / "data" / "train_v7.jsonl")
-    manifest = build_manifest(stats, args.seed, file_sha256, eval_info)
+    jsonl_path = out_dir / "data" / "train_v7.jsonl"
+    file_sha256 = write_jsonl(records, jsonl_path)
+    extra.update(dataset_size_stats(records, jsonl_path.stat().st_size))
+    manifest = build_manifest(stats, args.seed, file_sha256, eval_info,
+                              extra=extra)
     manifest_path = out_dir / "data" / "train_v7_manifest.json"
     with open(manifest_path, "w", encoding="utf-8") as handle:
         json.dump(manifest, handle, ensure_ascii=False, indent=2)

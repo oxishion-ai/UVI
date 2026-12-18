@@ -13,6 +13,19 @@ dans un dict avant d'appliquer un seul pas d'optimiseur tous les
 vrai batch (la moyenne des gradients), le coût mémoire de pointe est celui
 d'UNE séquence, pas de `grad_accum_steps` séquences.
 
+BATCH EXPLICITE (Track B, lot vitesse, opt-in --batch-size, défaut 1) :
+avec batch_size=B > 1, chaque micro-lot est un vrai lot (B, seq_len)
+calculé en un seul forward/backward batché (model.py, axe B) au lieu de B
+séquences une par une. La perte est normalisée par B*seq_len, donc le
+gradient du lot est EXACTEMENT la moyenne des gradients par séquence --
+le même résultat mathématique que l'accumulation, avec des matmuls B fois
+plus grands (BLAS sature enfin) et un coût d'optimiseur/clipping amorti
+sur B séquences. Les deux mécanismes se composent : un pas d'optimiseur
+moyenne batch_size * grad_accum_steps séquences. batch_size=1 (défaut)
+garde le chemin historique à l'identique, y compris le tirage aléatoire
+des fenêtres. Le prix du batch est la mémoire d'activations, multipliée
+par B (voir le benchmark du lot vitesse pour le choix sur 7 Go).
+
 CE QUE "DÉLESTAGE DISQUE" VEUT DIRE ICI : l'état de l'optimiseur Adam (deux
 tableaux de la taille du modèle, m et v) est le plus gros consommateur de
 RAM de l'entraînement après les paramètres eux-mêmes -- deux fois la
@@ -86,11 +99,25 @@ class OffloadedAdam:
         bias2 = 1.0 - self.beta2 ** self.t
         for name, g in grads.items():
             m, v = self.m[name], self.v[name]
-            m[:] = self.beta1 * m + (1.0 - self.beta1) * g
-            v[:] = self.beta2 * v + (1.0 - self.beta2) * (g * g)
+            # Mêmes opérations élément par élément que la formule
+            # canonique (résultat bit à bit identique), mais en place :
+            # l'optimiseur touche tous les paramètres à chaque pas, et
+            # les temporaires de la forme naïve coûtaient ~1/3 du pas
+            # d'entraînement Micro mesuré (lot vitesse Track B).
+            buf = g * (1.0 - self.beta1)
+            m *= self.beta1
+            m += buf
+            buf = g * g
+            buf *= (1.0 - self.beta2)
+            v *= self.beta2
+            v += buf
             m_hat = m / bias1
-            v_hat = v / bias2
-            params[name] -= self.lr * m_hat / (np.sqrt(v_hat) + self.eps)
+            denom = v / bias2
+            np.sqrt(denom, out=denom)
+            denom += self.eps
+            m_hat *= self.lr
+            m_hat /= denom
+            params[name] -= m_hat
 
     def flush(self) -> None:
         if not self._memmapped:
@@ -175,10 +202,10 @@ def load_synthetic_jsonl(path: str) -> List[dict]:
     return records
 
 
-def regenerate_synthetic_dataset(path: str, seed: int = 20261219,
+def regenerate_synthetic_dataset(path: str, seed: int = 20261220,
                                  eval_tasks_path: Optional[str] = None
                                  ) -> List[dict]:
-    """Régénère le JSONL synthétique v7 (déterministe, graine PR #5).
+    """Régénère le JSONL synthétique v7 (déterministe, graine v2 (20261220, 16 000 exemples)).
 
     Import paresseux de shion_data : le cœur shion/ ne dépend pas du
     pipeline de données, seul ce chemin explicite l'utilise. Si le
@@ -238,6 +265,25 @@ def iter_microbatches(corpus_ids: np.ndarray, seq_len: int, steps: int,
         yield chunk[:-1], chunk[1:]
 
 
+def iter_batches(corpus_ids: np.ndarray, seq_len: int, steps: int,
+                 rng: np.random.Generator,
+                 batch_size: int) -> Iterator[Tuple[np.ndarray, np.ndarray]]:
+    """`steps` lots de `batch_size` séquences : ids/cibles (B, seq_len).
+
+    Chaque ligne est une fenêtre aléatoire indépendante du corpus (même
+    distribution que iter_microbatches, tirages groupés) et sa cible
+    décalée d'un cran. Le gradient moyen du lot (perte normalisée par
+    B*seq_len, voir model.cross_entropy_loss) égale la moyenne des
+    gradients des B séquences prises une par une."""
+    n = len(corpus_ids)
+    assert n > seq_len + 1, "corpus trop court pour seq_len=%d" % seq_len
+    offsets = np.arange(seq_len + 1)
+    for _ in range(steps):
+        starts = rng.integers(0, n - seq_len - 1, size=batch_size)
+        chunk = corpus_ids[starts[:, None] + offsets[None, :]]
+        yield chunk[:, :-1], chunk[:, 1:]
+
+
 def zero_like_params(params: Dict[str, np.ndarray]) -> Dict[str, np.ndarray]:
     return {name: np.zeros_like(arr) for name, arr in params.items()}
 
@@ -273,18 +319,32 @@ def clip_grads(grads: Dict[str, np.ndarray], max_norm: float) -> float:
     return total
 
 
-def _evaluate_loss(params, config, corpus_ids, seq_len, batches, seed):
+def _evaluate_loss(params, config, corpus_ids, seq_len, batches, seed,
+                   batch_size: int = 1):
     """Perte moyenne sur des fenêtres déterministes du corpus donné
-    (validation : aucun gradient, graine fixe pour comparer les pas)."""
+    (validation : aucun gradient, graine fixe pour comparer les pas).
+
+    `batches` compte des SÉQUENCES ; avec batch_size > 1 elles sont
+    évaluées par lots (mêmes fenêtres tirées, même moyenne -- seule la
+    forme du calcul change). batch_size=1 garde le chemin historique."""
     rng = np.random.default_rng(seed)
-    losses = []
-    for ids, targets in iter_microbatches(corpus_ids, seq_len, batches, rng):
+    windows = list(iter_microbatches(corpus_ids, seq_len, batches, rng))
+    if batch_size <= 1:
+        losses = [float(forward_loss(params, config, ids, targets)[0])
+                  for ids, targets in windows]
+        return sum(losses) / len(losses)
+    total, count = 0.0, 0
+    for i in range(0, len(windows), batch_size):
+        chunk = windows[i:i + batch_size]
+        ids = np.stack([w[0] for w in chunk])
+        targets = np.stack([w[1] for w in chunk])
         loss, _dlogits, _cache = forward_loss(params, config, ids, targets)
-        losses.append(float(loss))
-    return sum(losses) / len(losses)
+        total += float(loss) * len(chunk)
+        count += len(chunk)
+    return total / count
 
 
-def _save_training_state(path, params, opt, step, config):
+def _save_training_state(path, params, opt, step, config, batch_size: int = 1):
     """État EXACT de reprise (paramètres FP32 + moments Adam + pas),
     distinct du checkpoint quantifié de déploiement : reprendre depuis
     l'INT4 perdrait la précision et l'état de l'optimiseur."""
@@ -299,7 +359,12 @@ def _save_training_state(path, params, opt, step, config):
             "use_rope": bool(getattr(config, "use_rope", False)),
             "tokenizer": str(getattr(config, "tokenizer", "byte")),
             "tokenizer_merges_sha256": str(
-                getattr(config, "tokenizer_merges_sha256", ""))}
+                getattr(config, "tokenizer_merges_sha256", "")),
+            # Traçabilité seulement : batch_size est un hyperparamètre
+            # d'entraînement, pas du modèle -- la reprise avec un autre
+            # batch_size est licite (même moyenne de gradients) et le
+            # chargeur ne le contrôle donc pas.
+            "batch_size": int(batch_size)}
     arrays["meta_json"] = _np.array([json.dumps(meta)])
     tmp = path + ".tmp.npz"
     _np.savez(tmp, **arrays)
@@ -334,6 +399,7 @@ def train(
     steps: int = 400,
     seq_len: int = 96,
     grad_accum_steps: int = 4,
+    batch_size: int = 1,
     lr: float = 3e-3,
     seed: int = 0,
     log_every: int = 20,
@@ -350,11 +416,21 @@ def train(
     merges_path: Optional[str] = None,
     dataset_jsonl: Optional[str] = None,
     regenerate_dataset: bool = False,
-    dataset_seed: int = 20261219,
+    dataset_seed: int = 20261220,
     eval_tasks_path: Optional[str] = None,
+    history: Optional[list] = None,
 ) -> Dict[str, float]:
     """Boucle d'entraînement complète (Track B : schedule, clipping,
     validation, reprise).
+
+    - Batch : `steps` compte des MICRO-LOTS. Avec batch_size=1 (défaut),
+      un micro-lot = une séquence : comportement historique exact. Avec
+      batch_size=B > 1, un micro-lot = B séquences en un forward/backward
+      batché (gradient = moyenne des B gradients, perte normalisée par
+      B*seq_len) ; les jetons par micro-lot passent à B*seq_len et un pas
+      d'optimiseur moyenne B*grad_accum_steps séquences. À budget de
+      jetons ET nombre de pas d'optimiseur fixés (lot effectif inchangé),
+      diviser `steps` et `grad_accum_steps` par B.
 
     - LR : warmup linéaire (`warmup_steps` pas d'optimiseur) puis cosinus
       vers lr*min_lr_ratio (voir lr_at_step). warmup_steps=0 et
@@ -386,6 +462,9 @@ def train(
       jamais lu par ce chemin : provenance inconnue, bloqué."""
     if not out_dir:
         raise ValueError("train() : out_dir est obligatoire.")
+    if batch_size < 1:
+        raise ValueError("train() : batch_size doit valoir >= 1, reçu %r"
+                         % (batch_size,))
     config, encode, bpe = resolve_tokenizer(config, tokenizer_kind,
                                             merges_path)
     rng = np.random.default_rng(seed)
@@ -437,7 +516,8 @@ def train(
     initial_val = None
     if val_ids is not None:
         initial_val = _evaluate_loss(params, config, val_ids, seq_len,
-                                     val_batches, seed=seed + 7919)
+                                     val_batches, seed=seed + 7919,
+                                     batch_size=batch_size)
         print("  validation initiale : perte=%.4f" % initial_val)
     total_opt_steps = max(1, math.ceil(steps / grad_accum_steps))
     losses = []
@@ -457,11 +537,19 @@ def train(
         opt.lr = lr_at_step(opt.t + 1, total_opt_steps, lr,
                             warmup_steps=warmup_steps, min_lr_ratio=min_lr_ratio)
         opt.step(params, accum_grads)
-        accum_grads = zero_like_params(params)
+        for name in accum_grads:  # réutilisé en place (pas de réallocation)
+            accum_grads[name][:] = 0.0
         accum_count = 0
 
-    for step, (ids, targets) in enumerate(
-            iter_microbatches(train_ids, seq_len, steps, rng), start=1):
+    # batch_size=1 : itérateur historique (mêmes tirages, même calcul).
+    # batch_size>1 : lots (B, seq_len) ; accum_grads somme des gradients
+    # DÉJÀ moyennés par séquence, optimizer_step divise par le nombre de
+    # micro-lots -- moyenne exacte sur B*accum_count séquences, y compris
+    # l'accumulation partielle finale.
+    lots = (iter_microbatches(train_ids, seq_len, steps, rng)
+            if batch_size == 1 else
+            iter_batches(train_ids, seq_len, steps, rng, batch_size))
+    for step, (ids, targets) in enumerate(lots, start=1):
         loss, dlogits, cache = forward_loss(params, config, ids, targets)
         grads = backward(dlogits, cache, config)
         for name, g in grads.items():
@@ -477,23 +565,34 @@ def train(
             print("pas %4d/%d  perte(moy. %d derniers)=%.4f  lr=%.2e  %.1fs écoulées"
                   % (start_step + step, start_step + steps, len(recent),
                      sum(recent) / len(recent), opt.lr, time.time() - t0))
+            if history is not None:
+                history.append({"step": start_step + step,
+                                "train_loss_recent": sum(recent) / len(recent),
+                                "lr": opt.lr,
+                                "elapsed_s": round(time.time() - t0, 1)})
 
         if val_ids is not None and (step % val_every == 0 or step == steps):
             v = _evaluate_loss(params, config, val_ids, seq_len,
-                               val_batches, seed=seed + 7919)
+                               val_batches, seed=seed + 7919,
+                               batch_size=batch_size)
             val_losses.append(v)
             print("  validation (pas %d) : perte=%.4f" % (start_step + step, v))
+            if history is not None:
+                history.append({"step": start_step + step, "val_loss": v,
+                                "elapsed_s": round(time.time() - t0, 1)})
 
         if save_every and (step % save_every == 0) and step != steps:
             save_checkpoint(out_dir, {k: to_numpy(v) for k, v in params.items()}, config, bpe_merges=bpe)
-            _save_training_state(state_path, params, opt, start_step + step, config)
+            _save_training_state(state_path, params, opt, start_step + step, config,
+                                 batch_size=batch_size)
             print("  -- checkpoint intermédiaire écrit (pas %d)" % (start_step + step))
 
     if accum_count > 0:
         optimizer_step()
     opt.flush()
     save_checkpoint(out_dir, {k: to_numpy(v) for k, v in params.items()}, config, bpe_merges=bpe)
-    _save_training_state(state_path, params, opt, start_step + steps, config)
+    _save_training_state(state_path, params, opt, start_step + steps, config,
+                         batch_size=batch_size)
 
     derniers = losses[-log_every:]
     resume = {"perte_initiale": losses[0],
@@ -504,7 +603,9 @@ def train(
               "jetons_train": float(len(train_ids)),
               "jetons_validation": float(len(val_ids)) if val_ids is not None else 0.0,
               "enregistrements_train": float(n_train_records),
-              "enregistrements_validation": float(n_val_records)}
+              "enregistrements_validation": float(n_val_records),
+              "batch_size": float(batch_size),
+              "jetons_vus": float(steps * batch_size * seq_len)}
     if initial_val is not None:
         resume["perte_validation_initiale"] = initial_val
     if val_losses:
@@ -549,6 +650,13 @@ if __name__ == "__main__":
     parser.add_argument("--steps", type=int, default=4000)
     parser.add_argument("--seq-len", type=int, default=80)
     parser.add_argument("--grad-accum", type=int, default=4)
+    parser.add_argument("--batch-size", type=int, default=1,
+                         help="Séquences par micro-lot en un seul "
+                              "forward/backward batché (défaut 1 = "
+                              "historique). Lot effectif par pas "
+                              "d'optimiseur : batch-size * grad-accum "
+                              "séquences ; jetons par micro-lot : "
+                              "batch-size * seq-len.")
     parser.add_argument("--lr", type=float, default=3e-3)
     parser.add_argument("--save-every", type=int, default=250)
     parser.add_argument("--warmup-steps", type=int, default=0)
@@ -571,7 +679,7 @@ if __name__ == "__main__":
     parser.add_argument("--regenerate-dataset", action="store_true",
                          help="Régénère le JSONL synthétique (déterministe) "
                               "avant entraînement.")
-    parser.add_argument("--dataset-seed", type=int, default=20261219)
+    parser.add_argument("--dataset-seed", type=int, default=20261220)
     parser.add_argument("--eval-tasks", default=None,
                          help="tasks_public.jsonl (PR #3) pour la "
                               "disjonction à la régénération.")
@@ -602,7 +710,8 @@ if __name__ == "__main__":
               % (args.dataset_jsonl, cfg.name,
                  "GPU (CuPy)" if GPU else "CPU (NumPy)"))
     train(cfg, texte, out_dir, steps=args.steps, seq_len=args.seq_len,
-          grad_accum_steps=args.grad_accum, lr=args.lr, seed=args.seed,
+          grad_accum_steps=args.grad_accum, batch_size=args.batch_size,
+          lr=args.lr, seed=args.seed,
           log_every=args.log_every, save_every=args.save_every,
           warmup_steps=args.warmup_steps, min_lr_ratio=args.min_lr_ratio,
           max_grad_norm=args.max_grad_norm, val_fraction=args.val_fraction,

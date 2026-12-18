@@ -54,6 +54,68 @@ def test_eval_overlap_candidates_are_rejected():
     assert not banned_outputs & {r["expected_output_sha256"] for r in records2}
 
 
+def test_generator_v2_all_subcategories_present_and_verified():
+    # Un quota égal au nombre de générateurs par catégorie fait passer
+    # chaque sous-catégorie au moins une fois (round-robin) ; chaque
+    # exemple accepté a passé parse + tree-walker == VM == trace.
+    quotas = {category: len(generators) * 2
+              for category, generators in synthetic._GENERATORS.items()}
+    records, stats = synthetic.generate_dataset(seed=20261220,
+                                                quotas=quotas)
+    assert stats["accepted"] == sum(quotas.values())
+    assert stats["rejected_verification"] == 0
+    assert len(stats["by_subcategory"]) >= 80
+    present = {r["subcategory"] for r in records}
+    for expected in (
+            "nested_loop_accumulator", "loop_filter_count_sum",
+            "function_guard_clamp", "function_three_args",
+            "array_filter_count", "array_min_max_range",
+            "array_build_push_loop", "string_build_repeat",
+            "string_starts_ends_index", "while_compound_guard",
+            "accumulator_threshold_crossing", "composed_report",
+            "array_string_join", "string_scan_count_letter",
+            "recursive_function_sum", "wrong_accumulator_update",
+            "missing_zero_guard", "and_or_condition_swap",
+            "clamp_inside", "array_sum_inside", "min_of_three",
+            "recursive_sum_inside", "nested_loops", "array_filter_loop",
+            "string_split_join", "recursion", "compound_condition",
+            "add_zero_guard", "add_counter_tracking", "add_else_branch",
+            "composed_two_changes"):
+        assert expected in present, expected
+    assert all(r["generator_version"] == "v2" for r in records)
+
+
+def test_determinism_same_seed_same_hash_small_n():
+    quotas = synthetic.scaled_quotas(60)
+
+    def digest(seed):
+        records, _ = synthetic.generate_dataset(seed=seed, quotas=quotas)
+        payload = "\n".join(json.dumps(r, ensure_ascii=False,
+                                       sort_keys=True) for r in records)
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+    assert digest(4242) == digest(4242)
+    assert digest(4242) != digest(4243)
+
+
+def test_scaled_quotas_and_overlap_counts():
+    for total in (5, 60, 1000, 16000, 20000):
+        quotas = synthetic.scaled_quotas(total)
+        assert sum(quotas.values()) == total
+        assert set(quotas) == set(synthetic.QUOTAS)
+    assert synthetic.scaled_quotas(16000) == synthetic.QUOTAS
+    records, _ = synthetic.generate_dataset(
+        seed=11, quotas={"write_program": 6})
+    counts = synthetic.overlap_counts(
+        records, {records[0]["prompt_sha256"]},
+        {records[1]["expected_output_sha256"],
+         records[2]["expected_output_sha256"]})
+    assert counts["prompt_overlap"] == 1
+    assert counts["expected_output_overlap"] >= 1
+    assert synthetic.overlap_counts(records, set(), set()) == {
+        "prompt_overlap": 0, "expected_output_overlap": 0}
+
+
 def test_published_dataset_matches_manifest():
     manifest_path = os.path.join(DATA, "train_v7_manifest.json")
     dataset_path = os.path.join(DATA, "train_v7.jsonl")
@@ -73,6 +135,10 @@ def test_published_dataset_matches_manifest():
     assert manifest["eval_disjointness"]["prompt_overlap"] == 0
     assert manifest["eval_disjointness"]["expected_output_overlap"] == 0
     assert sum(manifest["by_category"].values()) == count
+    assert manifest["generator_version"] == "v2"
+    assert manifest["seed"] == synthetic.DEFAULT_SEED
+    assert manifest["subcategory_count"] >= 80
+    assert os.path.getsize(dataset_path) == manifest["file_bytes"]
 
 
 def _entry(**overrides):

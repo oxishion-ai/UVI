@@ -11,12 +11,15 @@ Les symboles publics sont importés paresseusement pour que
 
 __all__ = [
     "DEFAULT_SEED",
+    "GENERATOR_VERSION",
     "QUOTAS",
     "REFERENCE_COMMIT",
     "SYSTEM_PROMPT",
     "generate_dataset",
     "load_eval_digests",
     "output_digest",
+    "overlap_counts",
+    "scaled_quotas",
     "verify_code",
 ]
 
