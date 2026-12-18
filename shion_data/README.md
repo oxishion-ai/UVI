@@ -99,3 +99,9 @@ suffisent à le reproduire et à le vérifier byte pour byte.
   entraînement batché batch 4, 768 000 jetons, éval PR #3
   0/40 fidèles, 15/40 parse valide). Commande de reproduction
   dans le rapport ; checkpoint hors dépôt, jamais commité.
+- `MICRO_CONDITIONING_RUN.md` : lot conditioning (données v3
+  24 000 exemples contrastifs/copie/état/DEF-CALL, perte
+  completion-only alignée sur l'inférence, décodage balayé sur
+  validation synthétique, réparation système rapportée séparément).
+  Parse-valide éval PR #3 15/40 → 35/40 brut (40/40 système),
+  mais `vm_faithful` 0/40 : porte brouillon maintenue.

@@ -28,6 +28,7 @@ il n'est pas encore branché sur les presets.
 from __future__ import annotations
 
 import hashlib
+import heapq
 import json
 from collections import Counter
 from typing import Dict, Iterable, List, Sequence, Tuple
@@ -153,28 +154,52 @@ class ByteBPE:
         return ids
 
     def _encode_bytes(self, raw: bytes) -> List[int]:
-        ids = list(raw)
-        while len(ids) > 1:
-            # Fusion applicable de rang le plus bas présente dans la séquence.
-            best_rank, best_pair = None, None
-            for pair in zip(ids, ids[1:]):
-                rank = self._rank.get(pair)
-                if rank is not None and (best_rank is None or rank < best_rank):
-                    best_rank, best_pair = rank, pair
-            if best_pair is None:
-                break
-            new_id = FIRST_MERGE_ID + best_rank
-            out, i = [], 0
-            while i < len(ids):
-                if i + 1 < len(ids) and (ids[i], ids[i + 1]) == best_pair:
-                    out.append(new_id)
-                    i += 2
-                else:
-                    out.append(ids[i])
-                    i += 1
-            ids = out
-        return ids
+        """Encodage exact par rang croissant, en O(n log n).
 
+        Même sémantique que la boucle naïve historique (fusionner
+        partout la paire applicable de rang le plus bas, recommencer) :
+        liste doublement chaînée + tas des paires candidates par rang.
+        À rang égal, les occurrences sont fusionnées de gauche à droite
+        sans chevauchement, comme le balayage historique. Le coût
+        quadratique de l'ancien encodage rendait l'encodage de 24k
+        enregistrements prohibitif (~15 min mesurées)."""
+        ids = list(raw)
+        n = len(ids)
+        if n <= 1:
+            return ids
+        prev_id = list(range(-1, n - 1))
+        next_id = list(range(1, n + 1))
+        next_id[-1] = -1
+        alive = [True] * n
+        heap = []
+        for i in range(n - 1):
+            rank = self._rank.get((ids[i], ids[i + 1]))
+            if rank is not None:
+                heapq.heappush(heap, (rank, i))
+        while heap:
+            rank, i = heapq.heappop(heap)
+            if not alive[i]:
+                continue
+            j = next_id[i]
+            if j == -1 or not alive[j]:
+                continue
+            if self._rank.get((ids[i], ids[j])) != rank:
+                continue  # entrée périmée (voisin déjà fusionné)
+            ids[i] = FIRST_MERGE_ID + rank
+            alive[j] = False
+            k = next_id[j]
+            next_id[i] = k
+            if k != -1:
+                prev_id[k] = i
+                new_rank = self._rank.get((ids[i], ids[k]))
+                if new_rank is not None:
+                    heapq.heappush(heap, (new_rank, i))
+            h = prev_id[i]
+            if h != -1:
+                new_rank = self._rank.get((ids[h], ids[i]))
+                if new_rank is not None:
+                    heapq.heappush(heap, (new_rank, h))
+        return [ids[i] for i in range(n) if alive[i]]
     def decode(self, ids: Iterable[int]) -> str:
         raw = b"".join(self._vocab.get(i, b"") for i in ids)
         return raw.decode("utf-8", errors="replace")

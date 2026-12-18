@@ -26,6 +26,20 @@ garde le chemin historique à l'identique, y compris le tirage aléatoire
 des fenêtres. Le prix du batch est la mémoire d'activations, multipliée
 par B (voir le benchmark du lot vitesse pour le choix sur 7 Go).
 
+COMPLETION-ONLY (Track B, opt-in --completion-only / completion_only=True,
+dataset_jsonl uniquement) : au lieu de fenêtres aléatoires dans un flux
+concaténé (perte sur le prompt, sur les frontières entre enregistrements,
+séquences commençant au milieu d'une réponse), chaque enregistrement est
+UNE séquence alignée : préfixe prompt encodé EXACTEMENT comme l'inférence
+(BOS + "Q: ...\nR:", sans espace final), complétion " réponse\n\n" + EOS
+encodée séparément (frontière BPE sûre, voir encode_completion_example),
+perte masquée sur le prompt et le padding, supervisée uniquement sur la
+complétion + EOS. Les enregistrements plus longs que seq_len sont ÉCARTÉS
+et comptés, jamais tronqués. Perte normalisée en moyenne par
+enregistrement puis sur le lot (model.cross_entropy_loss) ; la perte de
+validation completion-only n'est PAS comparable à l'ancienne perte
+tous-jetons. Défaut désactivé : chemin historique inchangé.
+
 CE QUE "DÉLESTAGE DISQUE" VEUT DIRE ICI : l'état de l'optimiseur Adam (deux
 tableaux de la taille du modèle, m et v) est le plus gros consommateur de
 RAM de l'entraînement après les paramètres eux-mêmes -- deux fois la
@@ -171,14 +185,7 @@ def resolve_tokenizer(config: ShionConfig, tokenizer_kind: Optional[str] = None,
     raise ValueError("Tokenizer inconnu : %r (byte|bpe)." % kind)
 
 
-def format_record_text(record: dict) -> str:
-    """Format d'entraînement d'un enregistrement synthétique.
-
-    Même gabarit que l'inférence (engine.chat : "Q: ...\nR: ...") pour
-    que le modèle voie à l'entraînement exactement la structure qu'on
-    lui présentera en génération. Le system prompt, identique pour les
-    4 000 exemples, est exclu : il ne porterait aucun signal et
-    mangerait la fenêtre."""
+def _record_user_assistant(record: dict) -> Tuple[str, str]:
     user = assistant = ""
     for message in record.get("messages", []):
         if message.get("role") == "user":
@@ -188,7 +195,36 @@ def format_record_text(record: dict) -> str:
     if not user or not assistant:
         raise ValueError(
             "Enregistrement sans user/assistant : %r" % record.get("id"))
-    return "Q: %s\nR: %s\n\n" % (user.strip(), assistant.strip())
+    return user.strip(), assistant.strip()
+
+
+def format_record_text(record: dict) -> str:
+    """Format d'entraînement d'un enregistrement synthétique.
+
+    Même gabarit que l'inférence (engine.chat : "Q: ...\nR: ...") pour
+    que le modèle voie à l'entraînement exactement la structure qu'on
+    lui présentera en génération. Le system prompt, identique pour les
+    4 000 exemples, est exclu : il ne porterait aucun signal et
+    mangerait la fenêtre."""
+    user, assistant = _record_user_assistant(record)
+    return "Q: %s\nR: %s\n\n" % (user, assistant)
+
+
+def completion_prompt_text(user: str) -> str:
+    """Préfixe prompt EXACT de l'inférence (engine.chat, historique
+    vide) : "Q: {prompt}\\nR:" -- SANS espace final. Le premier jeton
+    généré par le moteur est donc celui qui suit "R:", et
+    l'entraînement completion-only supervise exactement ce jeton."""
+    return "Q: %s\nR:" % user.strip()
+
+
+def completion_suffix_text(assistant: str) -> str:
+    """Suffixe supervisé : " {réponse}\\n\\n" (l'espace de tête est
+    celui du gabarit historique "R: {réponse}\\n\\n", le double saut de
+    ligne est le séparateur de tours que engine.chat coupe aussi via
+    "\\nQ:"). EOS est ajouté après, en jeton supervisé : le modèle
+    apprend à s'arrêter, pas seulement à répondre."""
+    return " %s\n\n" % assistant.strip()
 
 
 def load_synthetic_jsonl(path: str) -> List[dict]:
@@ -250,6 +286,207 @@ def encode_records(records: List[dict], encode) -> np.ndarray:
     for record in records:
         ids.extend(encode(format_record_text(record)))
     return np.array(ids, dtype=np.int64)
+
+
+# --- Completion-only : un enregistrement = une séquence alignée -----------
+#
+# Frontière BPE : encode(prompt + complétion) en un bloc peut fusionner
+# des jetons à cheval sur "R:" + " réponse" (ex. une fusion ": " ou
+# "R: "), produisant un préfixe prompt DIFFÉRENT de celui que le moteur
+# encode à l'inférence (BOS + "Q: ...\nR:", rien après). On encode donc
+# prompt et complétion SÉPARÉMENT et on concatène les ids :
+#   prompt_ids     = [BOS] + encode_raw("Q: {user}\nR:")
+#   completion_ids = encode_raw(" {assistant}\n\n") + [EOS]
+# Le préfixe d'entraînement est alors, jeton pour jeton, celui de
+# l'inférence ; le décodage de la concaténation redonne exactement
+# format_record_text (testé), même si la tokenisation diffère de
+# l'encodage en un bloc à la frontière -- c'est le prix, assumé, de
+# l'alignement exact avec la génération. Le tokenizer octet n'a pas ce
+# problème (1 octet = 1 jeton) mais suit le même chemin.
+
+def _raw_encoder(bpe):
+    """Encodeur texte -> ids SANS BOS/EOS (ajoutés explicitement par
+    encode_completion_example), pour le tokenizer résolu."""
+    if bpe is not None:
+        return lambda text: bpe.encode(text, add_bos=False, add_eos=False)
+    return lambda text: tokenizer.encode(text, add_bos=False, add_eos=False)
+
+
+def encode_completion_example(record: dict, encode_raw, seq_len: int):
+    """Un enregistrement -> (ids, targets, loss_mask), chacun (seq_len,).
+
+    ids/targets : séquence complète décalée d'un cran, paddée à droite
+    avec PAD jusqu'à seq_len (positions RoPE des vrais jetons inchangées,
+    0 = BOS comme à l'inférence ; le padding causal ne peut pas être vu
+    par les positions réelles). loss_mask (float32) aligné sur targets :
+    1 sur les jetons de complétion (espace de tête, réponse, "\\n\\n",
+    EOS), 0 sur le prompt et le padding. Le premier jeton supervisé est
+    prédit depuis la position du dernier jeton du prompt ("R:") :
+    exactement le premier jeton généré par engine.chat.
+
+    Retourne None si l'enregistrement ne tient pas dans seq_len
+    (len(prompt)+len(complétion)-1 > seq_len) : JAMAIS de troncature --
+    un prompt tronqué sans sa complétion, ou une complétion sans EOS,
+    enseignerait un comportement faux. L'appelant compte les écartés et
+    augmente seq_len (192/256) si besoin."""
+    user, assistant = _record_user_assistant(record)
+    prompt_ids = [tokenizer.BOS] + list(
+        encode_raw(completion_prompt_text(user)))
+    completion_ids = list(
+        encode_raw(completion_suffix_text(assistant))) + [tokenizer.EOS]
+    full = prompt_ids + completion_ids
+    if len(full) - 1 > seq_len:
+        return None
+    ids = np.full(seq_len, tokenizer.PAD, dtype=np.int64)
+    targets = np.full(seq_len, tokenizer.PAD, dtype=np.int64)
+    mask = np.zeros(seq_len, dtype=np.float32)
+    ids[:len(full) - 1] = full[:-1]
+    targets[:len(full) - 1] = full[1:]
+    # Cibles supervisées : celles dont l'index dans `full` est dans la
+    # complétion, soit les len(completion_ids) dernières positions réelles.
+    mask[len(prompt_ids) - 1:len(full) - 1] = 1.0
+    return ids, targets, mask
+
+
+def build_completion_examples(records: List[dict], encode_raw, seq_len: int):
+    """Encode tous les enregistrements qui tiennent dans seq_len.
+
+    Retourne (examples, stats) : examples = (ids, targets, loss_mask)
+    empilés (N, seq_len) -- N peut valoir 0 -- et stats = dict avec
+    records/kept/skipped_too_long, prompt_tokens et completion_tokens
+    (jetons supervisés, EOS inclus) sur les exemples gardés, real_tokens
+    (positions non-padding), et max_seq_len_needed (plus grand seq_len
+    qui garderait TOUS les enregistrements, écartés inclus).
+    Chaque texte n'est encodé qu'UNE fois (prompt et complétion
+    séparément, frontière BPE préservée) : à 24k enregistrements,
+    ré-encoder pour mesurer puis construire doublait le coût BPE."""
+    ids_all = np.full((len(records), seq_len), tokenizer.PAD, dtype=np.int64)
+    targets_all = np.full((len(records), seq_len), tokenizer.PAD,
+                          dtype=np.int64)
+    mask_all = np.zeros((len(records), seq_len), dtype=np.float32)
+    kept = skipped = 0
+    prompt_tokens = completion_tokens = real_tokens = 0
+    max_needed = 0
+    for record in records:
+        user, assistant = _record_user_assistant(record)
+        prompt_ids = [tokenizer.BOS] + list(
+            encode_raw(completion_prompt_text(user)))
+        completion_ids = list(
+            encode_raw(completion_suffix_text(assistant))) + [tokenizer.EOS]
+        full = prompt_ids + completion_ids
+        max_needed = max(max_needed, len(full) - 1)
+        if len(full) - 1 > seq_len:
+            skipped += 1
+            continue
+        ids_all[kept, :len(full) - 1] = full[:-1]
+        targets_all[kept, :len(full) - 1] = full[1:]
+        mask_all[kept, len(prompt_ids) - 1:len(full) - 1] = 1.0
+        kept += 1
+        prompt_tokens += len(prompt_ids)
+        completion_tokens += len(completion_ids)
+        real_tokens += len(full) - 1
+    examples = (ids_all[:kept], targets_all[:kept], mask_all[:kept])
+    stats = {"records": len(records), "kept": kept,
+             "skipped_too_long": skipped,
+             "prompt_tokens": prompt_tokens,
+             "completion_tokens": completion_tokens,
+             "real_tokens": real_tokens,
+             "max_seq_len_needed": max_needed}
+    return examples, stats
+
+def _completion_lengths(mask_all) -> np.ndarray:
+    """Longueur réelle (dernier jeton supervisé inclus) par exemple."""
+    if len(mask_all) == 0:
+        return np.zeros(0, dtype=np.int64)
+    supervised = mask_all > 0
+    # Premier True depuis la droite ; 0 si aucun jeton supervisé.
+    from_right = np.argmax(supervised[:, ::-1], axis=1)
+    return np.where(supervised.any(axis=1),
+                    mask_all.shape[1] - from_right, 0).astype(np.int64)
+
+def iter_completion_batches(examples, steps: int,
+                            rng: np.random.Generator, batch_size: int,
+                            length_bucket: bool = False
+                            ) -> Iterator[Tuple[np.ndarray, np.ndarray,
+                                                np.ndarray]]:
+    """`steps` lots d'enregistrements tirés uniformément AVEC remise
+    (même esprit que les fenêtres aléatoires historiques, mais l'unité
+    tirée est un enregistrement aligné, jamais un bout de flux).
+
+    batch_size=1 : ids/targets/mask (seq_len,) -- chemin 1D historique.
+    batch_size>1 : (B, seq_len). La perte batchée étant la moyenne par
+    enregistrement (model.cross_entropy_loss), l'accumulation de
+    gradients moyenne exactement les enregistrements tirés.
+
+    `length_bucket=True` (opt-in) : tirages par pools triés par longueur
+    réelle puis lots de longueurs homogènes, tronqués à la plus grande
+    longueur réelle du lot (le padding causal masqué ne contribue ni à
+    la perte ni aux positions réelles). Même distribution marginale
+    d'enregistrements, beaucoup moins de positions de padding quand
+    seq_len doit couvrir les enregistrements longs (320)."""
+    ids_all, targets_all, mask_all = examples
+    n = len(ids_all)
+    if n == 0:
+        raise ValueError("iter_completion_batches : aucun exemple.")
+    if not length_bucket:
+        for _ in range(steps):
+            idx = rng.integers(0, n, size=batch_size)
+            if batch_size == 1:
+                i = int(idx[0])
+                yield ids_all[i], targets_all[i], mask_all[i]
+            else:
+                yield ids_all[idx], targets_all[idx], mask_all[idx]
+        return
+    lengths = _completion_lengths(mask_all)
+    produced = 0
+    while produced < steps:
+        pool = rng.integers(0, n, size=batch_size * 32)
+        pool = pool[np.argsort(lengths[pool], kind="stable")]
+        chunks = [pool[i:i + batch_size]
+                  for i in range(0, len(pool), batch_size)]
+        order = rng.permutation(len(chunks))
+        for chunk_index in order:
+            if produced >= steps:
+                break
+            idx = chunks[int(chunk_index)]
+            width = int(lengths[idx].max())
+            if batch_size == 1:
+                i = int(idx[0])
+                yield ids_all[i, :width], targets_all[i, :width], \
+                    mask_all[i, :width]
+            else:
+                yield (ids_all[idx, :width], targets_all[idx, :width],
+                       mask_all[idx, :width])
+            produced += 1
+
+
+def _evaluate_completion_loss(params, config, examples, max_records: int,
+                              batch_size: int = 1):
+    """Perte completion-only déterministe : moyenne par enregistrement
+    (sémantique model.cross_entropy_loss) sur les `max_records` premiers
+    exemples de validation -- toujours les MÊMES d'un pas à l'autre
+    (split_records a déjà mélangé par empreinte, donc un sous-ensemble
+    aléatoire mais fixe), ce qui rend les valeurs comparables entre pas
+    et entre runs à seq_len/tokenizer/masque identiques. Elle n'est PAS
+    comparable à l'ancienne perte tous-jetons sur fenêtres concaténées.
+    max_records <= 0 : tous les exemples de validation."""
+    ids_all, targets_all, mask_all = examples
+    n = len(ids_all)
+    if max_records and max_records > 0:
+        n = min(n, max_records)
+    if n == 0:
+        raise ValueError("_evaluate_completion_loss : aucun exemple.")
+    chunk = max(1, batch_size)
+    total, count = 0.0, 0
+    for i in range(0, n, chunk):
+        j = min(n, i + chunk)
+        width = int(_completion_lengths(mask_all[i:j]).max())
+        loss, _dlogits, _cache = forward_loss(
+            params, config, ids_all[i:j, :width],
+            targets_all[i:j, :width], loss_mask=mask_all[i:j, :width])
+        total += float(loss) * (j - i)  # perte du lot = moyenne/record
+        count += j - i
+    return total / count
 
 
 def iter_microbatches(corpus_ids: np.ndarray, seq_len: int, steps: int,
@@ -344,7 +581,8 @@ def _evaluate_loss(params, config, corpus_ids, seq_len, batches, seed,
     return total / count
 
 
-def _save_training_state(path, params, opt, step, config, batch_size: int = 1):
+def _save_training_state(path, params, opt, step, config, batch_size: int = 1,
+                         completion_only: bool = False):
     """État EXACT de reprise (paramètres FP32 + moments Adam + pas),
     distinct du checkpoint quantifié de déploiement : reprendre depuis
     l'INT4 perdrait la précision et l'état de l'optimiseur."""
@@ -363,8 +601,11 @@ def _save_training_state(path, params, opt, step, config, batch_size: int = 1):
             # Traçabilité seulement : batch_size est un hyperparamètre
             # d'entraînement, pas du modèle -- la reprise avec un autre
             # batch_size est licite (même moyenne de gradients) et le
-            # chargeur ne le contrôle donc pas.
-            "batch_size": int(batch_size)}
+            # chargeur ne le contrôle donc pas. Idem completion_only :
+            # reprendre un état tous-jetons en completion-only (ou
+            # l'inverse) est un choix d'entraînement licite, tracé ici.
+            "batch_size": int(batch_size),
+            "completion_only": bool(completion_only)}
     arrays["meta_json"] = _np.array([json.dumps(meta)])
     tmp = path + ".tmp.npz"
     _np.savez(tmp, **arrays)
@@ -415,6 +656,9 @@ def train(
     tokenizer_kind: Optional[str] = None,
     merges_path: Optional[str] = None,
     dataset_jsonl: Optional[str] = None,
+    val_dataset_jsonl: Optional[str] = None,
+    completion_only: bool = False,
+    completion_length_bucket: bool = False,
     regenerate_dataset: bool = False,
     dataset_seed: int = 20261220,
     eval_tasks_path: Optional[str] = None,
@@ -459,16 +703,37 @@ def train(
       `regenerate_dataset`, le JSONL est régénéré de façon déterministe
       (graine `dataset_seed`, disjonction éval si `eval_tasks_path`)
       avant chargement. Le corpus historique shion/corpus/*.txt n'est
-      jamais lu par ce chemin : provenance inconnue, bloqué."""
+      jamais lu par ce chemin : provenance inconnue, bloqué.
+    - Completion-only (`completion_only=True`, dataset_jsonl
+      uniquement) : un enregistrement = une séquence paddée à `seq_len`
+      (192/256 si les réponses sont longues), préfixe prompt identique à
+      l'inférence, perte uniquement sur " réponse\\n\\n" + EOS
+      (encode_completion_example), lots d'enregistrements tirés avec
+      remise au lieu de fenêtres de flux. Enregistrements plus longs que
+      seq_len écartés et comptés dans le résumé
+      (enregistrements_ignores_*), jamais tronqués. Perte train et
+      validation = moyenne par enregistrement des jetons supervisés
+      (model.cross_entropy_loss) ; validation déterministe sur les
+      `val_batches` premiers enregistrements val (val_batches <= 0 :
+      tous), NON comparable à la perte tous-jetons historique. Le résumé
+      ajoute completion_only, jetons_supervises_train/vus et les comptes
+      d'écartés. Défaut False : chemin historique inchangé."""
     if not out_dir:
         raise ValueError("train() : out_dir est obligatoire.")
     if batch_size < 1:
         raise ValueError("train() : batch_size doit valoir >= 1, reçu %r"
                          % (batch_size,))
+    if completion_only and not dataset_jsonl:
+        raise ValueError(
+            "train() : completion_only exige dataset_jsonl "
+            "(enregistrements user/assistant) ; un corpus_text brut n'a "
+            "pas de frontière prompt/complétion.")
     config, encode, bpe = resolve_tokenizer(config, tokenizer_kind,
                                             merges_path)
     rng = np.random.default_rng(seed)
     n_train_records = n_val_records = 0
+    train_examples = val_examples = None
+    train_stats = val_stats = None
     if dataset_jsonl:
         if regenerate_dataset or not os.path.isfile(dataset_jsonl):
             records = regenerate_synthetic_dataset(
@@ -476,13 +741,48 @@ def train(
                 eval_tasks_path=eval_tasks_path)
         else:
             records = load_synthetic_jsonl(dataset_jsonl)
-        train_records, val_records = split_records(
-            records, val_fraction=val_fraction or 0.0, seed=seed)
+        if val_dataset_jsonl:
+            # Split externe explicite (ex. group-aware v3 : les groupes
+            # contrastifs ne doivent pas être séparés train/val).
+            train_records = records
+            val_records = load_synthetic_jsonl(val_dataset_jsonl)
+        else:
+            train_records, val_records = split_records(
+                records, val_fraction=val_fraction or 0.0, seed=seed)
         n_train_records, n_val_records = len(train_records), len(val_records)
-        train_ids = encode_records(train_records, encode)
-        val_ids = encode_records(val_records, encode) if val_records else None
-        if val_ids is not None and len(val_ids) <= seq_len + 1:
-            val_ids = None
+        if completion_only:
+            encode_raw = _raw_encoder(bpe)
+            train_examples, train_stats = build_completion_examples(
+                train_records, encode_raw, seq_len)
+            if train_stats["kept"] == 0:
+                raise ValueError(
+                    "train() : aucun enregistrement ne tient dans "
+                    "seq_len=%d en completion-only (plus grand seq_len "
+                    "requis : %d) ; augmenter seq_len."
+                    % (seq_len, train_stats["max_seq_len_needed"]))
+            if val_records:
+                val_examples, val_stats = build_completion_examples(
+                    val_records, encode_raw, seq_len)
+                if val_stats["kept"] == 0:
+                    val_examples = None
+            print("  completion-only : train %d/%d enregistrements gardés "
+                  "(%d écartés > seq_len=%d, max requis %d), %d jetons "
+                  "supervisés ; validation %s. Perte = moyenne par "
+                  "enregistrement sur la complétion seule, non comparable "
+                  "à la perte tous-jetons historique."
+                  % (train_stats["kept"], train_stats["records"],
+                     train_stats["skipped_too_long"], seq_len,
+                     train_stats["max_seq_len_needed"],
+                     train_stats["completion_tokens"],
+                     ("%d/%d gardés" % (val_stats["kept"],
+                                        val_stats["records"]))
+                     if val_stats else "désactivée"))
+            train_ids = val_ids = None
+        else:
+            train_ids = encode_records(train_records, encode)
+            val_ids = encode_records(val_records, encode) if val_records else None
+            if val_ids is not None and len(val_ids) <= seq_len + 1:
+                val_ids = None
     else:
         if corpus_text is None:
             raise ValueError(
@@ -513,13 +813,31 @@ def train(
         start_step = _load_training_state(resume_from, params, opt, config)
         print("Reprise depuis %s au pas %d" % (resume_from, start_step))
 
+    has_val = val_ids is not None or val_examples is not None
+
+    def evaluate_val():
+        if val_examples is not None:
+            return _evaluate_completion_loss(
+                params, config, val_examples, val_batches,
+                batch_size=batch_size)
+        return _evaluate_loss(params, config, val_ids, seq_len,
+                              val_batches, seed=seed + 7919,
+                              batch_size=batch_size)
+
     initial_val = None
-    if val_ids is not None:
-        initial_val = _evaluate_loss(params, config, val_ids, seq_len,
-                                     val_batches, seed=seed + 7919,
-                                     batch_size=batch_size)
-        print("  validation initiale : perte=%.4f" % initial_val)
+    if has_val:
+        initial_val = evaluate_val()
+        print("  validation initiale%s : perte=%.4f"
+              % (" (completion-only)" if completion_only else "",
+                 initial_val))
     total_opt_steps = max(1, math.ceil(steps / grad_accum_steps))
+    # Le planning LR est relatif à CE segment d'entraînement : à la
+    # reprise, opt.t compte les pas des segments précédents et le
+    # cosinus repart sur la durée du segment (warmup inclus). Sans ce
+    # décalage, une reprise au pas >= total_opt_steps restait collée au
+    # LR plancher pendant tout le segment (mesuré : 5e-05 constant au
+    # lieu du pic 5e-04 demandé, run conditioning phase 1).
+    initial_opt_t = opt.t
     losses = []
     val_losses = []
     clipped = 0
@@ -534,7 +852,7 @@ def train(
             accum_grads[name] /= accum_count
         if clip_grads(accum_grads, max_grad_norm) > max_grad_norm > 0:
             clipped += 1
-        opt.lr = lr_at_step(opt.t + 1, total_opt_steps, lr,
+        opt.lr = lr_at_step(opt.t - initial_opt_t + 1, total_opt_steps, lr,
                             warmup_steps=warmup_steps, min_lr_ratio=min_lr_ratio)
         opt.step(params, accum_grads)
         for name in accum_grads:  # réutilisé en place (pas de réallocation)
@@ -545,12 +863,27 @@ def train(
     # batch_size>1 : lots (B, seq_len) ; accum_grads somme des gradients
     # DÉJÀ moyennés par séquence, optimizer_step divise par le nombre de
     # micro-lots -- moyenne exacte sur B*accum_count séquences, y compris
-    # l'accumulation partielle finale.
-    lots = (iter_microbatches(train_ids, seq_len, steps, rng)
-            if batch_size == 1 else
-            iter_batches(train_ids, seq_len, steps, rng, batch_size))
-    for step, (ids, targets) in enumerate(lots, start=1):
-        loss, dlogits, cache = forward_loss(params, config, ids, targets)
+    # l'accumulation partielle finale. Completion-only : mêmes garanties,
+    # l'unité tirée est un enregistrement et le masque voyage avec le lot
+    # (None sur le chemin historique).
+    if completion_only:
+        lots = iter_completion_batches(
+            train_examples, steps, rng, batch_size,
+            length_bucket=completion_length_bucket)
+    elif batch_size == 1:
+        lots = ((ids, targets, None) for ids, targets in
+                iter_microbatches(train_ids, seq_len, steps, rng))
+    else:
+        lots = ((ids, targets, None) for ids, targets in
+                iter_batches(train_ids, seq_len, steps, rng, batch_size))
+    supervised_seen = 0
+    positions_seen = 0
+    for step, (ids, targets, loss_mask) in enumerate(lots, start=1):
+        loss, dlogits, cache = forward_loss(params, config, ids, targets,
+                                            loss_mask=loss_mask)
+        positions_seen += int(ids.size)
+        if loss_mask is not None:
+            supervised_seen += int(round(float(loss_mask.sum())))
         grads = backward(dlogits, cache, config)
         for name, g in grads.items():
             accum_grads[name] += g
@@ -571,20 +904,24 @@ def train(
                                 "lr": opt.lr,
                                 "elapsed_s": round(time.time() - t0, 1)})
 
-        if val_ids is not None and (step % val_every == 0 or step == steps):
-            v = _evaluate_loss(params, config, val_ids, seq_len,
-                               val_batches, seed=seed + 7919,
-                               batch_size=batch_size)
+        if has_val and (step % val_every == 0 or step == steps):
+            v = evaluate_val()
             val_losses.append(v)
-            print("  validation (pas %d) : perte=%.4f" % (start_step + step, v))
+            print("  validation%s (pas %d) : perte=%.4f"
+                  % (" (completion-only)" if completion_only else "",
+                     start_step + step, v))
             if history is not None:
-                history.append({"step": start_step + step, "val_loss": v,
-                                "elapsed_s": round(time.time() - t0, 1)})
+                entry = {"step": start_step + step, "val_loss": v,
+                         "elapsed_s": round(time.time() - t0, 1)}
+                if completion_only:
+                    entry["completion_only"] = True
+                history.append(entry)
 
         if save_every and (step % save_every == 0) and step != steps:
             save_checkpoint(out_dir, {k: to_numpy(v) for k, v in params.items()}, config, bpe_merges=bpe)
             _save_training_state(state_path, params, opt, start_step + step, config,
-                                 batch_size=batch_size)
+                                 batch_size=batch_size,
+                                 completion_only=completion_only)
             print("  -- checkpoint intermédiaire écrit (pas %d)" % (start_step + step))
 
     if accum_count > 0:
@@ -592,20 +929,40 @@ def train(
     opt.flush()
     save_checkpoint(out_dir, {k: to_numpy(v) for k, v in params.items()}, config, bpe_merges=bpe)
     _save_training_state(state_path, params, opt, start_step + steps, config,
-                         batch_size=batch_size)
+                         batch_size=batch_size,
+                         completion_only=completion_only)
 
     derniers = losses[-log_every:]
+    if completion_only:
+        # jetons_* = positions réelles (hors padding) des exemples gardés.
+        jetons_train = float(train_stats["real_tokens"])
+        jetons_val = float(val_stats["real_tokens"]) if val_stats else 0.0
+    else:
+        jetons_train = float(len(train_ids))
+        jetons_val = float(len(val_ids)) if val_ids is not None else 0.0
     resume = {"perte_initiale": losses[0],
               "perte_finale": sum(derniers) / len(derniers),
               "pas_total": float(start_step + steps),
               "clippings": float(clipped),
               "vocab_size": float(config.vocab_size),
-              "jetons_train": float(len(train_ids)),
-              "jetons_validation": float(len(val_ids)) if val_ids is not None else 0.0,
+              "jetons_train": jetons_train,
+              "jetons_validation": jetons_val,
               "enregistrements_train": float(n_train_records),
               "enregistrements_validation": float(n_val_records),
               "batch_size": float(batch_size),
-              "jetons_vus": float(steps * batch_size * seq_len)}
+              "seq_len": float(seq_len),
+              "completion_only": float(completion_only),
+              # Positions réellement traitées (padding restant inclus ;
+              # inférieur à steps*batch*seq_len en length-bucket).
+              "jetons_vus": float(positions_seen)}
+    if completion_only:
+        resume["enregistrements_ignores_train"] = float(
+            train_stats["skipped_too_long"])
+        resume["enregistrements_ignores_validation"] = float(
+            val_stats["skipped_too_long"]) if val_stats else 0.0
+        resume["jetons_supervises_train"] = float(
+            train_stats["completion_tokens"])
+        resume["jetons_supervises_vus"] = float(supervised_seen)
     if initial_val is not None:
         resume["perte_validation_initiale"] = initial_val
     if val_losses:
@@ -676,10 +1033,22 @@ if __name__ == "__main__":
                               "--corpus-dir. Le corpus historique "
                               "shion/corpus/*.txt (provenance inconnue) "
                               "n'est jamais utilisé par ce chemin.")
+    parser.add_argument("--completion-only", action="store_true",
+                         help="Perte uniquement sur la complétion "
+                              "(\" réponse\\n\\n\" + EOS), un enregistrement "
+                              "= une séquence paddée à --seq-len, prompt "
+                              "identique à l'inférence et masqué. Exige "
+                              "--dataset-jsonl ; enregistrements trop "
+                              "longs écartés et comptés, jamais tronqués. "
+                              "Perte non comparable au tous-jetons.")
     parser.add_argument("--regenerate-dataset", action="store_true",
                          help="Régénère le JSONL synthétique (déterministe) "
                               "avant entraînement.")
     parser.add_argument("--dataset-seed", type=int, default=20261220)
+    parser.add_argument("--val-dataset-jsonl", default=None,
+                         help="JSONL de validation explicite (split "
+                              "externe, ex. group-aware) ; remplace le "
+                              "partage --val-fraction.")
     parser.add_argument("--eval-tasks", default=None,
                          help="tasks_public.jsonl (PR #3) pour la "
                               "disjonction à la régénération.")
@@ -695,6 +1064,9 @@ if __name__ == "__main__":
                        name=cfg.name + "-rope"
                        + ("-bpe" if args.tokenizer == "bpe" else ""))
     out_dir = args.out or os.path.join(os.path.dirname(__file__), "weights", cfg.name)
+    if args.completion_only and not args.dataset_jsonl:
+        parser.error("--completion-only exige --dataset-jsonl "
+                     "(enregistrements user/assistant).")
     texte = None
     if not args.dataset_jsonl:
         if not args.corpus_dir:
@@ -718,5 +1090,7 @@ if __name__ == "__main__":
           val_batches=args.val_batches, resume_from=args.resume,
           tokenizer_kind=args.tokenizer, merges_path=args.merges,
           dataset_jsonl=args.dataset_jsonl,
+          val_dataset_jsonl=args.val_dataset_jsonl,
+          completion_only=args.completion_only,
           regenerate_dataset=args.regenerate_dataset,
           dataset_seed=args.dataset_seed, eval_tasks_path=args.eval_tasks)

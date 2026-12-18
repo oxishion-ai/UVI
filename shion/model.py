@@ -27,6 +27,12 @@ deviennent assez grands pour saturer BLAS au lieu d'enchaîner de petits
 produits (T=128) un par un. L'accumulation de gradients de train.py reste
 disponible par-dessus : un pas d'optimiseur moyenne alors
 batch_size * grad_accum_steps séquences.
+
+Perte completion-only (Track B, opt-in) : cross_entropy_loss /
+forward_loss acceptent un loss_mask optionnel (1 = jeton supervisé,
+0 = ignoré, aligné sur les cibles) normalisé en moyenne par séquence
+puis sur le lot -- voir la docstring de cross_entropy_loss pour la
+sémantique exacte. Défaut None = perte historique sur tous les jetons.
 """
 
 from __future__ import annotations
@@ -423,12 +429,45 @@ def forward_logits(params, config, token_ids: np.ndarray):
     return logits, cache
 
 
-def cross_entropy_loss(logits: np.ndarray, targets: np.ndarray):
+def cross_entropy_loss(logits: np.ndarray, targets: np.ndarray,
+                       loss_mask: np.ndarray = None):
     """Perte moyenne par jeton : normalisée par T pour (T, vocab), par
     B*T pour (B, T, vocab) -- donc exactement la moyenne des pertes par
     séquence (chaque séquence du lot a même longueur T), et de même pour
     le gradient. C'est ce qui rend le lot équivalent à l'accumulation
-    manuelle de gradients moyennés de train.py."""
+    manuelle de gradients moyennés de train.py.
+
+    `loss_mask` (optionnel, même forme que `targets`, 1 = jeton
+    supervisé, 0 = ignoré ; completion-only, Track B) : sémantique
+    EXACTE = moyenne PAR SÉQUENCE des jetons supervisés, puis moyenne
+    sur les séquences du lot :
+
+        loss = (1/B) * sum_b [ sum_t mask[b,t]*nll[b,t]
+                               / sum_t mask[b,t] ]
+
+    (B = 1 pour une séquence seule (T, vocab).) Chaque enregistrement
+    pèse donc autant quelle que soit la longueur de sa complétion, le
+    gradient batché égale EXACTEMENT la moyenne des gradients par
+    séquence (même invariant que le chemin historique, donc même
+    équivalence avec l'accumulation de train.py), et la perte de
+    validation est une moyenne par enregistrement. Ce n'est PAS la
+    moyenne globale par jeton supervisé (sum(mask*nll)/sum(mask) sur
+    tout le lot), qui pondérerait les longues complétions davantage et
+    casserait l'équivalence lot/accumulation.
+
+    Une séquence sans aucun jeton supervisé (masque tout à zéro)
+    contribue 0 à la perte et au gradient mais compte quand même dans
+    le dénominateur B ; le chemin completion-only de train.py ne produit
+    jamais de telle séquence (les enregistrements trop longs sont
+    écartés, pas tronqués). Les lignes de dlogits masquées sont
+    EXACTEMENT zéro : aucun gradient direct ne pousse à prédire un
+    jeton de prompt/padding (les jetons de prompt influencent toujours
+    la perte via le contexte d'attention, comme à l'inférence).
+
+    loss_mask=None (défaut) : chemin historique inchangé, bit à bit.
+    Un masque tout à 1 donne la même perte/gradient que None, à
+    l'arrondi flottant près (multiplication par 1/(B*T) au lieu d'une
+    division par B*T)."""
     shifted = logits - logits.max(axis=-1, keepdims=True)
     exp = np.exp(shifted)
     probs = exp / exp.sum(axis=-1, keepdims=True)
@@ -437,10 +476,31 @@ def cross_entropy_loss(logits: np.ndarray, targets: np.ndarray):
     n = flat_probs.shape[0]  # T, ou B*T en batché
     flat_targets = targets.reshape(-1)
     nll = -np.log(np.clip(flat_probs[np.arange(n), flat_targets], 1e-12, None))
-    loss = nll.mean()
     dlogits = probs  # réutilisé en place : probs n'est plus lu après nll
     dlogits.reshape(-1, vocab)[np.arange(n), flat_targets] -= 1.0
-    dlogits /= n
+    if loss_mask is None:
+        loss = nll.mean()
+        dlogits /= n
+        return loss, dlogits
+    if loss_mask.shape != targets.shape:
+        raise ValueError(
+            "loss_mask doit avoir la forme de targets %r, reçu %r"
+            % (targets.shape, loss_mask.shape))
+    # Même dtype que les logits : pas de promotion float64 du réseau
+    # (cf. scale d'attention batché), float64 conservé en gradient-check.
+    mask = np.asarray(loss_mask, dtype=logits.dtype)
+    if mask.ndim == 1:
+        counts = mask.sum()
+        weights = mask / counts if counts > 0 else mask * 0.0
+    else:
+        counts = mask.sum(axis=1, keepdims=True)          # (B, 1)
+        # where= évite 0/0 pour une séquence sans jeton supervisé :
+        # ses poids restent exactement zéro (voir docstring).
+        weights = np.zeros_like(mask)
+        np.divide(mask, counts * mask.shape[0], out=weights,
+                  where=counts > 0)
+    loss = (weights.reshape(-1) * nll).sum()
+    dlogits *= weights[..., None]
     return loss, dlogits
 
 
@@ -467,9 +527,13 @@ def backward_loss(dlogits, cache, config):
     return grads
 
 
-def forward_loss(params, config, token_ids: np.ndarray, targets: np.ndarray):
+def forward_loss(params, config, token_ids: np.ndarray, targets: np.ndarray,
+                 loss_mask: np.ndarray = None):
+    """forward_logits + cross_entropy_loss (voir sa docstring pour la
+    sémantique exacte de `loss_mask`, completion-only). Défaut None =
+    perte historique sur tous les jetons."""
     logits, cache = forward_logits(params, config, token_ids)
-    loss, dlogits = cross_entropy_loss(logits, targets)
+    loss, dlogits = cross_entropy_loss(logits, targets, loss_mask=loss_mask)
     return loss, dlogits, cache
 
 
