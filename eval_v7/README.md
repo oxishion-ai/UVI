@@ -40,12 +40,19 @@
     tâches, la couverture complète (3 entrées vérifiées) conditionne
     le score de fidélité : couverture incomplète ⇒ `vm_faithful`
     faux et tâche non réussie, même si la trace nominale est
-    conforme. Le jeu publié ci-dessous est historique et annoté
-    `standalone` (200/200) : ses 40 tâches d'état sont donc non
-    vérifiables en multi-entrées et ne comptent plus comme fidèles ;
-    les jeux régénérés par `generator.py` émettent les tâches
-    d'état en `bench_provided` (le candidat ne réinitialise pas les
-    variables fournies). La seule présence des lignes initiales
+    conforme. Le jeu ci-dessous a été régénéré en `bench_provided`
+    pour ses 40 tâches d'état (décision d'Axel après la revue de
+    Ylan du 18 déc. 2026 ; les 160 autres tâches restent
+    `standalone`) : le candidat ne réinitialise pas les variables
+    fournies et la couverture multi-entrées complète est exigée.
+    Il remplace le jeu historique annoté `standalone` (200/200),
+    conservé versionné dans `archive/` (tâches + manifeste), dont
+    les scores d'état ne sont plus comparables ni lisibles comme
+    fidèles. Les sorties attendues des deux variantes perturbées
+    sont engagées par empreinte (`expected_output_variant_sha256`)
+    et vérifiées (interpréteur et VM) : afficher la constante
+    nominale (`! 12` pour un stock fourni 12/19/25) échoue, même
+    si l'état est préservé. La seule présence des lignes initiales
     dans le texte ne suffit pas et n'est rapportée qu'à titre
     d'information ;
   - `ordered_traces` : 40 — l'ordre exact des affichages est le
@@ -83,9 +90,11 @@
   temps mural et CPU, mémoire, taille de sortie et pas VM, avec un
   VFS en mémoire et un hôte sans capacités.
 - **Séparation entraînement/évaluation** : empreintes SHA-256 des
-  consignes disjointes de celles du dataset d'entraînement phase 2
-  (1 500 exemples, grammaire main/phase 1) et de son jeu held-out —
-  recouvrement mesuré : 0. Aucune tâche de ce jeu ne doit entrer dans
+  consignes disjointes de celles des datasets d'entraînement
+  synthétiques v2 (16 000), v3 (24 000) et v4 (18 000) ainsi que du
+  jeu d'évaluation précédent — recouvrement mesuré : 0, familles de
+  générateurs séparées (gabarits `eval_v7/` contre familles
+  `train-v3`/`train-v4`). Aucune tâche de ce jeu ne doit entrer dans
   un entraînement, une distillation ou un réglage de prompt ciblé.
 - **Réponses attendues non publiées** : `tasks_public.jsonl` contient
   les consignes et les empreintes SHA-256 des traces attendues (et des
@@ -131,6 +140,9 @@
   empreintes).
 - `manifest.json` — agrégats de génération : comptes par catégorie et
   sous-catégorie, tentatives/rejets, empreintes du jeu.
+- `archive/` — jeu historique `standalone` remplacé (tâches +
+  manifeste), conservé pour audit ; ne pas l'utiliser pour comparer
+  des modèles.
 
 ## Provenance et licence
 
@@ -141,14 +153,12 @@ génération et les tâches produites.
 
 ## Baselines mesurées à la génération
 
-- Oracle (programme de référence comme réponse) : 200/200 à la
-  génération, avant le contrat `input_mode`. Sur le jeu publié
-  annoté `standalone`, les 40 tâches d'état ressortent désormais
-  non vérifiées en multi-entrées (fidélité incomplète, voir
-  ci-dessus) ; l'oracle d'un jeu régénéré `bench_provided` repasse
-  à couverture complète (vérifié sur échantillon généré). Aucune
+- Oracle (programme de référence comme réponse, diagnostic inclus) :
+  200/200 sur le jeu régénéré `bench_provided`, couverture
+  multi-entrées complète sur les 40 tâches d'état. Aucune
   comparaison de modèles ne doit utiliser les anciens scores
-  d'état du jeu publié comme des scores fidèles.
+  d'état du jeu `standalone` remplacé comme des scores fidèles :
+  ils sont supplantés et non comparables.
 - Stub (réponse vide) : 0/200.
 - Shion-Nano (modèle local livré, sous-ensemble stratifié d'1 tâche
   sur 5) : voir le commentaire de l'issue #1 pour le score mesuré.

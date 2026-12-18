@@ -310,7 +310,9 @@ def _check_state(task: dict, code: str, first_run: dict,
     if not spec:
         return {"state_preserved": None, "state_verified": False,
                 "state_lines_present": None, "state_inputs_checked": 0,
-                "vm_state_preserved": None}
+                "vm_state_preserved": None,
+                "variant_output_checked": 0,
+                "variant_output_match": None}
     preserve = task.get("must_preserve_lines") or []
     lines_present = all(line in code for line in preserve) \
         if preserve else None
@@ -334,11 +336,24 @@ def _check_state(task: dict, code: str, first_run: dict,
             return {"state_preserved": False, "state_verified": True,
                     "state_lines_present": lines_present,
                     "state_inputs_checked": checked,
-                    "vm_state_preserved": vm_ok}
+                    "vm_state_preserved": vm_ok,
+                    "variant_output_checked": 0,
+                    "variant_output_match": None}
         return {"state_preserved": None, "state_verified": False,
                 "state_lines_present": lines_present,
                 "state_inputs_checked": checked,
-                "vm_state_preserved": None}
+                "vm_state_preserved": None,
+                "variant_output_checked": 0,
+                "variant_output_match": None}
+    # Sorties par variante (rejeu Ylan 18 déc.) : comparer seulement
+    # la sortie nominale laisse passer `! 12` pour « afficher le
+    # stock fourni » (12/12/12 au lieu de 12/19/25). Les empreintes
+    # de sortie des deux variantes font partie du contrat ; sans
+    # elles, la sortie n'est vérifiée qu'au nominal et la fidélité
+    # complète n'est pas accordée.
+    variant_hashes = task.get("expected_output_variant_sha256") or []
+    variant_checked = 0
+    variant_match = True if len(variant_hashes) >= 3 else None
     if ok:
         for variant in (1, 2):
             variant_code, variant_spec = _bench_inputs(
@@ -348,9 +363,19 @@ def _check_state(task: dict, code: str, first_run: dict,
             if not run["run"]:
                 ok = False
                 vm_ok = False
+                if variant_match is not None:
+                    variant_match = False
                 break
             interp_ok, variant_vm_ok = _both(run, variant_spec)
             vm_ok = vm_ok and variant_vm_ok
+            if variant_match is not None:
+                variant_checked += 1
+                if not (output_digest(run["output"])
+                        == variant_hashes[variant]
+                        and run["vm_trapped"] is None
+                        and output_digest(run["vm_output"])
+                        == variant_hashes[variant]):
+                    variant_match = False
             if not (interp_ok and variant_vm_ok):
                 ok = False
                 break
@@ -358,7 +383,9 @@ def _check_state(task: dict, code: str, first_run: dict,
             "state_verified": checked == 3 or not ok,
             "state_lines_present": lines_present,
             "state_inputs_checked": checked,
-            "vm_state_preserved": vm_ok}
+            "vm_state_preserved": vm_ok,
+            "variant_output_checked": variant_checked,
+            "variant_output_match": variant_match}
 
 
 # ---------------------------------------------------------------------------
@@ -377,6 +404,7 @@ def score_response(task: dict, response: str,
         "state_preserved": None, "state_verified": False,
         "vm_state_preserved": None, "state_lines_present": None,
         "state_inputs_checked": 0,
+        "variant_output_checked": 0, "variant_output_match": None,
         "input_mode": _input_mode(task),
         "repair_passed": None, "diagnostic_check": None,
         "diagnostic_verified": False, "fully_verified": False,
@@ -430,7 +458,9 @@ def score_response(task: dict, response: str,
     coverage_ok = (not spec
                    or (result["state_verified"]
                        and result["state_inputs_checked"] == 3
-                       and result["vm_state_preserved"] is True))
+                       and result["vm_state_preserved"] is True
+                       and result["variant_output_checked"] == 2
+                       and result["variant_output_match"] is True))
     result["vm_faithful"] = bool(
         result["vm_output_match"] and coverage_ok
         and result["vm_state_preserved"] is not False)

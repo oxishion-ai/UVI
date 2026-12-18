@@ -32,9 +32,11 @@ référence et agrégats, pas les réponses attendues ni les poids).
 from __future__ import annotations
 
 import argparse
+import ast
 import hashlib
 import json
 import random
+import re
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional, Tuple
 
@@ -657,6 +659,95 @@ def _prompt_digest(instruction: str) -> str:
     return hashlib.sha256(instruction.encode("utf-8")).hexdigest()
 
 
+# Attentes de sortie par variante (revue Ylan 18 déc., rejeu VM) :
+# comparer seulement la sortie nominale laisse passer `! 12` sur
+# « afficher le stock fourni » (12/12/12 au lieu de 12/19/25).
+# Le générateur calcule donc la trace attendue des deux variantes
+# perturbées en exécutant la référence avec les entrées du banc
+# perturbées (même perturbation que le harnais), et publie leurs
+# empreintes à côté de l'empreinte nominale.
+_PRESERVE_SCALAR = re.compile(r"^((?:[^\W\d]|_)\w*)\s*=\s*(.+)$", re.UNICODE)
+_PRESERVE_TAB = re.compile(
+    r"^TAB\s+((?:[^\W\d]|_)\w*)\s*=\s*(.+)$", re.UNICODE)
+
+
+def _perturbed(value, variant: int):
+    if type(value) is bool:
+        return not value
+    if type(value) is int:
+        return value + (7 if variant == 1 else 13)
+    if type(value) is float:
+        return value + (0.5 if variant == 1 else 1.25)
+    if type(value) is str:
+        return value + ("-bis" if variant == 1 else "-ter")
+    if isinstance(value, list):
+        return [_perturbed(item, variant) for item in value]
+    return value
+
+
+def _uvi_literal(value) -> str:
+    if type(value) is bool:
+        return "True" if value else "False"
+    if type(value) is str:
+        return json.dumps(value, ensure_ascii=False)
+    return repr(value)
+
+
+def _preserved_names(cand: Candidate) -> set:
+    names = set()
+    for line in list(cand.must_preserve_lines) + \
+            (cand.context_code or "").splitlines():
+        tab = _PRESERVE_TAB.match(line.strip())
+        scalar = _PRESERVE_SCALAR.match(line.strip())
+        if tab:
+            names.add(tab.group(1))
+        elif scalar and line in cand.must_preserve_lines:
+            names.add(scalar.group(1))
+    return names
+
+
+def _variant_bench_inputs(cand: Candidate, variant: int) -> List[str]:
+    preserved = _preserved_names(cand)
+    lines = []
+    for line in cand.bench_inputs:
+        tab = _PRESERVE_TAB.match(line.strip())
+        scalar = _PRESERVE_SCALAR.match(line.strip())
+        if tab:
+            name = tab.group(1)
+            value = [ast.literal_eval(part.strip())
+                     for part in tab.group(2).split(",")]
+            if name in preserved and variant:
+                value = _perturbed(value, variant)
+            lines.append("TAB %s = %s" % (
+                name, ", ".join(_uvi_literal(v) for v in value)))
+        elif scalar:
+            name = scalar.group(1)
+            value = ast.literal_eval(scalar.group(2).strip())
+            if name in preserved and variant:
+                value = _perturbed(value, variant)
+            lines.append("%s = %s" % (name, _uvi_literal(value)))
+        else:
+            lines.append(line)
+    return lines
+
+
+def variant_expected_outputs(cand: Candidate) -> Optional[List[List[str]]]:
+    """Traces attendues [nominale, variante 1, variante 2] pour une
+    tâche bench_provided, vérifiées tree-walker + VM. None si une
+    variante ne vérifie pas (candidat rejeté par l'appelant)."""
+    outputs = [list(cand.expected_output)]
+    _head, _, body = cand.code.partition(HEADER)
+    for variant in (1, 2):
+        code = (HEADER + "\n".join(_variant_bench_inputs(cand, variant))
+                + "\n" + body)
+        verified = verify_code(code, [])
+        if not (verified["parse"] and verified["run"]
+                and verified["vm_agree"]):
+            return None
+        outputs.append(list(verified["actual_output"]))
+    return outputs
+
+
 def generate_eval_set(seed: int, quotas: Optional[Dict[str, int]] = None,
                       exclude_digests: Optional[set] = None,
                       reference_commit: str = "") -> Tuple[List[dict], List[dict], dict]:
@@ -708,6 +799,10 @@ def generate_eval_set(seed: int, quotas: Optional[Dict[str, int]] = None,
                 else:
                     ok = all(line in cand.code
                              for line in cand.must_preserve_lines)
+            variant_outputs = None
+            if ok and cand.input_mode == "bench_provided":
+                variant_outputs = variant_expected_outputs(cand)
+                ok = variant_outputs is not None
             if not ok:
                 stats["rejected_verification"] += 1
                 continue
@@ -735,6 +830,9 @@ def generate_eval_set(seed: int, quotas: Optional[Dict[str, int]] = None,
             if cand.diagnostic is not None:
                 record["diagnostic_sha256"] = diagnostic_digest(
                     cand.diagnostic["kind"], cand.diagnostic["line"])
+            if variant_outputs is not None:
+                record["expected_output_variant_sha256"] = [
+                    output_digest(out) for out in variant_outputs]
             public.append(record)
             private.append({
                 "id": task_id,
@@ -742,6 +840,7 @@ def generate_eval_set(seed: int, quotas: Optional[Dict[str, int]] = None,
                 "subcategory": cand.subcategory,
                 "reference_code": cand.code,
                 "expected_output": cand.expected_output,
+                "expected_output_variants": variant_outputs,
                 "diagnostic": cand.diagnostic,
             })
             accepted += 1

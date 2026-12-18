@@ -1,0 +1,54 @@
+{
+  "eval_only": true,
+  "not_for_training": true,
+  "grammar": "uvi-v7-indent",
+  "reference_commit": "0eaa05354ddd0c9e5468069829239da1c79537aa",
+  "task_count": 200,
+  "by_category": {
+    "composed_instructions": 50,
+    "state_conservation": 40,
+    "ordered_traces": 40,
+    "diagnostics": 40,
+    "write_fix_complete": 30
+  },
+  "by_subcategory": {
+    "composed_instructions/loop_filter_count": 6,
+    "composed_instructions/function_loop_accumulate": 12,
+    "composed_instructions/string_len_upper_condition": 10,
+    "composed_instructions/basket_discount": 11,
+    "composed_instructions/array_sum_threshold": 11,
+    "state_conservation/update_one_preserve_others": 10,
+    "state_conservation/function_reads_state": 10,
+    "state_conservation/append_preserve_existing": 10,
+    "state_conservation/decrement_preserve_identity": 10,
+    "ordered_traces/sequential_calls": 11,
+    "ordered_traces/while_threshold_labels": 10,
+    "ordered_traces/countdown_then_word": 11,
+    "ordered_traces/nested_loops_pairs": 8,
+    "diagnostics/tab_indentation": 4,
+    "diagnostics/division_by_zero": 6,
+    "diagnostics/duplicate_parameter": 6,
+    "diagnostics/unterminated_string": 5,
+    "diagnostics/missing_block_indent": 4,
+    "diagnostics/else_without_if": 5,
+    "diagnostics/index_out_of_bounds": 5,
+    "diagnostics/inline_block_body": 5,
+    "write_fix_complete/write_array_string": 8,
+    "write_fix_complete/fix_operator": 8,
+    "write_fix_complete/write_function": 7,
+    "write_fix_complete/complete_function": 7
+  },
+  "by_input_mode": {
+    "standalone": 200
+  },
+  "generation": {
+    "attempts": 215,
+    "accepted": 200,
+    "rejected_verification": 0,
+    "rejected_duplicate": 15,
+    "pass_rate": 0.9302325581395349,
+    "verification_reject_rate": 0.0
+  },
+  "tasks_sha256": "1876292d3914d46ccefb98d6a964fdcb5e3b6cc3e589915b8926f66feff04ddb",
+  "expected_outputs_sha256": "dc3fb2130c7105e5583a1944bde3e0a36697a321748371f4c1ef3e1e01ffeba2"
+}

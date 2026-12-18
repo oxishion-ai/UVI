@@ -84,11 +84,16 @@ def test_published_manifest_matches_tasks():
     assert manifest["not_for_training"] is True
     assert manifest["task_count"] == len(tasks) == 200
     assert manifest["by_category"] == QUOTAS
-    # Jeu publié historique : contrat standalone explicite (le banc
-    # ne fournissait pas d'entrées séparées) — couverture d'état
-    # multi-entrées non vérifiable, voir README.
-    assert manifest["by_input_mode"] == {"standalone": 200}
-    assert all(t["input_mode"] == "standalone" for t in tasks)
+    # Jeu régénéré bench_provided (décision Axel, revue Ylan 18 déc.) :
+    # les 40 tâches d'état reçoivent leurs entrées du banc et sont
+    # vérifiables en multi-entrées ; les autres restent autonomes.
+    assert manifest["by_input_mode"] == {
+        "bench_provided": 40, "standalone": 160}
+    assert all(
+        t["input_mode"] == ("bench_provided"
+                            if t["category"] == "state_conservation"
+                            else "standalone")
+        for t in tasks)
     counts = {}
     for task in tasks:
         counts[task["category"]] = counts.get(task["category"], 0) + 1
@@ -98,7 +103,7 @@ def test_published_manifest_matches_tasks():
 
 
 def _task(category, output, preserve=(), context="", subcategory="test",
-          input_mode=None):
+          input_mode=None, variant_outputs=None):
     task = {"id": "test-1", "category": category,
             "subcategory": subcategory, "instruction": "…",
             "context_code": context,
@@ -106,6 +111,9 @@ def _task(category, output, preserve=(), context="", subcategory="test",
             "expected_output_sha256": output_digest(output)}
     if input_mode is not None:
         task["input_mode"] = input_mode
+    if variant_outputs is not None:
+        task["expected_output_variant_sha256"] = [
+            output_digest(out) for out in variant_outputs]
     return task
 
 
@@ -141,7 +149,10 @@ def test_state_conservation_values_types_and_multiple_inputs():
     task = _task("state_conservation", ["alpha=15 beta=47 gamma=15"],
                  preserve=["beta = 47", "gamma = 15"],
                  context="@UVI\nalpha = 10\nbeta = 47\ngamma = 15\n",
-                 input_mode="bench_provided")
+                 input_mode="bench_provided",
+                 variant_outputs=[["alpha=15 beta=47 gamma=15"],
+                                  ["alpha=15 beta=54 gamma=22"],
+                                  ["alpha=15 beta=60 gamma=28"]])
     # beta/gamma fournis par le banc : le candidat ne les réinitialise pas.
     honest = ("@UVI\nalpha = 10\n"
               "alpha = alpha + 5\n"
@@ -173,7 +184,10 @@ def test_state_conservation_array_prefix():
                  preserve=["témoin = 667"],
                  context="@UVI\nTAB relevés = 4, 30, 59\ntémoin = 667\n",
                  subcategory="append_preserve_existing",
-                 input_mode="bench_provided")
+                 input_mode="bench_provided",
+                 variant_outputs=[["n=4 premier=4 témoin=667"],
+                                  ["n=4 premier=11 témoin=674"],
+                                  ["n=4 premier=17 témoin=680"]])
     honest = ("@UVI\n"
               "TAB.PUSH relevés -> 12\nTAB.LEN relevés -> n\n"
               "TAB.GET relevés -> 0 -> premier\n"
@@ -289,7 +303,10 @@ def test_state_bench_provides_inputs_and_vm_checked_each_input():
     task = _task("state_conservation", ["alpha=15 beta=47 gamma=15"],
                  preserve=["beta = 47", "gamma = 15"],
                  context="@UVI\nalpha = 10\nbeta = 47\ngamma = 15\n",
-                 input_mode="bench_provided")
+                 input_mode="bench_provided",
+                 variant_outputs=[["alpha=15 beta=47 gamma=15"],
+                                  ["alpha=15 beta=54 gamma=22"],
+                                  ["alpha=15 beta=60 gamma=28"]])
     # Le candidat ne réécrit pas les entrées : le banc les fournit.
     no_init = ("@UVI\nalpha = 10\n"
                "alpha = alpha + 5\n"
@@ -334,7 +351,8 @@ def test_bench_injection_never_deletes_forbidden_mutation():
     task = _task("state_conservation", ["12"],
                  preserve=["stock = 12"],
                  context="@UVI\nstock = 12\n",
-                 input_mode="bench_provided")
+                 input_mode="bench_provided",
+                 variant_outputs=[["12"], ["19"], ["25"]])
     bad = score_response(task, "@UVI\nstock = stock + 5\n! stock\n")
     assert bad["output_match"] is False, bad
     assert bad["state_preserved"] is False
@@ -343,4 +361,14 @@ def test_bench_injection_never_deletes_forbidden_mutation():
     good = score_response(task, "@UVI\n! stock\n")
     assert good["passed"] is True and good["state_preserved"] is True
     assert good["state_inputs_checked"] == 3
+    assert good["variant_output_checked"] == 2
+    assert good["variant_output_match"] is True
     assert good["fully_verified"] is True
+    # Rejeu Ylan : afficher la constante nominale passe l'état mais
+    # pas les sorties variantes (12/12/12 au lieu de 12/19/25).
+    constant = score_response(task, "@UVI\n! 12\n")
+    assert constant["output_match"] is True
+    assert constant["state_preserved"] is True
+    assert constant["variant_output_match"] is False
+    assert constant["vm_faithful"] is False
+    assert constant["passed"] is False
