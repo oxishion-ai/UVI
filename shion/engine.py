@@ -24,8 +24,8 @@ from typing import List, Optional
 from .backend import xp as np
 
 from . import tokenizer
-from .memory import GlobalWeights, LazyLayerCache
-from .model import rmsnorm_forward, sigmoid  # réutilisés tels quels (inférence = sous-ensemble de forward)
+from .memory import GlobalWeights, LazyLayerCache, load_bpe_merges
+from .model import apply_rope, rmsnorm_forward, rope_cos_sin, sigmoid  # réutilisés tels quels (inférence = sous-ensemble de forward)
 
 
 class _RollingKV:
@@ -70,13 +70,34 @@ class ShionEngine:
         self.weights_dir = weights_dir
         self.globals = GlobalWeights(weights_dir)
         self.cache = LazyLayerCache(weights_dir, config, max_resident_layers)
+        # Tokenizer choisi par la config du checkpoint : "byte"
+        # historique par défaut ; "bpe" charge les fusions EMBARQUÉES
+        # dans le checkpoint (bpe_merges.json) et vérifie leur
+        # empreinte/vocabulaire (load_bpe_merges refuse tout désaccord).
+        self._bpe = None
+        if getattr(config, "tokenizer", "byte") == "bpe":
+            self._bpe = load_bpe_merges(weights_dir, config)
+        elif getattr(config, "tokenizer", "byte") != "byte":
+            raise ValueError(
+                "Tokenizer inconnu dans la config : %r"
+                % getattr(config, "tokenizer", None))
+
+    def _encode(self, text: str) -> List[int]:
+        if self._bpe is not None:
+            return self._bpe.encode(text, add_bos=True)
+        return tokenizer.encode(text, add_bos=True)
+
+    def _decode(self, ids: List[int]) -> str:
+        if self._bpe is not None:
+            return self._bpe.decode(ids)
+        return tokenizer.decode(ids)
 
     @classmethod
     def from_preset(cls, weights_dir: str, preset_name: str = "shion-nano", **kw) -> "ShionEngine":
         from .config import get_config
         return cls(weights_dir, get_config(preset_name), **kw)
 
-    def _forward_step(self, x: np.ndarray, kv_state: List[_RollingKV]) -> np.ndarray:
+    def _forward_step(self, x: np.ndarray, kv_state: List[_RollingKV], position: int = 0) -> np.ndarray:
         """Une seule position (T=1) à travers toutes les couches, en
         s'appuyant sur le contexte déjà accumulé dans `kv_state` (une
         _RollingKV par couche) plutôt que de refaire la passe complète sur
@@ -94,6 +115,15 @@ class ShionEngine:
             q = n1 @ w["attn_wq"]
             k = n1 @ w["attn_wk"]
             v = n1 @ w["attn_wv"]
+            if getattr(cfg, "use_rope", False):
+                # Même rotation que model.py, à la position absolue du
+                # token courant ; la clé tournée est ce qui entre dans
+                # l'anneau KV (les positions passées gardent leur angle).
+                cos, sin = rope_cos_sin([position], Dh, cfg.rope_theta, q.dtype)
+                for h in range(n_head):
+                    sl = slice(h * Dh, (h + 1) * Dh)
+                    q[:, sl] = apply_rope(q[:, sl], cos, sin)
+                    k[:, sl] = apply_rope(k[:, sl], cos, sin)
             kv_state[i].push(k[0], v[0])
             K_hist, V_hist = kv_state[i].ordered()  # (Wc, d_model), Wc <= window
 
@@ -152,7 +182,7 @@ class ShionEngine:
                  rng: Optional[np.random.Generator] = None) -> str:
         rng = rng or np.random.default_rng()
         cfg = self.config
-        ids = tokenizer.encode(prompt, add_bos=True)
+        ids = self._encode(prompt)
         ids = ids[-cfg.max_seq_len:]
 
         kv_state = [_RollingKV(cfg.window, cfg.d_model) for _ in range(cfg.n_layer)]
@@ -160,9 +190,9 @@ class ShionEngine:
         # kv_state, comme le ferait la génération elle-même -- pas de
         # chemin de code séparé "prompt" vs "génération" à maintenir.
         logits = None
-        for tok in ids:
+        for position, tok in enumerate(ids):
             x = self.globals.embed[[tok]]
-            logits = self._forward_step(x, kv_state)
+            logits = self._forward_step(x, kv_state, position=position)
 
         out_ids: List[int] = []
         for _ in range(max_new_tokens):
@@ -171,8 +201,8 @@ class ShionEngine:
                 break
             out_ids.append(next_id)
             x = self.globals.embed[[next_id]]
-            logits = self._forward_step(x, kv_state)
-        return tokenizer.decode(out_ids)
+            logits = self._forward_step(x, kv_state, position=len(ids) + len(out_ids) - 1)
+        return self._decode(out_ids)
 
 
 def _sample(logits: np.ndarray, temperature: float, top_p: float, rng: np.random.Generator) -> int:

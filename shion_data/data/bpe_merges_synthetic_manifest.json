@@ -1,0 +1,20 @@
+{
+  "artifact": "shion_data/data/bpe_merges_synthetic.json",
+  "format": "shion-byte-bpe-v1",
+  "merges_sha256": "76ea77e907eba354e9db1d8ddf90d9d150ebc06375fbbf4706bd3c2ee785b612",
+  "merges_bytes": 21717,
+  "vocab_size": 2048,
+  "merges_count": 1788,
+  "training_data": {
+    "synthetic_file": "train_v7.jsonl",
+    "synthetic_file_sha256": "e2ab851ec1a69ffb70c8775bdbb77fb9c740f98c2435976fb6984755d1a4fb1d",
+    "split": "train records only (split_records seed du run Micro, validation jamais entraînée)",
+    "sampled_synthetic_texts": "stride 9, 247130 caractères (voir MICRO_BPE_RUN.md)"
+  },
+  "historical_corpus": {
+    "path": "shion/corpus/*.txt",
+    "usage_status": "deprecated_do_not_train",
+    "trained_on": false
+  },
+  "note": "Fusions du run Micro PR #6, synthétique uniquement. Les anciennes fusions mixtes (5a3c28ac…) sont refusées par shion.train.resolve_tokenizer."
+}

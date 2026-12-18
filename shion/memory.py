@@ -84,10 +84,39 @@ def _read_quantized(prefix: str, mmap: bool = True) -> QuantizedTensor:
                             meta["bits"], meta["group_size"])
 
 
-def save_checkpoint(weights_dir: str, tensors: Dict[str, np.ndarray], config) -> None:
+def save_checkpoint(weights_dir: str, tensors: Dict[str, np.ndarray], config,
+                    bpe_merges=None) -> None:
     """Écrit un checkpoint Shion sur disque : `tensors` doit contenir
     "embed", "final_norm", et pour chaque couche i, "layer.{i}.{nom}" pour
-    chaque nom de _LAYER_TENSOR_NAMES / _LAYER_NORM_NAMES."""
+    chaque nom de _LAYER_TENSOR_NAMES / _LAYER_NORM_NAMES.
+
+    Si config.tokenizer == "bpe", `bpe_merges` (liste de paires, ou objet
+    ByteBPE) est OBLIGATOIRE : les fusions sont écrites dans
+    bpe_merges.json à côté des poids et leur empreinte SHA-256 est
+    déclarée dans meta.json. Un checkpoint BPE sans ses fusions serait
+    indécodable ; on refuse de l'écrire plutôt que de le découvrir à
+    l'inférence."""
+    merges_sha256 = ""
+    if getattr(config, "tokenizer", "byte") == "bpe":
+        if bpe_merges is None:
+            raise ValueError(
+                "Checkpoint BPE sans fusions : passer bpe_merges à "
+                "save_checkpoint (les fusions font partie du modèle).")
+        from .bpe import ByteBPE
+        bpe = bpe_merges if isinstance(bpe_merges, ByteBPE) \
+            else ByteBPE(bpe_merges)
+        if bpe.vocab_size != config.vocab_size:
+            raise ValueError(
+                "Fusions BPE incompatibles : vocab %d, config %d"
+                % (bpe.vocab_size, config.vocab_size))
+        merges_sha256 = bpe.merges_sha256()
+        declared = getattr(config, "tokenizer_merges_sha256", "")
+        if declared and declared != merges_sha256:
+            raise ValueError(
+                "Empreinte de fusions déclarée (%s) != fusions fournies (%s)"
+                % (declared, merges_sha256))
+        os.makedirs(weights_dir, exist_ok=True)
+        bpe.save(os.path.join(weights_dir, "bpe_merges.json"))
     os.makedirs(weights_dir, exist_ok=True)
     qt_embed = quantize(tensors["embed"], config.quant_bits, config.quant_group)
     _write_quantized(os.path.join(weights_dir, "embed"), qt_embed)
@@ -113,6 +142,16 @@ def save_checkpoint(weights_dir: str, tensors: Dict[str, np.ndarray], config) ->
         "window": config.window, "max_seq_len": config.max_seq_len,
         "rms_eps": config.rms_eps, "quant_bits": config.quant_bits,
         "quant_group": config.quant_group,
+        # Track B : déclarés explicitement pour qu'un checkpoint entraîné
+        # avec RoPE/BPE ne soit jamais relu comme un checkpoint historique.
+        "use_rope": bool(getattr(config, "use_rope", False)),
+        "rope_theta": float(getattr(config, "rope_theta", 10000.0)),
+        "tokenizer": str(getattr(config, "tokenizer", "byte")),
+        "tokenizer_merges_sha256": merges_sha256 or str(
+            getattr(config, "tokenizer_merges_sha256", "")),
+        "tokenizer_merges_file": (
+            "bpe_merges.json"
+            if getattr(config, "tokenizer", "byte") == "bpe" else ""),
     }
     with open(os.path.join(weights_dir, META_FILENAME), "w", encoding="utf-8") as f:
         json.dump(meta, f, indent=2)
@@ -121,6 +160,36 @@ def save_checkpoint(weights_dir: str, tensors: Dict[str, np.ndarray], config) ->
 def load_meta(weights_dir: str) -> dict:
     with open(os.path.join(weights_dir, META_FILENAME), "r", encoding="utf-8") as f:
         return json.load(f)
+
+
+def load_bpe_merges(weights_dir: str, config=None):
+    """Charge et vérifie les fusions BPE embarquées dans un checkpoint.
+
+    Refuse (ValueError) si le fichier est absent, si son empreinte ne
+    correspond pas à celle déclarée dans meta.json / la config, ou si le
+    vocabulaire ne correspond pas à config.vocab_size : décoder avec de
+    mauvaises fusions produirait un texte faux sans erreur visible."""
+    from .bpe import ByteBPE
+    meta = load_meta(weights_dir)
+    path = os.path.join(
+        weights_dir, meta.get("tokenizer_merges_file") or "bpe_merges.json")
+    if not os.path.isfile(path):
+        raise ValueError(
+            "Checkpoint BPE sans fusions : %s introuvable." % path)
+    bpe = ByteBPE.load(path)
+    digest = bpe.merges_sha256()
+    for declared in (meta.get("tokenizer_merges_sha256", ""),
+                     getattr(config, "tokenizer_merges_sha256", "")
+                     if config is not None else ""):
+        if declared and declared != digest:
+            raise ValueError(
+                "Fusions BPE du checkpoint incompatibles : empreinte "
+                "%s, déclarée %s." % (digest, declared))
+    if config is not None and bpe.vocab_size != config.vocab_size:
+        raise ValueError(
+            "Fusions BPE incompatibles : vocab %d, config %d."
+            % (bpe.vocab_size, config.vocab_size))
+    return bpe
 
 
 class GlobalWeights:
