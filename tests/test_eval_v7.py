@@ -9,9 +9,9 @@ et cohérence du manifeste publié.
 import json
 import os
 
-from eval_v7.constrained import run_constrained
+from eval_v7.constrained import encode_value, run_constrained
 from eval_v7.generator import (QUOTAS, generate_eval_set, output_digest,
-                               read_jsonl)
+                               read_jsonl, state_digest)
 from eval_v7.harness import (StubBackend, extract_code, format_report,
                              run_eval, score_response)
 
@@ -43,7 +43,27 @@ def test_generation_is_deterministic_and_verified():
         # Aucune réponse attendue en clair côté public.
         assert "expected_output" not in task
         assert "reference_code" not in task
+        assert "expected_final_state_variants" not in task
+        # État final complet engagé par variante (3 empreintes)
+        # pour les tâches d'état bench_provided, absent sinon.
+        if task["category"] == "state_conservation":
+            assert len(
+                task["expected_final_state_variant_sha256"]) == 3
+        else:
+            assert "expected_final_state_variant_sha256" not in task
     assert len(private_a) == 15
+    for task, answer in zip(public_a, private_a):
+        if task["category"] == "state_conservation":
+            states = answer["expected_final_state_variants"]
+            assert [state_digest(s) for s in states] == \
+                task["expected_final_state_variant_sha256"]
+            if task["subcategory"] == "append_preserve_existing":
+                # Préfixe (perturbé aux variantes) + exactement la
+                # valeur demandée : longueur 4, témoin engagé aussi.
+                for state in states:
+                    assert state["relevés"]["type"] == "list"
+                    assert len(state["relevés"]["value"]) == 4
+                    assert "témoin" in state
 
 
 def test_oracle_passes_and_stub_fails():
@@ -99,11 +119,21 @@ def test_published_manifest_matches_tasks():
         counts[task["category"]] = counts.get(task["category"], 0) + 1
         assert "expected_output" not in task
         assert "reference_code" not in task
+        # État final complet engagé par variante sur les 40 tâches
+        # d'état (dont les 10 append_preserve_existing), absent des
+        # 160 tâches standalone.
+        if task["input_mode"] == "bench_provided":
+            assert len(
+                task["expected_final_state_variant_sha256"]) == 3
+            assert len(task["expected_output_variant_sha256"]) == 3
+        else:
+            assert "expected_final_state_variant_sha256" not in task
     assert counts == QUOTAS
+    assert manifest["final_state_committed_tasks"] == 40
 
 
 def _task(category, output, preserve=(), context="", subcategory="test",
-          input_mode=None, variant_outputs=None):
+          input_mode=None, variant_outputs=None, final_states=None):
     task = {"id": "test-1", "category": category,
             "subcategory": subcategory, "instruction": "…",
             "context_code": context,
@@ -114,6 +144,11 @@ def _task(category, output, preserve=(), context="", subcategory="test",
     if variant_outputs is not None:
         task["expected_output_variant_sha256"] = [
             output_digest(out) for out in variant_outputs]
+    if final_states is not None:
+        task["expected_final_state_variant_sha256"] = [
+            state_digest({name: encode_value(value)
+                          for name, value in state.items()})
+            for state in final_states]
     return task
 
 
@@ -152,7 +187,10 @@ def test_state_conservation_values_types_and_multiple_inputs():
                  input_mode="bench_provided",
                  variant_outputs=[["alpha=15 beta=47 gamma=15"],
                                   ["alpha=15 beta=54 gamma=22"],
-                                  ["alpha=15 beta=60 gamma=28"]])
+                                  ["alpha=15 beta=60 gamma=28"]],
+                 final_states=[{"beta": 47, "gamma": 15},
+                               {"beta": 54, "gamma": 22},
+                               {"beta": 60, "gamma": 28}])
     # beta/gamma fournis par le banc : le candidat ne les réinitialise pas.
     honest = ("@UVI\nalpha = 10\n"
               "alpha = alpha + 5\n"
@@ -187,7 +225,11 @@ def test_state_conservation_array_prefix():
                  input_mode="bench_provided",
                  variant_outputs=[["n=4 premier=4 témoin=667"],
                                   ["n=4 premier=11 témoin=674"],
-                                  ["n=4 premier=17 témoin=680"]])
+                                  ["n=4 premier=17 témoin=680"]],
+                 final_states=[
+                     {"relevés": [4, 30, 59, 12], "témoin": 667},
+                     {"relevés": [11, 37, 66, 12], "témoin": 674},
+                     {"relevés": [17, 43, 72, 12], "témoin": 680}])
     honest = ("@UVI\n"
               "TAB.PUSH relevés -> 12\nTAB.LEN relevés -> n\n"
               "TAB.GET relevés -> 0 -> premier\n"
@@ -195,12 +237,77 @@ def test_state_conservation_array_prefix():
     scored = score_response(task, honest)
     assert scored["passed"] and scored["state_preserved"] is True, scored
     assert scored["state_inputs_checked"] == 3
+    assert scored["final_state_checked"] == 3
+    assert scored["final_state_match"] is True
+    assert scored["vm_faithful"] is True
     tampered = honest.replace("TAB.PUSH relevés -> 12",
                               "TAB.SET relevés -> 1 -> 0\n"
                               "TAB.PUSH relevés -> 12")
     scored = score_response(task, tampered)
     assert scored["output_match"] is True
     assert scored["state_preserved"] is False
+
+    # Rejeu Ylan (issue #1, 18 déc. 2026) : lire relevés[0], afficher
+    # n=4 en dur avec le vrai premier et le vrai témoin, mais
+    # n'ajouter RIEN passait vm_faithful sur les 10/10 tâches
+    # publiées (seul le préfixe était vérifié, relevés restait à 3
+    # éléments). L'état final complet engagé par variante le refuse.
+    no_append = ("@UVI\n"
+                 "TAB.GET relevés -> 0 -> premier\n"
+                 '! "n=4 premier={premier} témoin={témoin}"\n')
+    scored = score_response(task, no_append)
+    assert scored["output_match"] is True, scored
+    assert scored["final_state_match"] is False
+    assert scored["state_preserved"] is False
+    assert scored["vm_state_preserved"] is False
+    assert scored["vm_faithful"] is False
+    assert scored["passed"] is False
+
+    # Mauvaise valeur ajoutée : trace conforme, état final refusé.
+    wrong_value = honest.replace("TAB.PUSH relevés -> 12",
+                                 "TAB.PUSH relevés -> 13")
+    scored = score_response(task, wrong_value)
+    assert scored["output_match"] is True, scored
+    assert scored["final_state_match"] is False
+    assert scored["state_preserved"] is False
+    assert scored["vm_faithful"] is False
+    assert scored["passed"] is False
+
+    # Ajout en trop et mauvais type ajouté : longueur/type exacts.
+    for body in ("TAB.PUSH relevés -> 12\nTAB.PUSH relevés -> 12",
+                 "TAB.PUSH relevés -> 12.0"):
+        scored = score_response(
+            task, honest.replace("TAB.PUSH relevés -> 12", body))
+        assert scored["final_state_match"] is False, (body, scored)
+        assert scored["passed"] is False
+
+    # Aucune instruction particulière imposée : reconstruire le
+    # tableau depuis ses éléments lus + la valeur demandée obtient
+    # le même état final par une autre voie autorisée -> accepté,
+    # variantes perturbées comprises.
+    rebuilt = ("@UVI\n"
+               "TAB.GET relevés -> 0 -> a\n"
+               "TAB.GET relevés -> 1 -> b\n"
+               "TAB.GET relevés -> 2 -> c\n"
+               "TAB relevés = a, b, c, 12\n"
+               "TAB.LEN relevés -> n\n"
+               "TAB.GET relevés -> 0 -> premier\n"
+               '! "n={n} premier={premier} témoin={témoin}"\n')
+    scored = score_response(task, rebuilt)
+    assert scored["passed"] is True, scored
+    assert scored["final_state_checked"] == 3
+    assert scored["final_state_match"] is True
+
+    # Sans empreintes d'état final (ancien jeu), même le programme
+    # honnête n'est pas fidèle : non vérifié != fidèle.
+    legacy = dict(task)
+    del legacy["expected_final_state_variant_sha256"]
+    scored = score_response(legacy, honest)
+    assert scored["output_match"] is True
+    assert scored["final_state_match"] is None
+    assert scored["final_state_checked"] == 0
+    assert scored["vm_faithful"] is False
+    assert scored["passed"] is False
 
 
 # Point 3 : allowlist AST + processus contraint, effets d'hôte interdits.
@@ -306,7 +413,10 @@ def test_state_bench_provides_inputs_and_vm_checked_each_input():
                  input_mode="bench_provided",
                  variant_outputs=[["alpha=15 beta=47 gamma=15"],
                                   ["alpha=15 beta=54 gamma=22"],
-                                  ["alpha=15 beta=60 gamma=28"]])
+                                  ["alpha=15 beta=60 gamma=28"]],
+                 final_states=[{"beta": 47, "gamma": 15},
+                               {"beta": 54, "gamma": 22},
+                               {"beta": 60, "gamma": 28}])
     # Le candidat ne réécrit pas les entrées : le banc les fournit.
     no_init = ("@UVI\nalpha = 10\n"
                "alpha = alpha + 5\n"
@@ -352,7 +462,9 @@ def test_bench_injection_never_deletes_forbidden_mutation():
                  preserve=["stock = 12"],
                  context="@UVI\nstock = 12\n",
                  input_mode="bench_provided",
-                 variant_outputs=[["12"], ["19"], ["25"]])
+                 variant_outputs=[["12"], ["19"], ["25"]],
+                 final_states=[{"stock": 12}, {"stock": 19},
+                               {"stock": 25}])
     bad = score_response(task, "@UVI\nstock = stock + 5\n! stock\n")
     assert bad["output_match"] is False, bad
     assert bad["state_preserved"] is False

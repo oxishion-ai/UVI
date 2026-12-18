@@ -148,6 +148,21 @@ def diagnostic_digest(kind: str, line: int) -> str:
                    separators=(",", ":")).encode("utf-8")).hexdigest()
 
 
+def state_digest(encoded_state: dict) -> str:
+    """Empreinte d'un état final typé {nom: encode_value(valeur)}.
+
+    Engagement (pas un secret) sur l'état final COMPLET des
+    variables du contrat d'état, par variante d'entrée : type,
+    contenu et longueur des tableaux inclus. Sans lui, vérifier
+    seulement le préfixe préservé d'un tableau laisse passer un
+    programme qui n'ajoute rien (rejeu Ylan, issue #1, 18 déc.
+    2026 : 10/10 tâches ``append_preserve_existing`` passaient
+    ``vm_faithful`` sans aucun ajout)."""
+    canonical = json.dumps(encoded_state, ensure_ascii=False,
+                           sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
 @dataclass
 class Candidate:
     category: str
@@ -731,6 +746,89 @@ def _variant_bench_inputs(cand: Candidate, variant: int) -> List[str]:
     return lines
 
 
+def _final_state_names(cand: Candidate) -> List[str]:
+    """Variables du contrat d'état, même dérivation que le harnais
+    (``harness._preserve_spec``) : lignes à préserver, plus les
+    tableaux du contexte des tâches de conservation (ex. ``relevés``,
+    dont l'état final complet — préfixe perturbé + valeur ajoutée —
+    est engagé, pas seulement le préfixe)."""
+    names: List[str] = []
+    for line in cand.must_preserve_lines:
+        tab = _PRESERVE_TAB.match(line.strip())
+        scalar = _PRESERVE_SCALAR.match(line.strip())
+        name = tab.group(1) if tab else scalar.group(1) if scalar \
+            else None
+        if name and name not in names:
+            names.append(name)
+    if cand.category == "state_conservation":
+        for line in (cand.context_code or "").splitlines():
+            tab = _PRESERVE_TAB.match(line.strip())
+            if tab and tab.group(1) not in names:
+                names.append(tab.group(1))
+    return names
+
+
+def _reference_final_state(code: str, names: List[str]) \
+        -> Optional[dict]:
+    """État final typé des variables du contrat, tree-walker ET VM.
+
+    None si un moteur échoue, trap, diverge ou ne produit pas une
+    variable du contrat (candidat rejeté par l'appelant). Le code de
+    référence est de confiance : exécution en processus, comme le
+    reste de la vérification du générateur."""
+    from eval_v7.constrained import encode_value
+    import uvi_engine as engine
+    host = engine.HeadlessHost()
+    moteur = engine.UVIEngine(host, engine.InMemoryVFS())
+    try:
+        moteur.run_sequence(code.splitlines())
+    except Exception:
+        return None
+    if moteur.last_errors:
+        return None
+    try:
+        result = engine.compile_and_run(
+            code.splitlines(), engine.UVIParser(engine.UVILexer()),
+            engine.UVIBytecodeCompilerV2(), vfs=engine.InMemoryVFS())
+    except Exception:
+        return None
+    if result.trapped is not None:
+        return None
+    interp = {name: encode_value(moteur.memoire[name])
+              for name in names if name in moteur.memoire}
+    vm = {name: encode_value(result.variables[name])
+          for name in names
+          if name in (result.variables or {})}
+    if len(interp) != len(names) or interp != vm:
+        return None
+    return interp
+
+
+def variant_expected_final_states(cand: Candidate) \
+        -> Optional[List[dict]]:
+    """États finaux complets attendus [nominal, variante 1,
+    variante 2] pour une tâche bench_provided, obtenus en exécutant
+    la référence avec les entrées du banc (perturbées comme prévu).
+    Pour ``append_preserve_existing`` : tableau d'entrée perturbé
+    suivi d'exactement la valeur demandée, plus le témoin perturbé.
+    Aucune instruction particulière n'est imposée au candidat :
+    seul l'état final compte, quelle que soit la voie autorisée."""
+    names = _final_state_names(cand)
+    if not names:
+        return None
+    _head, _, body = cand.code.partition(HEADER)
+    states = []
+    for variant in (0, 1, 2):
+        code = (HEADER
+                + "\n".join(_variant_bench_inputs(cand, variant))
+                + "\n" + body)
+        state = _reference_final_state(code, names)
+        if state is None:
+            return None
+        states.append(state)
+    return states
+
+
 def variant_expected_outputs(cand: Candidate) -> Optional[List[List[str]]]:
     """Traces attendues [nominale, variante 1, variante 2] pour une
     tâche bench_provided, vérifiées tree-walker + VM. None si une
@@ -800,9 +898,14 @@ def generate_eval_set(seed: int, quotas: Optional[Dict[str, int]] = None,
                     ok = all(line in cand.code
                              for line in cand.must_preserve_lines)
             variant_outputs = None
+            variant_final_states = None
             if ok and cand.input_mode == "bench_provided":
                 variant_outputs = variant_expected_outputs(cand)
                 ok = variant_outputs is not None
+                if ok:
+                    variant_final_states = \
+                        variant_expected_final_states(cand)
+                    ok = variant_final_states is not None
             if not ok:
                 stats["rejected_verification"] += 1
                 continue
@@ -833,6 +936,10 @@ def generate_eval_set(seed: int, quotas: Optional[Dict[str, int]] = None,
             if variant_outputs is not None:
                 record["expected_output_variant_sha256"] = [
                     output_digest(out) for out in variant_outputs]
+            if variant_final_states is not None:
+                record["expected_final_state_variant_sha256"] = [
+                    state_digest(state)
+                    for state in variant_final_states]
             public.append(record)
             private.append({
                 "id": task_id,
@@ -841,6 +948,7 @@ def generate_eval_set(seed: int, quotas: Optional[Dict[str, int]] = None,
                 "reference_code": cand.code,
                 "expected_output": cand.expected_output,
                 "expected_output_variants": variant_outputs,
+                "expected_final_state_variants": variant_final_states,
                 "diagnostic": cand.diagnostic,
             })
             accepted += 1
@@ -906,6 +1014,13 @@ def main(argv=None) -> int:
         "expected_outputs_sha256": hashlib.sha256(
             "".join(t["expected_output_sha256"] for t in public)
             .encode("utf-8")).hexdigest(),
+        "expected_final_states_sha256": hashlib.sha256(
+            "".join(h for t in public for h in
+                    t.get("expected_final_state_variant_sha256") or [])
+            .encode("utf-8")).hexdigest(),
+        "final_state_committed_tasks": sum(
+            1 for t in public
+            if t.get("expected_final_state_variant_sha256")),
     }
     if args.out_manifest:
         with open(args.out_manifest, "w", encoding="utf-8") as handle:

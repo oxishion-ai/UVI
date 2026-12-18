@@ -52,7 +52,29 @@
     sont engagées par empreinte (`expected_output_variant_sha256`)
     et vérifiées (interpréteur et VM) : afficher la constante
     nominale (`! 12` pour un stock fourni 12/19/25) échoue, même
-    si l'état est préservé. La seule présence des lignes initiales
+    si l'état est préservé. L'**état final complet** des variables
+    du contrat est lui aussi engagé par empreinte, par variante
+    (`expected_final_state_variant_sha256`, 40 tâches d'état) et
+    comparé — type, contenu et longueur, interpréteur et VM — à
+    chaque entrée : pour `append_preserve_existing`, le tableau
+    d'entrée (préfixe perturbé comme prévu) suivi d'exactement la
+    valeur demandée, plus le témoin. Vérifier seulement le préfixe
+    préservé laissait passer un programme qui n'ajoute rien en
+    affichant `n=4` en dur (rejeu Ylan, issue #1, 18 déc. 2026 :
+    10/10 tâches publiées passaient `vm_faithful` sans ajout) ;
+    aucun ajout, mauvaise valeur, ajout en trop ou mauvais type
+    échouent désormais, sans imposer d'instruction particulière
+    (seul l'état final compte). Sans ces empreintes, la fidélité
+    n'est pas accordée. Le jeu `bench_provided` sans état final
+    engagé est archivé versionné dans `archive/`
+    (`tasks_public_bench_provided_v2.jsonl` +
+    `manifest_bench_provided_v2.json`) ; ses scores d'état, en
+    particulier `append_preserve_existing`, ne sont plus lisibles
+    comme fidèles. Le jeu actuel garde les mêmes 200 consignes et
+    traces attendues que ce jeu v2 (`tasks_sha256` inchangé) :
+    seuls les engagements d'état final ont été ajoutés, calculés en
+    exécutant les programmes de référence sous les entrées du banc
+    (le générateur les émet désormais pour tout nouveau jeu). La seule présence des lignes initiales
     dans le texte ne suffit pas et n'est rapportée qu'à titre
     d'information ;
   - `ordered_traces` : 40 — l'ordre exact des affichages est le
@@ -140,9 +162,9 @@
   empreintes).
 - `manifest.json` — agrégats de génération : comptes par catégorie et
   sous-catégorie, tentatives/rejets, empreintes du jeu.
-- `archive/` — jeu historique `standalone` remplacé (tâches +
-  manifeste), conservé pour audit ; ne pas l'utiliser pour comparer
-  des modèles.
+- `archive/` — jeux remplacés conservés pour audit : historique
+  `standalone` (v1) et `bench_provided` sans état final engagé
+  (v2) ; ne pas les utiliser pour comparer des modèles.
 
 ## Provenance et licence
 
@@ -154,11 +176,12 @@ génération et les tâches produites.
 ## Baselines mesurées à la génération
 
 - Oracle (programme de référence comme réponse, diagnostic inclus) :
-  200/200 sur le jeu régénéré `bench_provided`, couverture
-  multi-entrées complète sur les 40 tâches d'état. Aucune
-  comparaison de modèles ne doit utiliser les anciens scores
-  d'état du jeu `standalone` remplacé comme des scores fidèles :
-  ils sont supplantés et non comparables.
+  200/200 sur le jeu régénéré `bench_provided` avec état final
+  engagé par variante, couverture multi-entrées complète sur les
+  40 tâches d'état. Aucune comparaison de modèles ne doit utiliser
+  les anciens scores d'état des jeux remplacés (`standalone` v1,
+  `bench_provided` v2 sans état final engagé) comme des scores
+  fidèles : ils sont supplantés et non comparables.
 - Stub (réponse vide) : 0/200.
 - Shion-Nano (modèle local livré, sous-ensemble stratifié d'1 tâche
   sur 5) : voir le commentaire de l'issue #1 pour le score mesuré.

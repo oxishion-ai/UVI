@@ -49,7 +49,17 @@ Critères :
   vérifiées. Pour les tâches qui exigent une couverture d'état, la
   couverture complète (3 entrées vérifiées) conditionne le score
   de fidélité : couverture incomplète ⇒ ``vm_faithful`` faux et
-  tâche non réussie, même si la trace nominale est conforme ;
+  tâche non réussie, même si la trace nominale est conforme.
+  En mode ``bench_provided``, l'état final COMPLET des variables du
+  contrat est en outre engagé par empreinte, par variante
+  (``expected_final_state_variant_sha256``), et comparé — type,
+  contenu et longueur, interpréteur ET VM — à chaque entrée :
+  vérifier seulement le préfixe préservé d'un tableau laissait
+  passer un programme qui n'ajoute rien en affichant ``n=4`` en dur
+  (rejeu Ylan, issue #1, 18 déc. 2026). Sans ces empreintes,
+  l'état final est non vérifié et la fidélité n'est pas accordée.
+  Aucune instruction particulière n'est imposée : seul l'état
+  final compte, quelle que soit la voie autorisée par la consigne ;
 - diagnostics : la réparation (code corrigé qui s'exécute et
   produit la trace attendue, ``repair_passed``) est distinguée de
   l'identification du diagnostic (type + ligne,
@@ -73,7 +83,7 @@ import time
 from typing import Dict, List, Optional, Tuple
 
 from eval_v7.constrained import encode_value, run_constrained
-from eval_v7.generator import output_digest, read_jsonl
+from eval_v7.generator import output_digest, read_jsonl, state_digest
 
 _FENCE = re.compile(r"^```([A-Za-z0-9_-]*)[ \t]*\r?\n(.*?)^```[ \t]*$",
                     re.MULTILINE | re.DOTALL)
@@ -304,6 +314,27 @@ def _bench_inputs(task: dict, code: str, spec: List[dict],
             new_spec)
 
 
+def _final_state_matches(run: dict, spec: List[dict],
+                         expected_digest: str) -> Tuple[bool, bool]:
+    """État final COMPLET des variables du contrat vs empreinte
+    engagée, interpréteur et VM séparément. L'encodage typé rend la
+    comparaison exacte : type, contenu et longueur des tableaux
+    (un ajout manquant, en trop ou de mauvaise valeur/type échoue,
+    même si le préfixe préservé et la trace sont conformes)."""
+    names = [entry["name"] for entry in spec]
+
+    def _digest(variables):
+        if any(name not in variables for name in names):
+            return None
+        return state_digest({name: variables[name] for name in names})
+
+    interp = _digest(run.get("variables") or {}) == expected_digest
+    vm = bool(run.get("vm_trapped") is None
+              and _digest(run.get("vm_variables") or {})
+              == expected_digest)
+    return interp, vm
+
+
 def _check_state(task: dict, code: str, first_run: dict,
                  mode: str) -> dict:
     spec = _preserve_spec(task)
@@ -312,7 +343,8 @@ def _check_state(task: dict, code: str, first_run: dict,
                 "state_lines_present": None, "state_inputs_checked": 0,
                 "vm_state_preserved": None,
                 "variant_output_checked": 0,
-                "variant_output_match": None}
+                "variant_output_match": None,
+                "final_state_checked": 0, "final_state_match": None}
     preserve = task.get("must_preserve_lines") or []
     lines_present = all(line in code for line in preserve) \
         if preserve else None
@@ -325,6 +357,21 @@ def _check_state(task: dict, code: str, first_run: dict,
         return interp, vm
 
     interp_ok, vm_ok = _both(first_run, spec)
+    # État final complet engagé par variante (rejeu Ylan 18 déc.) :
+    # le seul préfixe préservé laissait passer « aucun ajout, n=4 en
+    # dur » sur append_preserve_existing. Comparé dès l'entrée
+    # nominale, puis à chaque variante, dans les deux moteurs.
+    final_hashes = task.get("expected_final_state_variant_sha256") \
+        or []
+    final_checked = 0
+    final_match = True if len(final_hashes) >= 3 else None
+    if mode == "bench_provided" and final_match is not None:
+        final_checked = 1
+        f_interp, f_vm = _final_state_matches(
+            first_run, spec, final_hashes[0])
+        interp_ok = interp_ok and f_interp
+        vm_ok = vm_ok and f_vm
+        final_match = bool(f_interp and f_vm)
     ok = interp_ok and vm_ok
     checked = 1
     if mode != "bench_provided":
@@ -338,13 +385,17 @@ def _check_state(task: dict, code: str, first_run: dict,
                     "state_inputs_checked": checked,
                     "vm_state_preserved": vm_ok,
                     "variant_output_checked": 0,
-                    "variant_output_match": None}
+                    "variant_output_match": None,
+                    "final_state_checked": 0,
+                    "final_state_match": None}
         return {"state_preserved": None, "state_verified": False,
                 "state_lines_present": lines_present,
                 "state_inputs_checked": checked,
                 "vm_state_preserved": None,
                 "variant_output_checked": 0,
-                "variant_output_match": None}
+                "variant_output_match": None,
+                "final_state_checked": 0,
+                "final_state_match": None}
     # Sorties par variante (rejeu Ylan 18 déc.) : comparer seulement
     # la sortie nominale laisse passer `! 12` pour « afficher le
     # stock fourni » (12/12/12 au lieu de 12/19/25). Les empreintes
@@ -365,8 +416,17 @@ def _check_state(task: dict, code: str, first_run: dict,
                 vm_ok = False
                 if variant_match is not None:
                     variant_match = False
+                if final_match is not None:
+                    final_match = False
                 break
             interp_ok, variant_vm_ok = _both(run, variant_spec)
+            if final_match is not None:
+                final_checked += 1
+                f_interp, f_vm = _final_state_matches(
+                    run, spec, final_hashes[variant])
+                interp_ok = interp_ok and f_interp
+                variant_vm_ok = variant_vm_ok and f_vm
+                final_match = bool(final_match and f_interp and f_vm)
             vm_ok = vm_ok and variant_vm_ok
             if variant_match is not None:
                 variant_checked += 1
@@ -385,7 +445,9 @@ def _check_state(task: dict, code: str, first_run: dict,
             "state_inputs_checked": checked,
             "vm_state_preserved": vm_ok,
             "variant_output_checked": variant_checked,
-            "variant_output_match": variant_match}
+            "variant_output_match": variant_match,
+            "final_state_checked": final_checked,
+            "final_state_match": final_match}
 
 
 # ---------------------------------------------------------------------------
@@ -405,6 +467,7 @@ def score_response(task: dict, response: str,
         "vm_state_preserved": None, "state_lines_present": None,
         "state_inputs_checked": 0,
         "variant_output_checked": 0, "variant_output_match": None,
+        "final_state_checked": 0, "final_state_match": None,
         "input_mode": _input_mode(task),
         "repair_passed": None, "diagnostic_check": None,
         "diagnostic_verified": False, "fully_verified": False,
@@ -453,14 +516,20 @@ def score_response(task: dict, response: str,
         result["state_preserved"] = False
         result["state_verified"] = True
         result["vm_state_preserved"] = False
+        if _input_mode(task) == "bench_provided":
+            result["final_state_match"] = False
     # Couverture complète exigée pour la fidélité des tâches qui
     # demandent une conservation d'état : non vérifiée != fidèle.
+    # Inclut l'état final complet engagé par variante (3 entrées,
+    # deux moteurs) : sans empreintes, pas de fidélité.
     coverage_ok = (not spec
                    or (result["state_verified"]
                        and result["state_inputs_checked"] == 3
                        and result["vm_state_preserved"] is True
                        and result["variant_output_checked"] == 2
-                       and result["variant_output_match"] is True))
+                       and result["variant_output_match"] is True
+                       and result["final_state_checked"] == 3
+                       and result["final_state_match"] is True))
     result["vm_faithful"] = bool(
         result["vm_output_match"] and coverage_ok
         and result["vm_state_preserved"] is not False)

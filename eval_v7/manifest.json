@@ -52,11 +52,13 @@
   },
   "tasks_sha256": "a0e00be82fb89faeb158b4042e0e191d1520ded6fcfdabb6b050725abf62c354",
   "expected_outputs_sha256": "f85d2700ff84c816fecc33f829a59c239d06863615d39a7fb3ce40467b1d94d5",
-  "protocol_revision": "bench_provided state tasks (Ylan reviews 18 Dec 2026, issue #1): bench injects inputs before intact candidate, no instruction deleted; complete 3-input coverage and per-variant expected-output hashes required for vm_faithful (constant-output false positive rejected). Supersedes standalone-annotated set archived in eval_v7/archive/; old state scores not comparable.",
+  "protocol_revision": "bench_provided state tasks (Ylan reviews 18 Dec 2026, issue #1): bench injects inputs before intact candidate, no instruction deleted; complete 3-input coverage and per-variant expected-output hashes required for vm_faithful (constant-output false positive rejected). Final-state revision (Ylan replay 18 Dec 2026): complete final state of contract variables committed per variant (expected_final_state_variant_sha256, 40 state tasks; append_preserve_existing = perturbed input array + exactly the requested value, plus witness) and compared type/content/length in interpreter and VM at each input; no-append / wrong-value / extra / wrong-type appends rejected, no specific instruction imposed. Same 200 prompts and expected outputs as the archived bench_provided v2 set (tasks_sha256 unchanged); only the final-state commitments were added, computed by executing the reference programs under the bench inputs. Supersedes standalone v1 and bench_provided v2 archived in eval_v7/archive/; old state scores not comparable.",
   "training_disjointness": {
     "prompt_overlap": 0,
     "checked_against": "previous eval set prompts + synthetic training v2 (16000) / v3 (24000) / v4 (18000) prompt digests",
     "generator_family_separation": "eval templates in eval_v7/generator.py disjoint from train-v3/train-v4 generator families; exact prompt digests excluded during generation"
   },
-  "archived_previous_set": "eval_v7/archive/tasks_public_standalone_v1.jsonl + manifest_standalone_v1.json"
+  "archived_previous_set": "eval_v7/archive/tasks_public_bench_provided_v2.jsonl + manifest_bench_provided_v2.json (previous: tasks_public_standalone_v1.jsonl + manifest_standalone_v1.json)",
+  "expected_final_states_sha256": "c6fbcf00b08d4d8d9d79e953add73f8ccba7c526b053bfda2e0ac1aa6a12bdc4",
+  "final_state_committed_tasks": 40
 }
