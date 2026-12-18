@@ -32,9 +32,10 @@ import json
 import math
 import os
 import time
+from dataclasses import asdict
 from typing import Dict, Iterator, List, Optional, Tuple
 
-from .backend import GPU, to_numpy, xp as np
+from .backend import GPU, to_device, to_numpy, xp as np
 
 from . import tokenizer
 from .config import ShionConfig
@@ -102,22 +103,62 @@ class OffloadedAdam:
 def _safe_name(name: str) -> str:
     return name.replace(".", "_")
 
-# --- Tokenizer BPE / données synthétiques (Track B) -------------------------
-#
-# Le chemin historique reste le tokenizer octet (vocab 260) sur texte
-# brut. Le chemin BPE est opt-in par la config (tokenizer="bpe") ou par
-# --tokenizer bpe : le vocabulaire vient alors des fusions, jamais d'un
-# nombre tapé à la main, et l'empreinte des fusions est déclarée dans le
-# checkpoint et l'état de reprise.
+# --- Tokenizer BPE / données synthétiques (Track B, PR #6 reconstruite) ---
+# Chemin historique : tokenizer octet (vocab 260) sur texte brut. Chemin
+# BPE opt-in (config tokenizer="bpe" ou --tokenizer bpe) : vocabulaire
+# issu des fusions, empreinte déclarée dans checkpoint et état de reprise.
+# Les anciennes fusions MIXTES (synthétique + corpus historique déprécié,
+# première tête PR #5) sont refusées par empreinte de fichier ET empreinte
+# canonique, même renommées/reformatées ; un manifeste de provenance
+# voisin incohérent ou déclarant le corpus historique est aussi refusé.
+# Les fusions à provenance autorisée (synthétique vérifié, corpus jouet
+# de test) restent acceptées : ce n'est pas une liste blanche fermée.
+
+_BLOCKED_MERGES_FILE_SHA256 = {
+    "5a3c28ac28c6f615e12572bba36ba9e643377d6fc56468f54e415bfd70824970",
+}
+_BLOCKED_MERGES_CANONICAL_SHA256 = {
+    "679d6d2d76ff46afee65fb0988cf8e79ad39ac3dd2bf0baa837c5a45fd344335",
+}
+
+
+def _check_merges_provenance(merges_path: str, bpe) -> None:
+    with open(merges_path, "rb") as handle:
+        file_sha = hashlib.sha256(handle.read()).hexdigest()
+    if file_sha in _BLOCKED_MERGES_FILE_SHA256 \
+            or bpe.merges_sha256() in _BLOCKED_MERGES_CANONICAL_SHA256:
+        raise ValueError(
+            "Fusions BPE refusées : artefact mixte entraîné aussi sur le "
+            "corpus historique déprécié (empreinte bloquée). Utiliser les "
+            "fusions synthétiques seules de shion_data/data/ "
+            "(bpe_merges.json PR #5 ou bpe_merges_synthetic.json PR #6).")
+    manifest_path = os.path.join(
+        os.path.dirname(os.path.abspath(merges_path)),
+        "bpe_merges_manifest.json")
+    if os.path.isfile(manifest_path):
+        try:
+            with open(manifest_path, "r", encoding="utf-8") as handle:
+                manifest = json.load(handle)
+        except (OSError, ValueError):
+            return
+        declared = manifest.get("merges_sha256")
+        artifact = os.path.basename(str(manifest.get("artifact", "")))
+        if declared and artifact == os.path.basename(merges_path) \
+                and declared != file_sha:
+            raise ValueError(
+                "Fusions BPE refusées : empreinte %s != manifeste de "
+                "provenance %s" % (file_sha, declared))
+        historical = manifest.get("historical_corpus") or {}
+        if artifact == os.path.basename(merges_path) \
+                and historical.get("trained_on"):
+            raise ValueError(
+                "Fusions BPE refusées : le manifeste déclare un "
+                "entraînement sur le corpus historique déprécié.")
+
 
 def resolve_tokenizer(config: ShionConfig, tokenizer_kind: Optional[str] = None,
                       merges_path: Optional[str] = None):
-    """Résout (config effective, encodeur, fusions|None).
-
-    - byte : vocab 260 obligatoire, comportement historique inchangé.
-    - bpe : `merges_path` obligatoire ; vocab_size = vocabulaire des
-      fusions ; l'empreinte des fusions entre dans la config effective
-      (donc dans meta.json et l'état de reprise)."""
+    """Résout (config effective, encodeur, fusions|None)."""
     from dataclasses import replace
     kind = tokenizer_kind or getattr(config, "tokenizer", "byte")
     if kind == "byte":
@@ -137,6 +178,7 @@ def resolve_tokenizer(config: ShionConfig, tokenizer_kind: Optional[str] = None,
                 "(le vocabulaire vient des fusions).")
         from .bpe import ByteBPE
         bpe = ByteBPE.load(merges_path)
+        _check_merges_provenance(merges_path, bpe)
         cfg = replace(config, tokenizer="bpe", vocab_size=bpe.vocab_size,
                       tokenizer_merges_sha256=bpe.merges_sha256())
         return cfg, (lambda text: bpe.encode(
@@ -145,13 +187,7 @@ def resolve_tokenizer(config: ShionConfig, tokenizer_kind: Optional[str] = None,
 
 
 def format_record_text(record: dict) -> str:
-    """Format d'entraînement d'un enregistrement synthétique.
-
-    Même gabarit que l'inférence (engine.chat : "Q: ...\nR: ...") pour
-    que le modèle voie à l'entraînement exactement la structure qu'on
-    lui présentera en génération. Le system prompt, identique pour les
-    4 000 exemples, est exclu : il ne porterait aucun signal et
-    mangerait la fenêtre."""
+    """Format Q:/R: identique à l'inférence (engine.chat)."""
     user = assistant = ""
     for message in record.get("messages", []):
         if message.get("role") == "user":
@@ -178,12 +214,7 @@ def load_synthetic_jsonl(path: str) -> List[dict]:
 def regenerate_synthetic_dataset(path: str, seed: int = 20261219,
                                  eval_tasks_path: Optional[str] = None
                                  ) -> List[dict]:
-    """Régénère le JSONL synthétique v7 (déterministe, graine PR #5).
-
-    Import paresseux de shion_data : le cœur shion/ ne dépend pas du
-    pipeline de données, seul ce chemin explicite l'utilise. Si le
-    fichier public d'évaluation (PR #3) est fourni, la disjonction par
-    empreintes est réappliquée à la génération."""
+    """Régénère le JSONL synthétique v7 (déterministe, graine PR #5)."""
     from shion_data.synthetic import generate_dataset, load_eval_digests, \
         write_jsonl
     from pathlib import Path
@@ -199,12 +230,7 @@ def regenerate_synthetic_dataset(path: str, seed: int = 20261219,
 
 def split_records(records: List[dict], val_fraction: float = 0.1,
                   seed: int = 0):
-    """Partage train/val DISJOINT au niveau enregistrement.
-
-    Mélange déterministe par empreinte de l'id (stable d'un run à
-    l'autre, indépendant de l'ordre du fichier) : aucun exemple ne peut
-    se retrouver des deux côtés, contrairement à une tranche contiguë
-    d'un flux de jetons concaténés."""
+    """Partage train/val disjoint au niveau enregistrement (hash id)."""
     if not 0.0 <= val_fraction < 1.0:
         raise ValueError("val_fraction hors [0,1) : %r" % val_fraction)
     ordered = sorted(
@@ -223,6 +249,7 @@ def encode_records(records: List[dict], encode) -> np.ndarray:
     for record in records:
         ids.extend(encode(format_record_text(record)))
     return np.array(ids, dtype=np.int64)
+
 
 
 def iter_microbatches(corpus_ids: np.ndarray, seq_len: int, steps: int,
@@ -284,47 +311,131 @@ def _evaluate_loss(params, config, corpus_ids, seq_len, batches, seed):
     return sum(losses) / len(losses)
 
 
-def _save_training_state(path, params, opt, step, config):
-    """État EXACT de reprise (paramètres FP32 + moments Adam + pas),
-    distinct du checkpoint quantifié de déploiement : reprendre depuis
-    l'INT4 perdrait la précision et l'état de l'optimiseur."""
+def _corpus_identity(corpus_text: str) -> str:
+    return hashlib.sha256(corpus_text.encode("utf-8")).hexdigest()
+
+
+def _save_training_state(path, params, opt, step, config, *, rng=None,
+                         accum_grads=None, accum_count=0, run_meta=None):
+    """État EXACT de reprise, distinct du checkpoint quantifié de
+    déploiement : reprendre depuis l'INT4 perdrait la précision et
+    l'état de l'optimiseur.
+
+    Pour que la reprise soit RÉELLEMENT exacte (mêmes poids qu'un run
+    ininterrompu de même longueur prévue, revue PR #4), l'état contient
+    tout ce qui détermine la suite du calcul, pas seulement les poids :
+    paramètres FP32, moments Adam et compteur, état du générateur de
+    tirage des lots, gradients partiels accumulés et leur compteur
+    (interruption en milieu de groupe d'accumulation), calendrier LR
+    et son origine (`schedule_start_opt_t` : 0 sur un run neuf, opt.t
+    au lancement d'une prolongation extend — sans elle, la reprise
+    exacte d'une prolongation interrompue réindexerait le calendrier
+    sur opt.t absolu), longueur prévue du run, identité du corpus et
+    config complète (voir _load_training_state pour la vérification)."""
     import numpy as _np
-    arrays = {"step": _np.array([step]), "opt_t": _np.array([opt.t])}
+    arrays = {"step": _np.array([step]), "opt_t": _np.array([opt.t]),
+              "accum_count": _np.array([accum_count])}
     for name, arr in params.items():
         arrays["param::" + name] = to_numpy(arr).astype(_np.float32)
         arrays["m::" + name] = to_numpy(opt.m[name]).astype(_np.float32)
         arrays["v::" + name] = to_numpy(opt.v[name]).astype(_np.float32)
-    meta = {"name": config.name, "vocab_size": config.vocab_size,
-            "d_model": config.d_model, "n_layer": config.n_layer,
-            "use_rope": bool(getattr(config, "use_rope", False)),
-            "tokenizer": str(getattr(config, "tokenizer", "byte")),
-            "tokenizer_merges_sha256": str(
-                getattr(config, "tokenizer_merges_sha256", ""))}
+        grad = (accum_grads or {}).get(name)
+        arrays["grad::" + name] = (to_numpy(grad).astype(_np.float32)
+                                   if grad is not None
+                                   else _np.zeros(arr.shape, dtype=_np.float32))
+    meta = {"config": asdict(config), "run": dict(run_meta or {})}
+    if rng is not None:
+        # État du tirage des lots (PCG64) : sans lui, la reprise rejoue
+        # les premiers lots au lieu de continuer la suite.
+        meta["rng_state"] = rng.bit_generator.state
     arrays["meta_json"] = _np.array([json.dumps(meta)])
     tmp = path + ".tmp.npz"
     _np.savez(tmp, **arrays)
     os.replace(tmp, path)
 
 
-def _load_training_state(path, params, opt, config) -> int:
+def _load_training_state(path, params, opt, config, *, rng=None,
+                         expected_run=None):
+    """Charge un état de reprise en vérifiant TOUT ce qui doit l'être.
+
+    - Config complète pertinente (tous les champs de ShionConfig, dont
+      n_head et rope_theta : un checkpoint entraîné avec une autre
+      topologie ou un autre theta ne doit jamais être repris en silence).
+    - Identité du corpus/tokenizer et paramètres d'entraînement
+      (`expected_run`) : en mode exact, tout écart est refusé ; en mode
+      prolongation, seuls l'identité (corpus, seq_len) est exigée, le
+      calendrier peut changer explicitement.
+    - Un état ancien/incomplet (sans état RNG ni gradients partiels) est
+      refusé : il ne permet pas une reprise exacte et ne doit pas la
+      promettre.
+
+    Retourne (pas, gradients partiels restaurés, compteur, meta run)."""
     import numpy as _np
     with _np.load(path) as data:
         meta = json.loads(str(data["meta_json"][0]))
-        for key in ("name", "vocab_size", "d_model", "n_layer", "use_rope", "tokenizer", "tokenizer_merges_sha256"):
-            expected = getattr(config, key, None)
-            if meta.get(key) != expected:
+        saved_config = meta.get("config")
+        if not isinstance(saved_config, dict) or "rng_state" not in meta \
+                or "accum_count" not in data.files:
+            raise ValueError(
+                "Reprise impossible : état d'entraînement ancien ou "
+                "incomplet (config complète, état du tirage et gradients "
+                "partiels requis pour une reprise exacte)")
+        for key, expected in asdict(config).items():
+            if saved_config.get(key) != expected:
                 raise ValueError(
                     "Reprise incompatible : %s=%r dans l'état, %r dans la config"
-                    % (key, meta.get(key), expected))
+                    % (key, saved_config.get(key), expected))
+        run_meta = meta.get("run") or {}
+        for key, expected in (expected_run or {}).items():
+            if run_meta.get(key) != expected:
+                raise ValueError(
+                    "Reprise incompatible : %s=%r dans l'état, %r demandé "
+                    "(reprendre avec les mêmes paramètres, ou "
+                    "resume_mode='extend' pour prolonger avec un autre "
+                    "calendrier)" % (key, run_meta.get(key), expected))
+        saved_names = {k[len("param::"):] for k in data.files
+                       if k.startswith("param::")}
+        if saved_names != set(params):
+            raise ValueError(
+                "Reprise incompatible : tenseurs de l'état %s != config %s"
+                % (sorted(saved_names), sorted(params)))
+        accum_grads = {}
         for name in params:
-            saved = data["param::" + name]
-            if saved.shape != params[name].shape:
-                raise ValueError("Reprise incompatible : forme de %s" % name)
-            params[name][:] = saved
-            opt.m[name][:] = data["m::" + name]
-            opt.v[name][:] = data["v::" + name]
+            for prefix, target in (("param::", params), ("m::", opt.m),
+                                   ("v::", opt.v)):
+                saved = data[prefix + name]
+                if saved.shape != target[name].shape:
+                    raise ValueError("Reprise incompatible : forme de %s%s"
+                                     % (prefix, name))
+                target[name][:] = saved
+            grad = data["grad::" + name]
+            if grad.shape != params[name].shape:
+                raise ValueError("Reprise incompatible : forme de grad::%s" % name)
+            # Sur le backend actif : en GPU, accumuler un gradient CuPy
+            # dans un tableau NumPy hôte échouerait.
+            accum_grads[name] = to_device(grad.astype(params[name].dtype))
         opt.t = int(data["opt_t"][0])
-        return int(data["step"][0])
+        step = int(data["step"][0])
+        accum_count = int(data["accum_count"][0])
+        origin = run_meta.get("schedule_start_opt_t")
+        if origin is not None and (not isinstance(origin, int)
+                                   or not 0 <= origin <= opt.t):
+            raise ValueError(
+                "Reprise impossible : origine du calendrier LR "
+                "incohérente (schedule_start_opt_t=%r, opt_t=%r)"
+                % (origin, opt.t))
+        planned = run_meta.get("planned_total_steps")
+        accum_steps = run_meta.get("grad_accum_steps")
+        if not isinstance(planned, int) or not 0 <= step <= planned \
+                or not isinstance(accum_steps, int) \
+                or not 0 <= accum_count < accum_steps:
+            raise ValueError(
+                "Reprise impossible : état incohérent (pas=%r, "
+                "longueur prévue=%r, accumulation=%r/%r)"
+                % (step, planned, accum_count, accum_steps))
+        if rng is not None:
+            rng.bit_generator.state = meta["rng_state"]
+        return step, accum_grads, accum_count, run_meta
 
 
 def train(
@@ -346,6 +457,7 @@ def train(
     val_every: Optional[int] = None,
     val_batches: int = 4,
     resume_from: Optional[str] = None,
+    resume_mode: str = "exact",
     tokenizer_kind: Optional[str] = None,
     merges_path: Optional[str] = None,
     dataset_jsonl: Optional[str] = None,
@@ -366,24 +478,35 @@ def train(
       de validation déterministe tous les `val_every` micro-pas
       (défaut : log_every). val_fraction=0 désactive.
     - Reprise : `resume_from` pointe sur un training_state.npz écrit par
-      un appel précédent (paramètres FP32 + moments Adam + pas) ; les
-      `steps` demandés s'ajoutent alors au pas repris. L'état est réécrit
-      à chaque checkpoint intermédiaire et à la fin, dans
-      <out_dir>/training_state.npz.
-    - `save_every` : checkpoint intermédiaire tous les N micro-pas.
-    - Tokenizer : `tokenizer_kind` (défaut : config.tokenizer) vaut
-      "byte" (historique, vocab 260) ou "bpe" (fusions `merges_path`
-      obligatoires, vocabulaire issu des fusions, empreinte déclarée
-      dans le checkpoint et l'état de reprise ; les fusions sont
-      embarquées dans le checkpoint pour le décodage moteur).
-    - Données : soit `corpus_text` (texte brut, validation = tranche
-      contiguë finale), soit `dataset_jsonl` (enregistrements
-      synthétiques user/assistant au format Q:/R: de l'inférence,
-      partage train/val disjoint par enregistrement). Avec
-      `regenerate_dataset`, le JSONL est régénéré de façon déterministe
-      (graine `dataset_seed`, disjonction éval si `eval_tasks_path`)
-      avant chargement. Le corpus historique shion/corpus/*.txt n'est
-      jamais lu par ce chemin : provenance inconnue, bloqué."""
+      un appel précédent ; les `steps` demandés s'ajoutent au pas repris.
+      Deux modes explicites (revue PR #4) :
+      * resume_mode="exact" (défaut) : continuation du run PRÉVU —
+        état du tirage des lots, gradients partiels, calendrier LR
+        global et longueur prévue sont restaurés, donc interrompre puis
+        reprendre donne exactement les mêmes poids qu'un run
+        ininterrompu de même longueur. Corpus, seq_len, accumulation,
+        LR/warmup/min_lr_ratio et clipping doivent être identiques à
+        ceux de l'état (refus sinon), et on ne peut pas dépasser la
+        longueur prévue. La graine `seed` ne sert qu'à l'initialisation
+        fraîche : à la reprise, c'est l'état RNG sauvegardé qui fait foi.
+      * resume_mode="extend" : prolongation assumée — poids, moments,
+        tirage et gradients partiels continuent, mais un NOUVEAU
+        calendrier (warmup + cosinus sur les `steps` demandés) démarre ;
+        ce n'est pas la continuation exacte du run initial. L'identité
+        du corpus et seq_len restent exigées. L'origine du calendrier
+        (schedule_start_opt_t) est persistée : interrompre la
+        prolongation puis la continuer en mode exact reproduit la
+        prolongation ininterrompue bit à bit. L'origine du nouveau
+        calendrier (`schedule_start_opt_t` = opt.t au lancement) est
+        persistée dans l'état : interrompre la prolongation puis la
+        continuer en mode exact reproduit donc exactement la
+        prolongation ininterrompue. Un état ancien sans origine
+        connue est refusé en mode exact (impossible de savoir si son
+        calendrier partait de 0 ou d'une prolongation) ; extend reste
+        possible, avec une nouvelle origine.
+      L'état est réécrit à chaque checkpoint intermédiaire et à la fin,
+      dans <out_dir>/training_state.npz.
+    - `save_every` : checkpoint intermédiaire tous les N micro-pas."""
     if not out_dir:
         raise ValueError("train() : out_dir est obligatoire.")
     config, encode, bpe = resolve_tokenizer(config, tokenizer_kind,
@@ -404,47 +527,110 @@ def train(
         val_ids = encode_records(val_records, encode) if val_records else None
         if val_ids is not None and len(val_ids) <= seq_len + 1:
             val_ids = None
+        # Identité du run : le dataset exact (enregistrements formatés),
+        # pas seulement son chemin.
+        corpus_identity = _corpus_identity("\n".join(
+            format_record_text(r) for r in records))
     else:
         if corpus_text is None:
             raise ValueError(
                 "train() : fournir corpus_text ou dataset_jsonl.")
-        # Texte brut : BOS/EOS encadrent le flux entier une seule fois
-        # (comportement historique sans BOS conservé pour l'octet).
         if bpe is None:
             corpus_ids = np.array(
                 tokenizer.encode(corpus_text, add_bos=False), dtype=np.int64)
         else:
             corpus_ids = np.array(encode(corpus_text), dtype=np.int64)
-        # Tranche de validation contiguë en fin de corpus : des fenêtres
-        # aléatoires train/val se recouvriraient et la validation mentirait.
+        # Tranche de validation contiguë en fin de corpus.
         val_ids = None
         train_ids = corpus_ids
         if val_fraction and val_fraction > 0:
             cut = int(len(corpus_ids) * (1.0 - val_fraction))
             if cut > seq_len + 1 and len(corpus_ids) - cut > seq_len + 1:
                 train_ids, val_ids = corpus_ids[:cut], corpus_ids[cut:]
+        corpus_identity = _corpus_identity(corpus_text)
 
+    if steps <= 0:
+        raise ValueError("steps doit être > 0")
+    if resume_mode not in ("exact", "extend"):
+        raise ValueError("resume_mode inconnu : %r (exact|extend)" % resume_mode)
     params = init_params(config, rng)
     state_dir = state_dir or os.path.join(out_dir, "_optimizer_state")
     opt = OffloadedAdam({k: v.shape for k, v in params.items()}, state_dir, lr=lr)
     os.makedirs(out_dir, exist_ok=True)
     state_path = os.path.join(out_dir, "training_state.npz")
+    # Identité du run : tout ce qui détermine la suite du calcul.
+    run_meta = {
+        "corpus_sha256": corpus_identity,
+        "seq_len": seq_len,
+        "grad_accum_steps": grad_accum_steps,
+        "lr": lr, "warmup_steps": warmup_steps,
+        "min_lr_ratio": min_lr_ratio, "max_grad_norm": max_grad_norm,
+        "val_fraction": val_fraction,
+        "adam_beta1": opt.beta1, "adam_beta2": opt.beta2, "adam_eps": opt.eps,
+        # L'égalité bit à bit n'est promise que sur le même backend :
+        # CPU (NumPy) et GPU (CuPy) n'arrondissent pas pareil.
+        "backend": "gpu" if GPU else "cpu",
+    }
     start_step = 0
+    accum_grads = zero_like_params(params)
+    accum_count = 0
+    # Origine du calendrier LR (opt.t au lancement du segment courant) :
+    # 0 sur un run neuf, opt.t au lancement d'une prolongation, valeur
+    # restaurée en reprise exacte. Persistée dans l'état : sans elle,
+    # une prolongation interrompue puis continuée en exact indexerait
+    # le cosinus sur opt.t absolu au lieu de l'indice dans le segment
+    # (revue PR #4, rejeu du 18 déc.).
+    schedule_start_opt_t = 0
+    # Longueur prévue du run (micro-pas) et horizon du calendrier LR.
+    planned_total = steps
+    total_opt_steps = max(1, math.ceil(steps / grad_accum_steps))
     if resume_from:
-        start_step = _load_training_state(resume_from, params, opt, config)
-        print("Reprise depuis %s au pas %d" % (resume_from, start_step))
-
+        if resume_mode == "exact":
+            expected = dict(run_meta)
+        else:  # prolongation : identité exigée, calendrier libre
+            expected = {k: run_meta[k] for k in
+                        ("corpus_sha256", "seq_len", "val_fraction",
+                         "adam_beta1", "adam_beta2", "adam_eps")}
+        start_step, accum_grads, accum_count, saved_run = _load_training_state(
+            resume_from, params, opt, config, rng=rng,
+            expected_run=expected)
+        if resume_mode == "exact":
+            if "schedule_start_opt_t" not in saved_run:
+                # État écrit avant la persistance de l'origine : on ne
+                # peut pas distinguer un run initial (origine 0) d'une
+                # prolongation (origine > 0), donc pas de promesse
+                # d'exactitude. Une prolongation explicite reste
+                # possible : elle démarre un nouveau calendrier.
+                raise ValueError(
+                    "Reprise exacte impossible : état sans origine du "
+                    "calendrier LR (schedule_start_opt_t absent) ; "
+                    "utiliser resume_mode='extend' pour repartir sur "
+                    "un nouveau calendrier")
+            schedule_start_opt_t = int(saved_run["schedule_start_opt_t"])
+            planned_total = int(saved_run["planned_total_steps"])
+            total_opt_steps = int(saved_run["total_opt_steps"])
+            if start_step + steps > planned_total:
+                raise ValueError(
+                    "Reprise exacte impossible : %d + %d pas dépassent la "
+                    "longueur prévue du run (%d) ; utiliser "
+                    "resume_mode='extend' pour prolonger"
+                    % (start_step, steps, planned_total))
+        else:
+            planned_total = start_step + steps
+            schedule_start_opt_t = opt.t
+        print("Reprise (%s) depuis %s au pas %d"
+              % (resume_mode, resume_from, start_step))
+    run_meta["planned_total_steps"] = planned_total
+    run_meta["total_opt_steps"] = total_opt_steps
+    run_meta["schedule_start_opt_t"] = schedule_start_opt_t
     initial_val = None
     if val_ids is not None:
         initial_val = _evaluate_loss(params, config, val_ids, seq_len,
                                      val_batches, seed=seed + 7919)
         print("  validation initiale : perte=%.4f" % initial_val)
-    total_opt_steps = max(1, math.ceil(steps / grad_accum_steps))
     losses = []
     val_losses = []
     clipped = 0
-    accum_grads = zero_like_params(params)
-    accum_count = 0
     t0 = time.time()
     val_every = val_every or log_every
 
@@ -454,7 +640,12 @@ def train(
             accum_grads[name] /= accum_count
         if clip_grads(accum_grads, max_grad_norm) > max_grad_norm > 0:
             clipped += 1
-        opt.lr = lr_at_step(opt.t + 1, total_opt_steps, lr,
+        # Indice dans le segment courant, uniformément : run neuf
+        # (origine 0), prolongation (origine = opt.t au lancement) et
+        # reprise exacte d'une prolongation interrompue (origine
+        # restaurée) partagent la même formule.
+        schedule_step = opt.t - schedule_start_opt_t + 1
+        opt.lr = lr_at_step(schedule_step, total_opt_steps, lr,
                             warmup_steps=warmup_steps, min_lr_ratio=min_lr_ratio)
         opt.step(params, accum_grads)
         accum_grads = zero_like_params(params)
@@ -486,14 +677,22 @@ def train(
 
         if save_every and (step % save_every == 0) and step != steps:
             save_checkpoint(out_dir, {k: to_numpy(v) for k, v in params.items()}, config, bpe_merges=bpe)
-            _save_training_state(state_path, params, opt, start_step + step, config)
+            _save_training_state(state_path, params, opt, start_step + step,
+                                 config, rng=rng, accum_grads=accum_grads,
+                                 accum_count=accum_count, run_meta=run_meta)
             print("  -- checkpoint intermédiaire écrit (pas %d)" % (start_step + step))
 
-    if accum_count > 0:
+    # Fin de segment : on ne vide un groupe partiel que si le run prévu
+    # est terminé (ou en prolongation). En reprise exacte partielle, les
+    # gradients partiels sont conservés dans l'état pour la suite.
+    if accum_count > 0 and (resume_mode == "extend"
+                            or start_step + steps >= planned_total):
         optimizer_step()
     opt.flush()
     save_checkpoint(out_dir, {k: to_numpy(v) for k, v in params.items()}, config, bpe_merges=bpe)
-    _save_training_state(state_path, params, opt, start_step + steps, config)
+    _save_training_state(state_path, params, opt, start_step + steps, config,
+                         rng=rng, accum_grads=accum_grads,
+                         accum_count=accum_count, run_meta=run_meta)
 
     derniers = losses[-log_every:]
     resume = {"perte_initiale": losses[0],
@@ -542,8 +741,8 @@ if __name__ == "__main__":
     parser.add_argument("--corpus-dir", default=None,
                          help="Dossier de .txt explicite. Sans défaut : le "
                               "corpus historique shion/corpus/ est déprécié "
-                              "(motifs UVI dépassés) et ne doit pas être "
-                              "entraîné ; préférer --dataset-jsonl.")
+                              "et ne doit pas être entraîné ; préférer "
+                              "--dataset-jsonl.")
     parser.add_argument("--out", default=None,
                          help="Dossier de sortie. Défaut : shion/weights/<preset>.")
     parser.add_argument("--steps", type=int, default=4000)
@@ -557,24 +756,25 @@ if __name__ == "__main__":
     parser.add_argument("--val-fraction", type=float, default=0.1)
     parser.add_argument("--resume", default=None,
                          help="training_state.npz d'un entraînement précédent.")
+    parser.add_argument("--resume-mode", default="exact",
+                         choices=("exact", "extend"),
+                         help="exact : continuation du run prévu (mêmes poids "
+                              "qu'ininterrompu) ; extend : prolongation avec "
+                              "un nouveau calendrier LR.")
     parser.add_argument("--tokenizer", default=None, choices=["byte", "bpe"],
                          help="Défaut : celui de la config du preset (byte).")
     parser.add_argument("--merges", default=None,
-                         help="bpe_merges.json (obligatoire avec --tokenizer bpe).")
+                         help="bpe_merges.json (obligatoire avec --tokenizer bpe ; "
+                              "anciennes fusions mixtes refusées par empreinte).")
     parser.add_argument("--rope", action="store_true",
                          help="Active RoPE (opt-in, défaut désactivé).")
     parser.add_argument("--dataset-jsonl", default=None,
                          help="JSONL synthétique user/assistant ; remplace "
-                              "--corpus-dir. Le corpus historique "
-                              "shion/corpus/*.txt (provenance inconnue) "
-                              "n'est jamais utilisé par ce chemin.")
-    parser.add_argument("--regenerate-dataset", action="store_true",
-                         help="Régénère le JSONL synthétique (déterministe) "
-                              "avant entraînement.")
+                              "--corpus-dir. Le corpus historique n'est "
+                              "jamais utilisé par ce chemin.")
+    parser.add_argument("--regenerate-dataset", action="store_true")
     parser.add_argument("--dataset-seed", type=int, default=20261219)
-    parser.add_argument("--eval-tasks", default=None,
-                         help="tasks_public.jsonl (PR #3) pour la "
-                              "disjonction à la régénération.")
+    parser.add_argument("--eval-tasks", default=None)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--log-every", type=int, default=20)
     parser.add_argument("--val-batches", type=int, default=4)
@@ -606,7 +806,8 @@ if __name__ == "__main__":
           log_every=args.log_every, save_every=args.save_every,
           warmup_steps=args.warmup_steps, min_lr_ratio=args.min_lr_ratio,
           max_grad_norm=args.max_grad_norm, val_fraction=args.val_fraction,
-          val_batches=args.val_batches, resume_from=args.resume,
+          val_batches=args.val_batches,
+          resume_from=args.resume, resume_mode=args.resume_mode,
           tokenizer_kind=args.tokenizer, merges_path=args.merges,
           dataset_jsonl=args.dataset_jsonl,
           regenerate_dataset=args.regenerate_dataset,

@@ -164,9 +164,11 @@ def test_bpe_resume_merges_mismatch_refused(tmp_path):
           tokenizer_kind="bpe", merges_path=merges,
           dataset_jsonl=str(dataset))
     state = os.path.join(out, "training_state.npz")
-    # Reprise avec les mêmes fusions : acceptée.
+    # Reprise avec les mêmes fusions : acceptée (prolongation explicite,
+    # le run initial prévu de 2 pas est terminé).
     train(cfg, None, out, steps=2, seq_len=32, grad_accum_steps=1,
           log_every=2, val_fraction=0.0, resume_from=state,
+          resume_mode="extend",
           tokenizer_kind="bpe", merges_path=merges,
           dataset_jsonl=str(dataset))
     # Reprise avec d'autres fusions (même vocab) : refusée.
@@ -187,3 +189,90 @@ def test_bpe_line_cache_encode_equivalence(tmp_path):
     assert bpe.encode(text, add_bos=False) == \
         bpe._encode_bytes(text.encode("utf-8"))
     assert bpe.decode(bpe.encode(text, add_bos=False)) == text
+
+
+def test_old_mixed_merges_refused_by_fingerprint_and_provenance(
+        tmp_path, monkeypatch):
+    # Revue PR #6 : les anciennes fusions mixtes (synthétique + corpus
+    # historique) doivent être refusées par empreinte/provenance, les
+    # artefacts synthétiques seules acceptés.
+    import hashlib
+
+    import shion.train as train_mod
+
+    _bpe, merges = _merges_file(tmp_path)
+    file_sha = hashlib.sha256(open(merges, "rb").read()).hexdigest()
+    monkeypatch.setattr(train_mod, "_BLOCKED_MERGES_FILE_SHA256",
+                        {file_sha})
+    with pytest.raises(ValueError, match="mixte"):
+        resolve_tokenizer(NANO, "bpe", merges)
+    monkeypatch.setattr(train_mod, "_BLOCKED_MERGES_FILE_SHA256", set())
+    # Manifeste voisin déclarant le corpus historique : refusé.
+    manifest = {"artifact": "shion_data/data/bpe_merges.json",
+                "merges_sha256": file_sha,
+                "historical_corpus": {"trained_on": True}}
+    (tmp_path / "bpe_merges_manifest.json").write_text(
+        json.dumps(manifest), encoding="utf-8")
+    with pytest.raises(ValueError, match="historique"):
+        resolve_tokenizer(NANO, "bpe", merges)
+    # Empreinte divergente du manifeste : refusée.
+    manifest["historical_corpus"] = {"trained_on": False}
+    manifest["merges_sha256"] = "0" * 64
+    (tmp_path / "bpe_merges_manifest.json").write_text(
+        json.dumps(manifest), encoding="utf-8")
+    with pytest.raises(ValueError, match="manifeste"):
+        resolve_tokenizer(NANO, "bpe", merges)
+    # Artefacts synthétiques seules du dépôt : acceptés.
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    for name in ("bpe_merges.json", "bpe_merges_synthetic.json"):
+        cfg, _encode, loaded = resolve_tokenizer(
+            NANO, "bpe", os.path.join(root, "shion_data", "data", name))
+        assert cfg.vocab_size == loaded.vocab_size == 2048
+
+
+@pytest.mark.parametrize("interrupt", [6, 7])
+def test_bpe_exact_resume_matches_uninterrupted(tmp_path, monkeypatch,
+                                                interrupt):
+    # Revue PR #6 (protocole Ylan) : BPE, 13 micro-pas, accumulation 3,
+    # interruptions après 6 et 7 ; reprise exacte = poids ET moments
+    # Adam strictement égaux au run ininterrompu.
+    import shutil
+
+    import numpy as np
+
+    import shion.train as train_mod
+
+    bpe, merges, cfg = _tiny_bpe_config(tmp_path)
+    dataset = tmp_path / "train.jsonl"
+    dataset.write_text(
+        "".join(json.dumps(r) + "\n" for r in _records(40)),
+        encoding="utf-8")
+    kw = dict(seq_len=32, grad_accum_steps=3, lr=3e-3, log_every=13,
+              val_fraction=0.0, tokenizer_kind="bpe", merges_path=merges,
+              dataset_jsonl=str(dataset), seed=11)
+    out_a = str(tmp_path / "a")
+    train(cfg, None, out_a, steps=13, **kw)
+
+    out_b = str(tmp_path / "b")
+    original = train_mod._save_training_state
+
+    def interrupt_after_checkpoint(path, *args, **kwargs):
+        original(path, *args, **kwargs)
+        if args[2] == interrupt:
+            shutil.copy(path, path + ".interrupt")
+
+    monkeypatch.setattr(train_mod, "_save_training_state",
+                        interrupt_after_checkpoint)
+    train(cfg, None, out_b, steps=13, save_every=interrupt, **kw)
+    monkeypatch.setattr(train_mod, "_save_training_state", original)
+    train(cfg, None, out_b, steps=13 - interrupt,
+          resume_from=os.path.join(out_b, "training_state.npz.interrupt"),
+          **kw)
+
+    with np.load(os.path.join(out_a, "training_state.npz")) as a, \
+            np.load(os.path.join(out_b, "training_state.npz")) as b:
+        names = [k for k in a.files
+                 if k.startswith(("param::", "m::", "v::"))]
+        assert len(names) == 54  # 18 tenseurs x (poids, m, v)
+        for name in names:
+            assert np.array_equal(a[name], b[name]), name

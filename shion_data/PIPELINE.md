@@ -18,23 +18,34 @@ eval-only).
    empreintes vis-à-vis de la PR #3 : 0 recouvrement de consignes,
    0 recouvrement de traces attendues (16 candidats rejetés sur ce
    critère pendant la génération). Carte de données : `README.md`,
-   manifeste : `data/train_v7_manifest.json`.
+   manifeste : `data/train_v7_manifest.json`. Les empreintes publiques
+   d'évaluation sont commitées dans `data/eval_digests.json` : la CI
+   (`scripts/check_uvi.py`, invoqué par le workflow qualité ;
+   aussi `python -m shion_data.check_regeneration`)
+   régénère le jeu, vérifie son empreinte SHA-256 contre le manifeste
+   publié, puis installe le JSONL régénéré pour que le test
+   manifeste/JSONL tourne au lieu d'être ignoré.
+   Limite honnête : le filtrage par empreintes exactes (consigne/trace)
+   rejette les recouvrements identiques mais ne prouve pas une
+   séparation sémantique ; des familles de générateurs/scénarios
+   entières doivent être réservées pour confirmer la généralisation.
 2. **Manifeste de corpus** — `corpus_manifest.json` + validateur
-   `manifest.py`. Politique d'Axel (18 déc. 2026) : sources autorisées
-   uniquement = synthétique vérifié, fichiers d'Axel, domaine
-   public/CC0/MIT/Apache-2.0/BSD ou GPLv3 ; **CC-BY-SA exclue**
-   (share-alike sur les poids), CC-BY/Licence Ouverte/PSF bloquées
-   aussi. Les 12 fichiers historiques `shion/corpus/*.txt` sont le
-   matériel d'Axel (textes/exemples écrits pour UVI, premiers tests)
-   sous GPLv3, mais **dépréciés, ne pas entraîner** — modèle ni
-   tokenizer — car ils contiennent les anciennes faiblesses/motifs
-   dépassés d'UVI. Huit sources externes candidates sont cataloguées
-   sans aucun téléchargement.
+   `manifest.py` (allowlist de licences compatibles GPLv3 ; NC/ND/
+   CC-BY/CC-BY-SA/Licence Ouverte/PSF = bloqué). Les 12 fichiers
+   historiques `shion/corpus/*.txt` y figurent avec empreintes réelles :
+   matériel d'Axel sous GPLv3 mais **dépréciés, ne pas entraîner**
+   (`usage_status=deprecated_do_not_train`, décision d'Axel du
+   18 déc. 2026 : motifs UVI dépassés), modèle ni tokenizer. Huit
+   sources externes candidates y sont cataloguées sans téléchargement.
 3. **Tokenizer** — `tokenizer_hookup.py` entraîne le ByteBPE de la PR #4
-   (`shion/bpe.py`) sur le synthétique + corpus, vocabulaire 2 048,
-   compression held-out 6,53× vs tokenizer octet ; fusions dans
-   `data/bpe_merges.json` (21 Ko), chiffres exacts dans
-   `TOKENIZER_STATS.md`.
+   (`shion/bpe.py`) sur le synthétique **uniquement** (aucune source
+   texte par défaut ; corpus historique refusé aussi via `--corpus-glob`
+   et `--text-files`, par chemin, nom ou empreinte du manifeste),
+   vocabulaire 2 048 ; fusions synthétiques seules dans
+   `data/bpe_merges.json`, empreintes des données et des fusions et
+   compression held-out dans `TOKENIZER_STATS.md`. (L'ancien artefact
+   incluant le corpus historique, compression 6,53×, a été remplacé
+   suite à la revue Ylan PR #5.)
 4. **Smoke d'entraînement** — `smoke_train.py` : Nano modifié par config
    (vocab BPE 2 048, RoPE activé, presets livrés intacts), 60 micro-pas
    CPU sur échantillon synthétique : perte train 7,55 → 5,42,
@@ -51,10 +62,22 @@ aucun entraînement de production, aucun GPU, aucune dépense dans ce lot.
 
 ## Prochaines étapes (hors lot)
 
-- Récupérer proprement des sources autorisées du manifeste
-  (domaine public/CC0/permissives/GPLv3) ; corpus historique déprécié,
-  jamais entraîné.
+- Le corpus historique est tranché : déprécié, jamais entraîné. Toute
+  source future passe par le manifeste (allowlist stricte).
 - Brancher `train.py` sur des identifiants BPE (aujourd'hui il encode en
   octets) et sur le format messages du synthétique.
-- Entraîner Micro sur synthétique vérifié uniquement, mesurer sur la PR #3
+- Entraîner Micro sur synthétique vérifié, mesurer sur la PR #3
   (jamais entraînée) avant toute activation.
+
+## Limites du filtrage par empreintes
+
+La disjonction vis-à-vis de l'évaluation repose sur des empreintes
+exactes de consignes et de traces. Elle ne prouve pas une séparation
+des familles de générateurs : Ylan a montré (revue PR #5) des
+corrections d'indentation structurellement identiques des deux côtés
+après neutralisation des noms et littéraux. Ce n'est pas une fuite des
+prompts publics figés, mais toute confirmation de généralisation doit
+réserver des familles de générateurs entières (fait dans les lots
+ultérieurs v3/v4). La CI régénère le jeu et vérifie l'empreinte
+publiée (`python -m shion_data.check_regeneration`, empreintes
+publiques de l'évaluation commitées dans `data/eval_digests.json`).

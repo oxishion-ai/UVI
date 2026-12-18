@@ -13,7 +13,9 @@ import pytest
 
 from shion_data import synthetic
 from shion_data.manifest import classify_license, is_trainable, validate_manifest
-from shion_data.tokenizer_hookup import record_text, stride_sample
+from shion_data.tokenizer_hookup import (
+    assert_not_historical, build_parser, historical_fingerprints, main as
+    tokenizer_main, read_text_source, record_text, stride_sample)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(ROOT, "shion_data", "data")
@@ -123,6 +125,10 @@ def test_manifest_validator_allowlist():
     assert not is_trainable(_entry(
         retrieved=True, license="GPL-3.0-or-later",
         usage_status="deprecated_do_not_train"))
+    # GPLv3 mais déprécié (corpus historique d'Axel) : jamais entraînable.
+    assert not is_trainable(_entry(
+        retrieved=True, license="GPL-3.0-or-later",
+        usage_status="deprecated_do_not_train"))
 
 
 def test_published_corpus_manifest_valid_and_honest():
@@ -155,3 +161,101 @@ def test_tokenizer_hookup_helpers():
     assert sum(len(s) for s in sampled) <= 250
     sampled, stride = stride_sample(["abc"], 1000)
     assert sampled == ["abc"] and stride == 1
+
+
+def test_merges_artifact_is_synthetic_only_and_hashed():
+    """L'artefact publié est synthétique seul, empreinte consignée."""
+    merges = os.path.join(DATA, "bpe_merges.json")
+    digest = hashlib.sha256(open(merges, "rb").read()).hexdigest()
+    stats = open(os.path.join(ROOT, "shion_data", "TOKENIZER_STATS.md"),
+                 encoding="utf-8").read()
+    assert digest in stats
+    assert "synthétique UVI v7 uniquement" in stats
+    assert "EXCLU ET BLOQUÉ" in stats
+    # Empreinte du jeu synthétique d'entrée consignée aussi.
+    manifest = json.load(open(os.path.join(DATA, "train_v7_manifest.json"),
+                              encoding="utf-8"))
+    assert manifest["file_sha256"] in stats
+    assert "hash_filtering_limits" in manifest["eval_disjointness"]
+
+
+def test_eval_digests_committed_for_ci_regeneration():
+    digests = json.load(open(os.path.join(DATA, "eval_digests.json"),
+                             encoding="utf-8"))
+    assert digests["eval_task_count"] == 200
+    assert len(digests["prompt_sha256"]) == 200
+    assert all(len(h) == 64 for h in digests["prompt_sha256"])
+    assert digests["expected_output_sha256"]
+
+
+def test_tokenizer_default_has_no_text_source():
+    # Régression revue Ylan PR #5 : par défaut aucune source texte n'est
+    # ajoutée au synthétique (l'ancien défaut ouvrait shion/corpus/*.txt).
+    args = build_parser().parse_args([])
+    assert args.corpus_glob is None
+    assert args.text_files == []
+
+
+def test_tokenizer_refuses_historical_corpus_explicit(tmp_path):
+    # Fichier historique fourni explicitement : refusé par chemin, et
+    # copie renommée/déplacée refusée par empreinte exacte.
+    fingerprints = historical_fingerprints()
+    assert len(fingerprints) == 12
+    historical = os.path.join(ROOT, "shion", "corpus", "seed_corpus.txt")
+    with pytest.raises(SystemExit, match="deprecated_do_not_train"):
+        read_text_source(historical, fingerprints)
+    with open(historical, "rb") as handle:
+        data = handle.read()
+    copy_path = tmp_path / "texte_renomme.txt"
+    copy_path.write_bytes(data)
+    with pytest.raises(SystemExit, match="empreinte SHA-256"):
+        read_text_source(str(copy_path), fingerprints)
+    # Via la CLI --text-files, avant tout entraînement (même sans bpe.py).
+    with pytest.raises(SystemExit, match="deprecated_do_not_train"):
+        tokenizer_main(["--text-files", historical,
+                        "--synthetic", str(tmp_path / "absent.jsonl"),
+                        "--wait-seconds", "0"])
+    with pytest.raises(SystemExit, match="empreinte SHA-256"):
+        tokenizer_main(["--text-files", str(copy_path),
+                        "--synthetic", str(tmp_path / "absent.jsonl"),
+                        "--wait-seconds", "0"])
+    # Un texte non historique passe le contrôle.
+    ok_path = tmp_path / "synthetique.txt"
+    ok_path.write_text("texte synthétique de test", encoding="utf-8")
+    text, digest = read_text_source(str(ok_path), fingerprints)
+    assert text == "texte synthétique de test"
+    assert digest == hashlib.sha256(text.encode("utf-8")).hexdigest()
+    assert assert_not_historical(str(ok_path), text.encode("utf-8"),
+                                 fingerprints) == digest
+
+
+def test_published_merges_are_synthetic_only_with_fingerprints():
+    # Artefact publié : fusions apprises sur le synthétique seul, avec
+    # empreintes données/fusions concordantes (manifeste d'artefact).
+    manifest_path = os.path.join(DATA, "bpe_merges_manifest.json")
+    merges_path = os.path.join(DATA, "bpe_merges.json")
+    with open(manifest_path, encoding="utf-8") as handle:
+        artifact = json.load(handle)
+    with open(merges_path, "rb") as handle:
+        merges_bytes = handle.read()
+    assert artifact["merges_sha256"] == \
+        hashlib.sha256(merges_bytes).hexdigest()
+    merges = json.loads(merges_bytes.decode("utf-8"))
+    assert merges["format"] == "shion-byte-bpe-v1"
+    assert artifact["merges_count"] == len(merges["merges"])
+    assert artifact["vocab_size"] == 260 + len(merges["merges"])
+    training = artifact["training_data"]
+    assert training["extra_text_files"] == []
+    with open(os.path.join(DATA, "train_v7_manifest.json"),
+              encoding="utf-8") as handle:
+        dataset_manifest = json.load(handle)
+    assert training["synthetic_file_sha256"] == \
+        dataset_manifest["file_sha256"]
+    historical = artifact["historical_corpus"]
+    assert historical["usage_status"] == "deprecated_do_not_train"
+    assert historical["trained_on"] is False
+    assert historical["fingerprints_checked"] == 12
+    # Aucune empreinte historique parmi les données entraînées.
+    fingerprints = historical_fingerprints()
+    assert training["synthetic_file_sha256"] not in fingerprints
+    assert training["train_texts_sha256"] not in fingerprints

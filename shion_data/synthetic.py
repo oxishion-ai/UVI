@@ -26,8 +26,18 @@ Licence : celle du dépôt (GPL-3.0). Bibliothèque standard uniquement.
 Génération déterministe : graine par défaut 20261219 (documentée dans
 le manifeste). Régénération depuis la racine du dépôt :
 
-    python3 -m shion_data.synthetic \
-        --eval-tasks ../UVI-eval-v7/eval_v7/tasks_public.jsonl
+    python3 -m shion_data.synthetic
+
+(par défaut, les empreintes publiques d'évaluation commitées dans
+``data/eval_digests.json`` sont utilisées ; ``--eval-tasks`` permet de relire
+directement ``tasks_public.jsonl`` de la PR #3.)
+
+Limite honnête de la disjonction : le filtrage par empreintes exactes
+(consigne/trace) rejette les recouvrements identiques, mais ne prouve
+pas une séparation sémantique — un scénario quasi identique avec
+d'autres valeurs passerait. Des familles de générateurs/scénarios
+entières doivent être réservées (jamais entraînées) pour confirmer la
+généralisation sur un jeu inédit ; ce lot ne prétend pas le contraire.
 """
 from __future__ import annotations
 
@@ -1117,7 +1127,19 @@ _GENERATORS: Dict[str, List[Callable]] = {
 # ---------------------------------------------------------------------------
 
 def load_eval_digests(path: str) -> Tuple[Set[str], Set[str], int]:
-    """Empreintes publiques du jeu d'évaluation PR #3 (consignes + traces)."""
+    """Empreintes publiques du jeu d'évaluation PR #3 (consignes + traces).
+
+    Accepte soit ``tasks_public.jsonl`` (une tâche par ligne), soit le
+    fichier d'empreintes commité ``eval_digests.json`` (listes
+    ``prompt_sha256`` / ``expected_output_sha256`` + ``eval_task_count``),
+    qui permet la régénération en CI sans le checkout de la PR #3.
+    """
+    if path.endswith(".json"):
+        with open(path, encoding="utf-8") as handle:
+            data = json.load(handle)
+        return (set(data.get("prompt_sha256", [])),
+                set(data.get("expected_output_sha256", [])),
+                int(data.get("eval_task_count", 0)))
     prompt_hashes: Set[str] = set()
     output_hashes: Set[str] = set()
     count = 0
@@ -1375,14 +1397,21 @@ def render_readme(manifest: dict) -> str:
         ]
     lines += [
         "",
+        "Limite honnête : ce filtrage par empreintes exactes rejette les",
+        "recouvrements identiques (consigne/trace), mais ne prouve pas une",
+        "séparation sémantique — un scénario quasi identique avec d'autres",
+        "valeurs passerait. Des familles de générateurs/scénarios entières",
+        "doivent être réservées (jamais entraînées) pour confirmer la",
+        "généralisation sur un jeu inédit.",
+        "",
         "## Régénérer",
         "",
-        "Depuis la racine du dépôt (le chemin du jeu d'évaluation public",
-        "est nécessaire pour la disjonction) :",
+        "Depuis la racine du dépôt (les empreintes publiques d'évaluation",
+        "commitées dans `data/eval_digests.json` sont utilisées par défaut ;",
+        "`--eval-tasks <tasks_public.jsonl>` relit la PR #3 directement) :",
         "",
         "```bash",
-        "python3 -m shion_data.synthetic \\",
-        "    --eval-tasks ../UVI-eval-v7/eval_v7/tasks_public.jsonl",
+        "python3 -m shion_data.synthetic",
         "```",
         "",
         "Cela réécrit `data/train_v7.jsonl`,",
@@ -1406,6 +1435,11 @@ def main(argv=None) -> int:
         help="chemin vers eval_v7/tasks_public.jsonl (PR #3) pour la "
              "disjonction par empreintes")
     parser.add_argument(
+        "--eval-digests",
+        default=str(Path(__file__).resolve().parent / "data" / "eval_digests.json"),
+        help="empreintes publiques d'évaluation commitées (défaut: "
+             "%(default)s ; ignoré si --eval-tasks est fourni)")
+    parser.add_argument(
         "--out-dir", default=str(Path(__file__).resolve().parent),
         help="dossier shion_data de sortie")
     args = parser.parse_args(argv)
@@ -1413,11 +1447,12 @@ def main(argv=None) -> int:
     eval_prompt_hashes: Set[str] = set()
     eval_output_hashes: Set[str] = set()
     eval_info = None
-    if args.eval_tasks:
+    eval_source = args.eval_tasks or args.eval_digests
+    if eval_source and Path(eval_source).is_file():
         eval_prompt_hashes, eval_output_hashes, eval_count = \
-            load_eval_digests(args.eval_tasks)
+            load_eval_digests(eval_source)
         eval_info = {
-            "eval_tasks_file": Path(args.eval_tasks).name,
+            "eval_tasks_file": Path(eval_source).name,
             "eval_task_count": eval_count,
             "method": ("reject candidate if prompt_sha256 in eval prompt "
                        "hashes or expected_output_sha256 in eval "
@@ -1443,6 +1478,12 @@ def main(argv=None) -> int:
         eval_info["statement"] = (
             "hash-disjoint from PR #3 eval set: 0 prompt overlaps and "
             "0 expected-output overlaps among accepted examples")
+        eval_info["hash_filtering_limits"] = (
+            "exact-hash filtering only: it does not prove generator-"
+            "family separation; structurally identical programs after "
+            "name/literal neutralisation can exist on both sides. "
+            "Reserve whole generator families for any generalisation "
+            "confirmation (Ylan PR #5 review).")
 
     out_dir = Path(args.out_dir)
     file_sha256 = write_jsonl(records, out_dir / "data" / "train_v7.jsonl")
