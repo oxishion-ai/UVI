@@ -35,6 +35,11 @@ def test_generation_is_deterministic_and_verified():
         assert task["eval_only"] is True
         assert task["not_for_training"] is True
         assert task["grammar"] == "uvi-v7-indent"
+        # Mode d'entrée dans le contrat : état = entrées du banc,
+        # autres catégories = script autonome.
+        assert task["input_mode"] == (
+            "bench_provided" if task["category"] == "state_conservation"
+            else "standalone")
         # Aucune réponse attendue en clair côté public.
         assert "expected_output" not in task
         assert "reference_code" not in task
@@ -79,6 +84,11 @@ def test_published_manifest_matches_tasks():
     assert manifest["not_for_training"] is True
     assert manifest["task_count"] == len(tasks) == 200
     assert manifest["by_category"] == QUOTAS
+    # Jeu publié historique : contrat standalone explicite (le banc
+    # ne fournissait pas d'entrées séparées) — couverture d'état
+    # multi-entrées non vérifiable, voir README.
+    assert manifest["by_input_mode"] == {"standalone": 200}
+    assert all(t["input_mode"] == "standalone" for t in tasks)
     counts = {}
     for task in tasks:
         counts[task["category"]] = counts.get(task["category"], 0) + 1
@@ -87,12 +97,16 @@ def test_published_manifest_matches_tasks():
     assert counts == QUOTAS
 
 
-def _task(category, output, preserve=(), context="", subcategory="test"):
-    return {"id": "test-1", "category": category,
+def _task(category, output, preserve=(), context="", subcategory="test",
+          input_mode=None):
+    task = {"id": "test-1", "category": category,
             "subcategory": subcategory, "instruction": "…",
             "context_code": context,
             "must_preserve_lines": list(preserve),
             "expected_output_sha256": output_digest(output)}
+    if input_mode is not None:
+        task["input_mode"] = input_mode
+    return task
 
 
 # Point 1 (revue PR #3) : @UVI seul = grammaire indentée par défaut.
@@ -126,19 +140,20 @@ def test_legacy_and_ambiguous_responses_rejected():
 def test_state_conservation_values_types_and_multiple_inputs():
     task = _task("state_conservation", ["alpha=15 beta=47 gamma=15"],
                  preserve=["beta = 47", "gamma = 15"],
-                 context="@UVI\nalpha = 10\nbeta = 47\ngamma = 15\n")
-    honest = ("@UVI\nalpha = 10\nbeta = 47\ngamma = 15\n"
+                 context="@UVI\nalpha = 10\nbeta = 47\ngamma = 15\n",
+                 input_mode="bench_provided")
+    # beta/gamma fournis par le banc : le candidat ne les réinitialise pas.
+    honest = ("@UVI\nalpha = 10\n"
               "alpha = alpha + 5\n"
               '! "alpha={alpha} beta={beta} gamma={gamma}"\n')
     scored = score_response(task, honest)
     assert scored["passed"] and scored["state_preserved"] is True
     assert scored["state_inputs_checked"] == 3  # entrée + 2 variantes
 
-    # Lignes présentes mais type changé en cours de route : échec.
+    # Type changé en cours de route : échec.
     type_changed = honest.replace("alpha = alpha + 5",
                                   "alpha = alpha + 5\nbeta = beta / 1")
     scored = score_response(task, type_changed)
-    assert scored["state_lines_present"] is True
     assert scored["state_preserved"] is False
     assert scored["passed"] is False
 
@@ -157,8 +172,9 @@ def test_state_conservation_array_prefix():
     task = _task("state_conservation", ["n=4 premier=4 témoin=667"],
                  preserve=["témoin = 667"],
                  context="@UVI\nTAB relevés = 4, 30, 59\ntémoin = 667\n",
-                 subcategory="append_preserve_existing")
-    honest = ("@UVI\nTAB relevés = 4, 30, 59\ntémoin = 667\n"
+                 subcategory="append_preserve_existing",
+                 input_mode="bench_provided")
+    honest = ("@UVI\n"
               "TAB.PUSH relevés -> 12\nTAB.LEN relevés -> n\n"
               "TAB.GET relevés -> 0 -> premier\n"
               '! "n={n} premier={premier} témoin={témoin}"\n')
@@ -272,7 +288,8 @@ def test_vm_fidelity_required_even_when_interpreter_green(monkeypatch):
 def test_state_bench_provides_inputs_and_vm_checked_each_input():
     task = _task("state_conservation", ["alpha=15 beta=47 gamma=15"],
                  preserve=["beta = 47", "gamma = 15"],
-                 context="@UVI\nalpha = 10\nbeta = 47\ngamma = 15\n")
+                 context="@UVI\nalpha = 10\nbeta = 47\ngamma = 15\n",
+                 input_mode="bench_provided")
     # Le candidat ne réécrit pas les entrées : le banc les fournit.
     no_init = ("@UVI\nalpha = 10\n"
                "alpha = alpha + 5\n"
@@ -286,21 +303,44 @@ def test_state_bench_provides_inputs_and_vm_checked_each_input():
     assert scored["fully_verified"] is True
 
 
-def test_state_insufficient_coverage_is_unverified_not_preserved():
+def test_state_standalone_is_unverified_and_not_faithful():
+    # Contrat standalone (historique, sans input_mode) : le script
+    # original est noté tel quel ; sans entrées séparées, la
+    # couverture multi-entrées est non vérifiable et la fidélité
+    # exige une couverture complète — trace nominale conforme ne
+    # suffit pas.
     task = _task("state_conservation", ["alpha=15 beta=47 gamma=15"],
                  preserve=["beta = 47", "gamma = 15"],
                  context="@UVI\nalpha = 10\nbeta = 47\ngamma = 15\n")
-    # Initialisation seulement dans un bloc : le banc ne peut pas
-    # fournir ses entrées sans casser la structure.
-    in_block = ("@UVI\nalpha = 10\n"
-                "~ alpha > 0 ->\n"
-                "    beta = 47\n"
-                "    gamma = 15\n"
-                "alpha = alpha + 5\n"
-                '! "alpha={alpha} beta={beta} gamma={gamma}"\n')
-    scored = score_response(task, in_block)
+    honest = ("@UVI\nalpha = 10\nbeta = 47\ngamma = 15\n"
+              "alpha = alpha + 5\n"
+              '! "alpha={alpha} beta={beta} gamma={gamma}"\n')
+    scored = score_response(task, honest)
+    assert scored["input_mode"] == "standalone"
     assert scored["output_match"] is True, scored
     assert scored["state_preserved"] is None
     assert scored["state_verified"] is False
     assert scored["state_inputs_checked"] == 1
+    assert scored["vm_faithful"] is False
+    assert scored["passed"] is False
     assert scored["fully_verified"] is False
+
+
+def test_bench_injection_never_deletes_forbidden_mutation():
+    # Régression Ylan (issue #1, 18 déc.) : stock fourni par le banc
+    # et à préserver ; la première affectation du candidat est la
+    # mutation interdite. L'injection ne doit pas l'effacer : le
+    # candidat intact sort 17 (entrées 12/19/25 -> 17/24/30), pas 12.
+    task = _task("state_conservation", ["12"],
+                 preserve=["stock = 12"],
+                 context="@UVI\nstock = 12\n",
+                 input_mode="bench_provided")
+    bad = score_response(task, "@UVI\nstock = stock + 5\n! stock\n")
+    assert bad["output_match"] is False, bad
+    assert bad["state_preserved"] is False
+    assert bad["vm_faithful"] is False
+    assert bad["passed"] is False
+    good = score_response(task, "@UVI\n! stock\n")
+    assert good["passed"] is True and good["state_preserved"] is True
+    assert good["state_inputs_checked"] == 3
+    assert good["fully_verified"] is True

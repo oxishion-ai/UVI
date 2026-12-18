@@ -25,15 +25,27 @@
     modification demandée est permise. La conservation est une
     métrique séparée : valeurs **et types** des variables à
     préserver comparés en fin d'exécution (tree-walker et VM, à
-    chaque entrée). Le banc fournit lui-même les entrées : valeurs
-    de la tâche pour l'exécution principale, puis deux entrées
-    perturbées injectées après l'en-tête à la place de
-    l'initialisation de premier niveau du candidat — l'état final
-    doit suivre l'entrée, restaurer une constante échoue. Si les
-    trois entrées ne peuvent pas être fournies (initialisation
-    seulement dans un bloc), la conservation est rapportée **non
-    vérifiée** (`state_preserved` null, `fully_verified` faux),
-    jamais comme préservée. La seule présence des lignes initiales
+    chaque entrée). Le **mode d'entrée fait partie du contrat**
+    (`input_mode`, revue Ylan issue #1 du 18 déc. 2026) :
+    `bench_provided` — le banc injecte les entrées (valeurs de la
+    tâche, puis deux variantes perturbées) après l'en-tête, avant
+    le code candidat, **sans supprimer ni réécrire aucune
+    instruction du candidat** ; l'état final doit suivre l'entrée,
+    muter ou restaurer une constante échoue, y compris si la
+    première affectation est la mutation interdite.
+    `standalone` — le script candidat original est noté tel quel ;
+    sans entrées séparées au contrat, la couverture multi-entrées
+    est **non vérifiable** (`state_preserved` null,
+    `state_verified` faux), jamais comme préservée. Pour ces
+    tâches, la couverture complète (3 entrées vérifiées) conditionne
+    le score de fidélité : couverture incomplète ⇒ `vm_faithful`
+    faux et tâche non réussie, même si la trace nominale est
+    conforme. Le jeu publié ci-dessous est historique et annoté
+    `standalone` (200/200) : ses 40 tâches d'état sont donc non
+    vérifiables en multi-entrées et ne comptent plus comme fidèles ;
+    les jeux régénérés par `generator.py` émettent les tâches
+    d'état en `bench_provided` (le candidat ne réinitialise pas les
+    variables fournies). La seule présence des lignes initiales
     dans le texte ne suffit pas et n'est rapportée qu'à titre
     d'information ;
   - `ordered_traces` : 40 — l'ordre exact des affichages est le
@@ -129,8 +141,14 @@ génération et les tâches produites.
 
 ## Baselines mesurées à la génération
 
-- Oracle (programme de référence comme réponse) : 200/200 — le
-  harnais accepte une réponse correcte dans chaque catégorie.
+- Oracle (programme de référence comme réponse) : 200/200 à la
+  génération, avant le contrat `input_mode`. Sur le jeu publié
+  annoté `standalone`, les 40 tâches d'état ressortent désormais
+  non vérifiées en multi-entrées (fidélité incomplète, voir
+  ci-dessus) ; l'oracle d'un jeu régénéré `bench_provided` repasse
+  à couverture complète (vérifié sur échantillon généré). Aucune
+  comparaison de modèles ne doit utiliser les anciens scores
+  d'état du jeu publié comme des scores fidèles.
 - Stub (réponse vide) : 0/200.
 - Shion-Nano (modèle local livré, sous-ensemble stratifié d'1 tâche
   sur 5) : voir le commentaire de l'issue #1 pour le score mesuré.

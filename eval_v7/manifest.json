@@ -38,6 +38,9 @@
     "write_fix_complete/write_function": 7,
     "write_fix_complete/complete_function": 7
   },
+  "by_input_mode": {
+    "standalone": 200
+  },
   "generation": {
     "attempts": 215,
     "accepted": 200,

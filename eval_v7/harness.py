@@ -28,18 +28,28 @@ Critères :
   Les valeurs ET les types des variables à préserver sont comparés
   en fin d'exécution (tree-walker et VM), pas la présence des
   lignes initiales dans le texte (rapportée à part,
-  ``state_lines_present``). Quand les lignes initiales sont
-  le banc fournit lui-même deux autres entrées distinctes
-  (valeurs perturbées, même type, injectées après l'en-tête à la
-  place de l'initialisation de premier niveau du candidat) et
-  l'état final — interpréteur ET VM, à chaque entrée — doit suivre
-  l'entrée : un programme qui réinitialise ou restaure une
-  constante échoue. ``state_inputs_checked`` compte les entrées
-  effectivement vérifiées ; si les trois entrées ne peuvent pas
-  être fournies/vérifiées (initialisation seulement dans un bloc,
-  par exemple), la conservation est rapportée non vérifiée
-  (``state_preserved`` = ``null``, ``state_verified`` faux,
-  ``fully_verified`` faux), jamais comme préservée ;
+  ``state_lines_present``). Le mode d'entrée fait partie du contrat
+  de la tâche (``input_mode``) :
+  * ``bench_provided`` — le banc injecte les entrées (valeurs de la
+    tâche, puis deux variantes perturbées de même type) juste après
+    l'en-tête, AVANT le code candidat, sans supprimer ni réécrire
+    aucune instruction du candidat. L'état final — interpréteur ET
+    VM, à chaque entrée — doit suivre l'entrée : muter, réinitialiser
+    ou restaurer une constante échoue, y compris quand la première
+    affectation de premier niveau est précisément la mutation
+    interdite ;
+  * ``standalone`` (défaut, tâches historiques sans ``input_mode``)
+    — le script candidat original est noté tel quel. Sans entrées
+    séparées fournies par le contrat, la couverture multi-entrées
+    est non vérifiable : ``state_preserved`` = ``null``,
+    ``state_verified`` faux, jamais comptée comme préservée (une
+    mutation déjà visible à l'entrée nominale reste un échec
+    vérifié).
+  ``state_inputs_checked`` compte les entrées effectivement
+  vérifiées. Pour les tâches qui exigent une couverture d'état, la
+  couverture complète (3 entrées vérifiées) conditionne le score
+  de fidélité : couverture incomplète ⇒ ``vm_faithful`` faux et
+  tâche non réussie, même si la trace nominale est conforme ;
 - diagnostics : la réparation (code corrigé qui s'exécute et
   produit la trace attendue, ``repair_passed``) est distinguée de
   l'identification du diagnostic (type + ligne,
@@ -217,54 +227,85 @@ def _uvi_literal(value) -> str:
     return repr(value)
 
 
-def _bench_inputs(code: str, spec: List[dict],
-                  variant: int) -> Optional[Tuple[str, List[dict]]]:
-    """Fournit l'entrée perturbée depuis le banc, pas le candidat.
+def _input_mode(task: dict) -> str:
+    """Mode d'entrée du contrat ; historique sans champ = standalone."""
+    return task.get("input_mode") or "standalone"
 
-    L'initialisation de premier niveau de chaque variable à
-    préserver (si le candidat en écrit une) est retirée, puis le
-    banc injecte ses propres valeurs perturbées juste après
-    l'en-tête. Toute réaffectation ultérieure du candidat reste en
-    place : restaurer une constante fait donc échouer le contrôle.
-    None si une variable n'est initialisée que dans un bloc
-    indenté : retirer cette ligne casserait la structure, la
-    couverture est alors insuffisante (non vérifiée)."""
+
+def _context_inputs(task: dict, spec: List[dict]) -> List[dict]:
+    """Entrées séparées du contrat (context_code), à injecter telles
+    quelles. Les variables à préserver sont marquées : elles seules
+    sont perturbées aux variantes 1 et 2."""
+    preserved = {entry["name"]: entry for entry in spec}
+    inputs = []
+    seen = set()
+    for line in (task.get("context_code") or "").splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("@"):
+            continue
+        tab = _PRESERVE_TAB.match(stripped)
+        scalar = _PRESERVE_SCALAR.match(stripped)
+        try:
+            if tab:
+                name = tab.group(1)
+                value = [_literal(part)
+                         for part in _split_top(tab.group(2))]
+                is_tab = True
+            elif scalar:
+                name = scalar.group(1)
+                value = _literal(scalar.group(2))
+                is_tab = False
+            else:
+                continue
+        except (ValueError, SyntaxError):
+            continue
+        if name in seen:
+            continue
+        seen.add(name)
+        inputs.append({"name": name, "value": value, "tab": is_tab,
+                       "preserve": name in preserved,
+                       "prefix": bool(preserved.get(name, {})
+                                      .get("prefix"))})
+    for entry in spec:
+        if entry["name"] not in seen:
+            inputs.append({"name": entry["name"], "value": entry["value"],
+                           "tab": isinstance(entry["value"], list),
+                           "preserve": True, "prefix": entry["prefix"]})
+    return inputs
+
+
+def _bench_inputs(task: dict, code: str, spec: List[dict],
+                  variant: int) -> Tuple[str, List[dict]]:
+    """Injecte les entrées du banc avant le candidat, sans rien
+    supprimer : chaque instruction du candidat reste en place, y
+    compris une première affectation qui serait précisément la
+    mutation interdite (régression Ylan, issue #1 : `stock =
+    stock + 5` doit sortir 17/24/30 pour les entrées 12/19/25,
+    jamais être effacée par la transformation)."""
     lines = code.splitlines()
-    header = 1
-    if len(lines) > 1 and lines[1] == "@SYNTAX INDENT":
-        header = 2
+    header = 2 if len(lines) > 1 and lines[1] == "@SYNTAX INDENT" else 1
     injected = []
     new_spec = []
-    for entry in spec:
-        new_value = entry["value"] if variant == 0 else \
-            _perturbed(entry["value"], variant)
-        if isinstance(entry["value"], list):
-            pattern = re.compile(
-                r"^(\s*)TAB\s+%s\s*=.*$" % re.escape(entry["name"]))
+    for entry in _context_inputs(task, spec):
+        value = entry["value"]
+        if entry["preserve"] and variant:
+            value = _perturbed(value, variant)
+        if entry["tab"]:
             injected.append("TAB %s = %s" % (
                 entry["name"],
-                ", ".join(_uvi_literal(v) for v in new_value)))
+                ", ".join(_uvi_literal(v) for v in value)))
         else:
-            pattern = re.compile(
-                r"^(\s*)%s\s*=.*$" % re.escape(entry["name"]))
             injected.append("%s = %s" % (entry["name"],
-                                         _uvi_literal(new_value)))
-        for i, line in enumerate(lines):
-            if line is None:
-                continue
-            match = pattern.match(line)
-            if match:
-                if match.group(1):
-                    return None  # initialisation dans un bloc seulement
-                lines[i] = None
-                break
-        new_spec.append({"name": entry["name"], "prefix": entry["prefix"],
-                         "value": new_value})
-    body = [line for line in lines[header:] if line is not None]
-    return "\n".join(lines[:header] + injected + body) + "\n", new_spec
+                                         _uvi_literal(value)))
+        if entry["preserve"]:
+            new_spec.append({"name": entry["name"],
+                             "prefix": entry["prefix"], "value": value})
+    return ("\n".join(lines[:header] + injected + lines[header:]) + "\n",
+            new_spec)
 
 
-def _check_state(task: dict, code: str, first_run: dict) -> dict:
+def _check_state(task: dict, code: str, first_run: dict,
+                 mode: str) -> dict:
     spec = _preserve_spec(task)
     if not spec:
         return {"state_preserved": None, "state_verified": False,
@@ -284,14 +325,24 @@ def _check_state(task: dict, code: str, first_run: dict) -> dict:
     interp_ok, vm_ok = _both(first_run, spec)
     ok = interp_ok and vm_ok
     checked = 1
-    complete = True
+    if mode != "bench_provided":
+        # Script standalone noté tel quel : une seule entrée possible.
+        # Un échec sur l'original est un échec vérifié ; un succès
+        # reste non vérifié en multi-entrée (couverture incomplète),
+        # jamais rapporté comme préservé.
+        if not ok:
+            return {"state_preserved": False, "state_verified": True,
+                    "state_lines_present": lines_present,
+                    "state_inputs_checked": checked,
+                    "vm_state_preserved": vm_ok}
+        return {"state_preserved": None, "state_verified": False,
+                "state_lines_present": lines_present,
+                "state_inputs_checked": checked,
+                "vm_state_preserved": None}
     if ok:
         for variant in (1, 2):
-            provided = _bench_inputs(code, spec, variant)
-            if provided is None:
-                complete = False
-                break
-            variant_code, variant_spec = provided
+            variant_code, variant_spec = _bench_inputs(
+                task, code, spec, variant)
             run = run_constrained(variant_code)
             checked += 1
             if not run["run"]:
@@ -303,13 +354,8 @@ def _check_state(task: dict, code: str, first_run: dict) -> dict:
             if not (interp_ok and variant_vm_ok):
                 ok = False
                 break
-    if ok and not complete:
-        # Couverture insuffisante : non vérifié, pas préservé.
-        return {"state_preserved": None, "state_verified": False,
-                "state_lines_present": lines_present,
-                "state_inputs_checked": checked,
-                "vm_state_preserved": None}
-    return {"state_preserved": ok, "state_verified": True,
+    return {"state_preserved": ok,
+            "state_verified": checked == 3 or not ok,
             "state_lines_present": lines_present,
             "state_inputs_checked": checked,
             "vm_state_preserved": vm_ok}
@@ -331,6 +377,7 @@ def score_response(task: dict, response: str,
         "state_preserved": None, "state_verified": False,
         "vm_state_preserved": None, "state_lines_present": None,
         "state_inputs_checked": 0,
+        "input_mode": _input_mode(task),
         "repair_passed": None, "diagnostic_check": None,
         "diagnostic_verified": False, "fully_verified": False,
         "passed": False, "error": "",
@@ -344,13 +391,15 @@ def score_response(task: dict, response: str,
     result["has_code"] = True
     result["v7_header"] = True  # _extract a validé @UVI (+ INDENT optionnel)
 
-    # Entrées d'état fournies par le banc dès l'exécution principale
-    # (variante 0 = valeurs de la tâche) quand c'est possible sans
-    # casser la structure ; sinon le code candidat est noté tel quel
-    # et la conservation ressortira non vérifiée.
+    # Mode bench_provided : entrées du banc injectées avant le
+    # candidat intact dès l'exécution principale (variante 0 =
+    # valeurs de la tâche). Mode standalone : le script original
+    # est noté tel quel, sans transformation.
     spec = _preserve_spec(task)
-    provided = _bench_inputs(code, spec, 0) if spec else None
-    run = run_constrained(provided[0] if provided else code)
+    if spec and _input_mode(task) == "bench_provided":
+        run = run_constrained(_bench_inputs(task, code, spec, 0)[0])
+    else:
+        run = run_constrained(code)
     result["parse"] = bool(run["parse"])
     result["allowlisted"] = bool(run["allowlisted"])
     result["run"] = bool(run["run"])
@@ -371,18 +420,24 @@ def score_response(task: dict, response: str,
         result["error"] = str(run["diagnostics"][0]["message"])[:200]
 
     if run["run"]:
-        result.update(_check_state(task, code, run))
+        result.update(_check_state(task, code, run, _input_mode(task)))
     elif _preserve_spec(task):
         result["state_preserved"] = False
         result["state_verified"] = True
         result["vm_state_preserved"] = False
+    # Couverture complète exigée pour la fidélité des tâches qui
+    # demandent une conservation d'état : non vérifiée != fidèle.
+    coverage_ok = (not spec
+                   or (result["state_verified"]
+                       and result["state_inputs_checked"] == 3
+                       and result["vm_state_preserved"] is True))
     result["vm_faithful"] = bool(
-        result["vm_output_match"]
+        result["vm_output_match"] and coverage_ok
         and result["vm_state_preserved"] is not False)
 
     code_ok = bool(result["parse"] and result["allowlisted"]
                    and result["run"] and result["output_match"]
-                   and result["vm_faithful"]
+                   and result["vm_faithful"] and coverage_ok
                    and result["state_preserved"] is not False)
     if task["category"] == "diagnostics":
         result["repair_passed"] = code_ok

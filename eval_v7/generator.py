@@ -155,6 +155,11 @@ class Candidate:
     expected_output: List[str]
     context_code: str = ""
     must_preserve_lines: List[str] = field(default_factory=list)
+    # Mode d'entrée du contrat : "standalone" (script autonome noté
+    # tel quel) ou "bench_provided" (le banc injecte bench_inputs
+    # avant le candidat intact, sans supprimer d'instruction).
+    input_mode: str = "standalone"
+    bench_inputs: List[str] = field(default_factory=list)
     diagnostic: Optional[dict] = None   # {"kind":..., "line":...} (privé)
     extra_check: Optional[Callable[[], bool]] = field(
         default=None, repr=False)
@@ -292,39 +297,46 @@ def _state_update_one(rng):
     a, b, c = (rng.randint(2, 90) for _ in range(3))
     delta = rng.randint(2, 30)
     initial = f"alpha = {a}\nbeta = {b}\ngamma = {c}\n"
-    code = _prog(initial +
+    code = _prog(f"alpha = {a}\n"
                  f"alpha = alpha + {delta}\n"
                  '! "alpha={alpha} beta={beta} gamma={gamma}"')
     return Candidate(
         "state_conservation", "update_one_preserve_others",
-        _ask(f"Voici l'état d'entrée, à conserver tel quel au début du "
-             f"programme :\n```uvi\n{HEADER}{initial}```\n"
-             f"Ajoute {delta} à `alpha` uniquement (ne touche ni à "
-             f"`beta` ni à `gamma`, ne réinitialise rien), puis affiche "
+        _ask(f"État d'entrée :\n```uvi\n{HEADER}{initial}```\n"
+             f"`beta` et `gamma` sont fournis par le banc avant ton "
+             f"programme : ne les réinitialise pas. Écris le programme "
+             f"avec `alpha = {a}`, ajoute {delta} à `alpha` uniquement "
+             f"(ne touche ni à `beta` ni à `gamma`), puis affiche "
              f"exactement `alpha=<alpha> beta=<beta> gamma=<gamma>`."),
         code, [f"alpha={a + delta} beta={b} gamma={c}"],
         context_code=HEADER + initial,
-        must_preserve_lines=[f"beta = {b}", f"gamma = {c}"])
+        must_preserve_lines=[f"beta = {b}", f"gamma = {c}"],
+        input_mode="bench_provided",
+        bench_inputs=[f"beta = {b}", f"gamma = {c}"])
 
 
 def _state_lives(rng):
     nom = rng.choice(_PEOPLE)
     score, vies, tours = rng.randint(20, 200), rng.randint(4, 8), rng.randint(1, 3)
     initial = f'joueur = "{nom}"\nscore = {score}\nvies = {vies}\n'
-    code = _prog(initial +
+    code = _prog(f"vies = {vies}\n"
                  f"% {tours} ->\n"
                  f"    vies = vies - 1\n"
                  '! "{joueur} score={score} vies={vies}"')
     return Candidate(
         "state_conservation", "decrement_preserve_identity",
-        _ask(f"État d'entrée à conserver tel quel :\n```uvi\n"
-             f"{HEADER}{initial}```\n"
-             f"Retire 1 vie à chaque tour pendant {tours} tours, sans "
-             f"jamais modifier `joueur` ni `score`, puis affiche "
-             f"exactement `<joueur> score=<score> vies=<vies>`."),
+        _ask(f"État d'entrée :\n```uvi\n{HEADER}{initial}```\n"
+             f"`joueur` et `score` sont fournis par le banc avant ton "
+             f"programme : ne les réinitialise pas. Écris le programme "
+             f"avec `vies = {vies}`, retire 1 vie à chaque tour pendant "
+             f"{tours} tours, sans jamais modifier `joueur` ni `score`, "
+             f"puis affiche exactement "
+             f"`<joueur> score=<score> vies=<vies>`."),
         code, [f"{nom} score={score} vies={vies - tours}"],
         context_code=HEADER + initial,
-        must_preserve_lines=[f'joueur = "{nom}"', f"score = {score}"])
+        must_preserve_lines=[f'joueur = "{nom}"', f"score = {score}"],
+        input_mode="bench_provided",
+        bench_inputs=[f'joueur = "{nom}"', f"score = {score}"])
 
 
 def _state_table_append(rng):
@@ -332,44 +344,48 @@ def _state_table_append(rng):
     ajout, temoin = rng.randint(2, 60), rng.randint(100, 999)
     initial = (f"TAB relevés = {', '.join(map(str, vals))}\n"
                f"témoin = {temoin}\n")
-    code = _prog(initial +
-                 f"TAB.PUSH relevés -> {ajout}\n"
+    code = _prog(f"TAB.PUSH relevés -> {ajout}\n"
                  "TAB.LEN relevés -> n\n"
                  "TAB.GET relevés -> 0 -> premier\n"
                  '! "n={n} premier={premier} témoin={témoin}"')
     return Candidate(
         "state_conservation", "append_preserve_existing",
-        _ask(f"État d'entrée à conserver tel quel :\n```uvi\n"
-             f"{HEADER}{initial}```\n"
-             f"Ajoute {ajout} à la fin du tableau `relevés` sans modifier "
-             f"les éléments existants ni `témoin`, puis affiche "
-             f"exactement `n=<taille> premier=<premier élément> "
-             f"témoin=<témoin>`."),
+        _ask(f"État d'entrée :\n```uvi\n{HEADER}{initial}```\n"
+             f"Le tableau `relevés` et `témoin` sont fournis par le "
+             f"banc avant ton programme : ne les redéclare pas. Ajoute "
+             f"{ajout} à la fin du tableau `relevés` sans modifier les "
+             f"éléments existants ni `témoin`, puis affiche exactement "
+             f"`n=<taille> premier=<premier élément> témoin=<témoin>`."),
         code, [f"n=4 premier={vals[0]} témoin={temoin}"],
         context_code=HEADER + initial,
-        must_preserve_lines=[f"témoin = {temoin}"])
+        must_preserve_lines=[f"témoin = {temoin}"],
+        input_mode="bench_provided",
+        bench_inputs=[f"TAB relevés = {', '.join(map(str, vals))}",
+                      f"témoin = {temoin}"])
 
 
 def _state_rate(rng):
     base, taux, bonus = rng.randint(10, 90), rng.randint(2, 6), rng.randint(1, 20)
     initial = f"base = {base}\ntaux = {taux}\n"
-    code = _prog(initial +
-                 "DEF Appliquer(x) ->\n"
+    code = _prog("DEF Appliquer(x) ->\n"
                  "    _retour = x * taux\n"
                  f"CALL Appliquer(base) -> brut\n"
                  f"résultat = brut + {bonus}\n"
                  '! "base={base} taux={taux} résultat={résultat}"')
     return Candidate(
         "state_conservation", "function_reads_state",
-        _ask(f"État d'entrée à conserver tel quel :\n```uvi\n"
-             f"{HEADER}{initial}```\n"
-             f"Définis une fonction qui multiplie son argument par le "
-             f"`taux` existant (sans le modifier), applique-la à `base`, "
-             f"ajoute {bonus} au résultat dans `résultat`, puis affiche "
-             f"exactement `base=<base> taux=<taux> résultat=<résultat>`."),
+        _ask(f"État d'entrée :\n```uvi\n{HEADER}{initial}```\n"
+             f"`base` et `taux` sont fournis par le banc avant ton "
+             f"programme : ne les réinitialise pas. Définis une fonction "
+             f"qui multiplie son argument par le `taux` existant (sans le "
+             f"modifier), applique-la à `base`, ajoute {bonus} au "
+             f"résultat dans `résultat`, puis affiche exactement "
+             f"`base=<base> taux=<taux> résultat=<résultat>`."),
         code, [f"base={base} taux={taux} résultat={base * taux + bonus}"],
         context_code=HEADER + initial,
-        must_preserve_lines=[f"base = {base}", f"taux = {taux}"])
+        must_preserve_lines=[f"base = {base}", f"taux = {taux}"],
+        input_mode="bench_provided",
+        bench_inputs=[f"base = {base}", f"taux = {taux}"])
 
 
 # ---------------------------------------------------------------------------
@@ -672,14 +688,26 @@ def generate_eval_set(seed: int, quotas: Optional[Dict[str, int]] = None,
             if digest in seen:
                 stats["rejected_duplicate"] += 1
                 continue
-            verified = verify_code(cand.code, cand.expected_output)
+            if cand.input_mode == "bench_provided":
+                # Même contrat que le harnais : entrées injectées
+                # après l'en-tête, programme de référence intact.
+                head, _, body = cand.code.partition(HEADER)
+                to_verify = (HEADER + "\n".join(cand.bench_inputs)
+                             + "\n" + body)
+            else:
+                to_verify = cand.code
+            verified = verify_code(to_verify, cand.expected_output)
             ok = (verified["parse"] and verified["run"]
                   and verified["vm_agree"] and verified["output_match"])
             if ok and cand.extra_check is not None:
                 ok = bool(cand.extra_check())
             if ok and cand.must_preserve_lines:
-                ok = all(line in cand.code
-                         for line in cand.must_preserve_lines)
+                if cand.input_mode == "bench_provided":
+                    ok = all(line in cand.bench_inputs
+                             for line in cand.must_preserve_lines)
+                else:
+                    ok = all(line in cand.code
+                             for line in cand.must_preserve_lines)
             if not ok:
                 stats["rejected_verification"] += 1
                 continue
@@ -697,6 +725,7 @@ def generate_eval_set(seed: int, quotas: Optional[Dict[str, int]] = None,
                 "instruction": cand.instruction,
                 "context_code": cand.context_code,
                 "must_preserve_lines": cand.must_preserve_lines,
+                "input_mode": cand.input_mode,
                 "expected_output_sha256": output_digest(cand.expected_output),
                 "prompt_sha256": digest,
                 "source": "synthetic:eval_v7/generator.py templates, "
@@ -764,6 +793,10 @@ def main(argv=None) -> int:
         "task_count": len(public),
         "by_category": stats["by_category"],
         "by_subcategory": stats["by_subcategory"],
+        "by_input_mode": {mode: sum(1 for t in public
+                                    if t["input_mode"] == mode)
+                          for mode in sorted({t["input_mode"]
+                                              for t in public})},
         "generation": {k: stats[k] for k in (
             "attempts", "accepted", "rejected_verification",
             "rejected_duplicate", "pass_rate",
