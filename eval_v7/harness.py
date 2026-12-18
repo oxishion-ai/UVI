@@ -12,9 +12,13 @@ Le code candidat, non fiable, n'est jamais exécuté dans ce
 processus : il passe par ``eval_v7.constrained`` (allowlist AST,
 sous-processus borné en temps/mémoire/sortie, effets d'hôte
 interdits). La parité tree-walker/VM est rapportée comme métrique
-séparée (``vm_agree``) et ne conditionne pas la réussite : un
-divergence moteur ne doit pas être imputée au modèle. La parité des
-programmes de référence reste vérifiée séparément, côté générateur.
+séparée (``vm_agree``), mais le verdict de fidélité VM
+(``vm_faithful``) conditionne la réussite : la VM doit terminer
+sans trap, produire sa propre trace conforme à l'empreinte
+attendue et, le cas échéant, l'état final attendu. Un interpréteur
+vert avec une VM divergente ou en trap ne passe donc pas. La parité
+des programmes de référence reste vérifiée séparément, côté
+générateur.
 
 Critères :
 
@@ -25,11 +29,17 @@ Critères :
   en fin d'exécution (tree-walker et VM), pas la présence des
   lignes initiales dans le texte (rapportée à part,
   ``state_lines_present``). Quand les lignes initiales sont
-  substituables, le programme est ré-exécuté sur deux autres
-  entrées distinctes (valeurs perturbées, même type) et l'état
-  final doit suivre l'entrée : un programme qui réinitialise ou
-  restaure une constante échoue. ``state_inputs_checked`` compte
-  les entrées effectivement vérifiées ;
+  le banc fournit lui-même deux autres entrées distinctes
+  (valeurs perturbées, même type, injectées après l'en-tête à la
+  place de l'initialisation de premier niveau du candidat) et
+  l'état final — interpréteur ET VM, à chaque entrée — doit suivre
+  l'entrée : un programme qui réinitialise ou restaure une
+  constante échoue. ``state_inputs_checked`` compte les entrées
+  effectivement vérifiées ; si les trois entrées ne peuvent pas
+  être fournies/vérifiées (initialisation seulement dans un bloc,
+  par exemple), la conservation est rapportée non vérifiée
+  (``state_preserved`` = ``null``, ``state_verified`` faux,
+  ``fully_verified`` faux), jamais comme préservée ;
 - diagnostics : la réparation (code corrigé qui s'exécute et
   produit la trace attendue, ``repair_passed``) est distinguée de
   l'identification du diagnostic (type + ligne,
@@ -207,68 +217,102 @@ def _uvi_literal(value) -> str:
     return repr(value)
 
 
-def _substitute_inputs(code: str, spec: List[dict],
-                       variant: int) -> Optional[Tuple[str, List[dict]]]:
-    """Réécrit les lignes initiales avec des valeurs distinctes.
+def _bench_inputs(code: str, spec: List[dict],
+                  variant: int) -> Optional[Tuple[str, List[dict]]]:
+    """Fournit l'entrée perturbée depuis le banc, pas le candidat.
 
-    None si une ligne initiale substituable est introuvable : cette
-    entrée supplémentaire n'est alors pas comptée comme vérifiée."""
+    L'initialisation de premier niveau de chaque variable à
+    préserver (si le candidat en écrit une) est retirée, puis le
+    banc injecte ses propres valeurs perturbées juste après
+    l'en-tête. Toute réaffectation ultérieure du candidat reste en
+    place : restaurer une constante fait donc échouer le contrôle.
+    None si une variable n'est initialisée que dans un bloc
+    indenté : retirer cette ligne casserait la structure, la
+    couverture est alors insuffisante (non vérifiée)."""
     lines = code.splitlines()
+    header = 1
+    if len(lines) > 1 and lines[1] == "@SYNTAX INDENT":
+        header = 2
+    injected = []
     new_spec = []
     for entry in spec:
-        new_value = _perturbed(entry["value"], variant)
+        new_value = entry["value"] if variant == 0 else \
+            _perturbed(entry["value"], variant)
         if isinstance(entry["value"], list):
             pattern = re.compile(
                 r"^(\s*)TAB\s+%s\s*=.*$" % re.escape(entry["name"]))
-            replacement = "TAB %s = %s" % (
+            injected.append("TAB %s = %s" % (
                 entry["name"],
-                ", ".join(_uvi_literal(v) for v in new_value))
+                ", ".join(_uvi_literal(v) for v in new_value)))
         else:
             pattern = re.compile(
                 r"^(\s*)%s\s*=.*$" % re.escape(entry["name"]))
-            replacement = "%s = %s" % (entry["name"],
-                                       _uvi_literal(new_value))
+            injected.append("%s = %s" % (entry["name"],
+                                         _uvi_literal(new_value)))
         for i, line in enumerate(lines):
+            if line is None:
+                continue
             match = pattern.match(line)
             if match:
-                lines[i] = match.group(1) + replacement
+                if match.group(1):
+                    return None  # initialisation dans un bloc seulement
+                lines[i] = None
                 break
-        else:
-            return None
         new_spec.append({"name": entry["name"], "prefix": entry["prefix"],
                          "value": new_value})
-    return "\n".join(lines) + "\n", new_spec
+    body = [line for line in lines[header:] if line is not None]
+    return "\n".join(lines[:header] + injected + body) + "\n", new_spec
 
 
 def _check_state(task: dict, code: str, first_run: dict) -> dict:
     spec = _preserve_spec(task)
     if not spec:
-        return {"state_preserved": None, "state_lines_present": None,
-                "state_inputs_checked": 0}
+        return {"state_preserved": None, "state_verified": False,
+                "state_lines_present": None, "state_inputs_checked": 0,
+                "vm_state_preserved": None}
     preserve = task.get("must_preserve_lines") or []
     lines_present = all(line in code for line in preserve) \
         if preserve else None
-    ok = _state_matches(first_run.get("variables") or {}, spec)
-    if first_run.get("vm_trapped") is None:
-        ok = ok and _state_matches(first_run.get("vm_variables") or {},
-                                   spec)
+
+    def _both(run, expected):
+        interp = _state_matches(run.get("variables") or {}, expected)
+        vm = bool(run.get("vm_trapped") is None
+                  and _state_matches(run.get("vm_variables") or {},
+                                     expected))
+        return interp, vm
+
+    interp_ok, vm_ok = _both(first_run, spec)
+    ok = interp_ok and vm_ok
     checked = 1
+    complete = True
     if ok:
         for variant in (1, 2):
-            substituted = _substitute_inputs(code, spec, variant)
-            if substituted is None:
+            provided = _bench_inputs(code, spec, variant)
+            if provided is None:
+                complete = False
                 break
-            variant_code, variant_spec = substituted
+            variant_code, variant_spec = provided
             run = run_constrained(variant_code)
-            if not run["run"] or not _state_matches(
-                    run.get("variables") or {}, variant_spec):
-                ok = False
-                checked += 1
-                break
             checked += 1
-    return {"state_preserved": ok,
+            if not run["run"]:
+                ok = False
+                vm_ok = False
+                break
+            interp_ok, variant_vm_ok = _both(run, variant_spec)
+            vm_ok = vm_ok and variant_vm_ok
+            if not (interp_ok and variant_vm_ok):
+                ok = False
+                break
+    if ok and not complete:
+        # Couverture insuffisante : non vérifié, pas préservé.
+        return {"state_preserved": None, "state_verified": False,
+                "state_lines_present": lines_present,
+                "state_inputs_checked": checked,
+                "vm_state_preserved": None}
+    return {"state_preserved": ok, "state_verified": True,
             "state_lines_present": lines_present,
-            "state_inputs_checked": checked}
+            "state_inputs_checked": checked,
+            "vm_state_preserved": vm_ok}
 
 
 # ---------------------------------------------------------------------------
@@ -283,7 +327,9 @@ def score_response(task: dict, response: str,
         "has_code": False, "v7_header": False, "parse": False,
         "allowlisted": False, "constrained": True, "run": False,
         "vm_agree": False, "output_match": False,
-        "state_preserved": None, "state_lines_present": None,
+        "vm_output_match": False, "vm_faithful": False,
+        "state_preserved": None, "state_verified": False,
+        "vm_state_preserved": None, "state_lines_present": None,
         "state_inputs_checked": 0,
         "repair_passed": None, "diagnostic_check": None,
         "diagnostic_verified": False, "fully_verified": False,
@@ -298,7 +344,13 @@ def score_response(task: dict, response: str,
     result["has_code"] = True
     result["v7_header"] = True  # _extract a validé @UVI (+ INDENT optionnel)
 
-    run = run_constrained(code)
+    # Entrées d'état fournies par le banc dès l'exécution principale
+    # (variante 0 = valeurs de la tâche) quand c'est possible sans
+    # casser la structure ; sinon le code candidat est noté tel quel
+    # et la conservation ressortira non vérifiée.
+    spec = _preserve_spec(task)
+    provided = _bench_inputs(code, spec, 0) if spec else None
+    run = run_constrained(provided[0] if provided else code)
     result["parse"] = bool(run["parse"])
     result["allowlisted"] = bool(run["allowlisted"])
     result["run"] = bool(run["run"])
@@ -307,6 +359,12 @@ def score_response(task: dict, response: str,
     result["output_match"] = bool(
         run["run"]
         and output_digest(run["output"]) == task["expected_output_sha256"])
+    # Verdict de fidélité VM : sa propre trace, terminée sans trap.
+    # L'état VM est ajouté après le contrôle de conservation.
+    result["vm_output_match"] = bool(
+        run["vm_trapped"] is None
+        and output_digest(run["vm_output"])
+        == task["expected_output_sha256"])
     if run["error"]:
         result["error"] = str(run["error"])[:200]
     elif run["diagnostics"]:
@@ -316,9 +374,15 @@ def score_response(task: dict, response: str,
         result.update(_check_state(task, code, run))
     elif _preserve_spec(task):
         result["state_preserved"] = False
+        result["state_verified"] = True
+        result["vm_state_preserved"] = False
+    result["vm_faithful"] = bool(
+        result["vm_output_match"]
+        and result["vm_state_preserved"] is not False)
 
     code_ok = bool(result["parse"] and result["allowlisted"]
                    and result["run"] and result["output_match"]
+                   and result["vm_faithful"]
                    and result["state_preserved"] is not False)
     if task["category"] == "diagnostics":
         result["repair_passed"] = code_ok
@@ -333,6 +397,7 @@ def score_response(task: dict, response: str,
     result["passed"] = code_ok and result["diagnostic_check"] is not False
     result["fully_verified"] = bool(
         result["passed"]
+        and (not _preserve_spec(task) or result["state_verified"])
         and (task["category"] != "diagnostics"
              or result["diagnostic_verified"]))
     return result
@@ -381,16 +446,20 @@ def run_eval(backend, tasks: List[dict],
         bucket = by_category.setdefault(r["category"], {
             "total": 0, "passed": 0, "fully_verified": 0, "parse": 0,
             "allowlisted": 0, "run": 0, "output_match": 0,
-            "vm_agree": 0, "state_checked": 0, "state_preserved": 0,
+            "vm_agree": 0, "vm_faithful": 0,
+            "state_checked": 0, "state_preserved": 0,
+            "state_unverified": 0,
             "repair_passed": 0, "diagnostic_checked": 0,
             "diagnostic_passed": 0, "diagnostic_unverified": 0})
         bucket["total"] += 1
         for key in ("passed", "fully_verified", "parse", "allowlisted",
-                    "run", "output_match", "vm_agree"):
+                    "run", "output_match", "vm_agree", "vm_faithful"):
             bucket[key] += 1 if r[key] else 0
         if r["state_preserved"] is not None:
             bucket["state_checked"] += 1
             bucket["state_preserved"] += 1 if r["state_preserved"] else 0
+        elif r["state_inputs_checked"]:
+            bucket["state_unverified"] += 1
         if r["category"] == "diagnostics":
             bucket["repair_passed"] += 1 if r["repair_passed"] else 0
             if r["diagnostic_verified"]:
@@ -425,14 +494,17 @@ def format_report(report: dict) -> str:
     for cat in sorted(report["by_category"]):
         b = report["by_category"][cat]
         lines.append("  %-24s %3d/%3d  (%.1f %%)  parse=%d run=%d "
-                     "sortie=%d parité_VM=%d"
+                     "sortie=%d parité_VM=%d fidélité_VM=%d"
                      % (cat, b["passed"], b["total"],
                         100 * b["pass_rate"], b["parse"], b["run"],
-                        b["output_match"], b["vm_agree"]))
-        if b.get("state_checked"):
+                        b["output_match"], b["vm_agree"],
+                        b.get("vm_faithful", 0)))
+        if b.get("state_checked") or b.get("state_unverified"):
             lines.append("      conservation d'état (valeurs+types, "
-                         "entrées multiples) : %d/%d"
-                         % (b["state_preserved"], b["state_checked"]))
+                         "entrées du banc, interpréteur+VM) : %d/%d "
+                         "vérifiées, %d non vérifiées"
+                         % (b["state_preserved"], b["state_checked"],
+                            b.get("state_unverified", 0)))
         if cat == "diagnostics":
             lines.append("      réparation : %d/%d ; diagnostic "
                          "(type+ligne) : %d/%d vérifiés, %d non vérifiés"

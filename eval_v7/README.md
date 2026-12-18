@@ -24,11 +24,18 @@
   - `state_conservation` : 40 — état d'entrée fourni, seule la
     modification demandée est permise. La conservation est une
     métrique séparée : valeurs **et types** des variables à
-    préserver comparés en fin d'exécution (tree-walker et VM), et
-    programme ré-exécuté sur deux autres entrées distinctes
-    (valeurs initiales perturbées) dont l'état final doit suivre
-    l'entrée — la seule présence des lignes initiales dans le texte
-    ne suffit pas et n'est rapportée qu'à titre d'information ;
+    préserver comparés en fin d'exécution (tree-walker et VM, à
+    chaque entrée). Le banc fournit lui-même les entrées : valeurs
+    de la tâche pour l'exécution principale, puis deux entrées
+    perturbées injectées après l'en-tête à la place de
+    l'initialisation de premier niveau du candidat — l'état final
+    doit suivre l'entrée, restaurer une constante échoue. Si les
+    trois entrées ne peuvent pas être fournies (initialisation
+    seulement dans un bloc), la conservation est rapportée **non
+    vérifiée** (`state_preserved` null, `fully_verified` faux),
+    jamais comme préservée. La seule présence des lignes initiales
+    dans le texte ne suffit pas et n'est rapportée qu'à titre
+    d'information ;
   - `ordered_traces` : 40 — l'ordre exact des affichages est le
     critère (boucles imbriquées, étiquettes de seuil, appels
     séquentiels, compte à rebours) ;
@@ -48,9 +55,12 @@
   indépendamment en Python. Pour les diagnostics, le code cassé produit
   bien le type et la ligne de diagnostic attendus dans le moteur.
   Cette parité VM/interpréteur des *références* reste vérifiée côté
-  générateur, séparément de la notation des sorties de modèle, où la
-  parité est une métrique rapportée à part et ne conditionne pas la
-  réussite du modèle.
+  générateur. Côté notation des sorties de modèle, la parité
+  (`vm_agree`) reste une métrique rapportée à part, mais le verdict
+  de fidélité VM (`vm_faithful`) conditionne la réussite : VM
+  terminée sans trap, sa propre trace conforme à l'empreinte
+  attendue et état final VM conforme à chaque entrée. Un
+  interpréteur vert avec une VM divergente ne passe pas.
 - **Exécution contrainte des sorties de modèle** : le code candidat
   n'est jamais exécuté dans le processus du harnais. Une allowlist
   AST (nœuds purs uniquement : affectation, affichage, conditions,
@@ -97,8 +107,10 @@
   comparée par empreinte ; le critère diagnostic (type + ligne) n'est
   vérifié que si le fichier privé des réponses est fourni
   (`--answers`), sinon il est rapporté comme non vérifié et distingué
-  de la réparation dans le rapport. La conservation d'état et la
-  parité VM sont des métriques séparées.
+  de la réparation dans le rapport. La conservation d'état est une
+  métrique séparée (avec son état vérifié/non vérifié), la parité
+  VM est rapportée à part et la fidélité VM conditionne la
+  réussite.
   Exemple : `python -m eval_v7.harness --tasks
   eval_v7/tasks_public.jsonl --backend stub`.
 - `constrained.py` — allowlist AST et exécution du code candidat en

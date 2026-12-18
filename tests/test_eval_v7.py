@@ -246,3 +246,61 @@ def test_readme_documents_hash_commitments_and_confirmation_set():
         readme = handle.read()
     assert "engagements, pas un secret" in readme
     assert "confirmation" in readme and "privé" in readme
+
+
+# Revue Ylan (issue #1, 18 déc.) : fidélité VM + couverture d'état.
+def test_vm_fidelity_required_even_when_interpreter_green(monkeypatch):
+    import eval_v7.harness as harness
+    task = _task("write_fix_complete", ["3"])
+    real = harness.run_constrained
+
+    def vm_diverges(code, **kwargs):
+        run = dict(real(code, **kwargs))
+        run["vm_output"] = ["autre"]
+        run["vm_trapped"] = "trap simulé"
+        return run
+
+    monkeypatch.setattr(harness, "run_constrained", vm_diverges)
+    scored = score_response(task, "@UVI\nx = 1 + 2\n! x\n")
+    assert scored["run"] is True and scored["output_match"] is True
+    assert scored["vm_agree"] is False
+    assert scored["vm_output_match"] is False
+    assert scored["vm_faithful"] is False
+    assert scored["passed"] is False
+
+
+def test_state_bench_provides_inputs_and_vm_checked_each_input():
+    task = _task("state_conservation", ["alpha=15 beta=47 gamma=15"],
+                 preserve=["beta = 47", "gamma = 15"],
+                 context="@UVI\nalpha = 10\nbeta = 47\ngamma = 15\n")
+    # Le candidat ne réécrit pas les entrées : le banc les fournit.
+    no_init = ("@UVI\nalpha = 10\n"
+               "alpha = alpha + 5\n"
+               '! "alpha={alpha} beta={beta} gamma={gamma}"\n')
+    scored = score_response(task, no_init)
+    assert scored["state_preserved"] is True, scored
+    assert scored["state_verified"] is True
+    assert scored["vm_state_preserved"] is True
+    assert scored["state_inputs_checked"] == 3
+    assert scored["vm_faithful"] is True and scored["passed"] is True
+    assert scored["fully_verified"] is True
+
+
+def test_state_insufficient_coverage_is_unverified_not_preserved():
+    task = _task("state_conservation", ["alpha=15 beta=47 gamma=15"],
+                 preserve=["beta = 47", "gamma = 15"],
+                 context="@UVI\nalpha = 10\nbeta = 47\ngamma = 15\n")
+    # Initialisation seulement dans un bloc : le banc ne peut pas
+    # fournir ses entrées sans casser la structure.
+    in_block = ("@UVI\nalpha = 10\n"
+                "~ alpha > 0 ->\n"
+                "    beta = 47\n"
+                "    gamma = 15\n"
+                "alpha = alpha + 5\n"
+                '! "alpha={alpha} beta={beta} gamma={gamma}"\n')
+    scored = score_response(task, in_block)
+    assert scored["output_match"] is True, scored
+    assert scored["state_preserved"] is None
+    assert scored["state_verified"] is False
+    assert scored["state_inputs_checked"] == 1
+    assert scored["fully_verified"] is False
