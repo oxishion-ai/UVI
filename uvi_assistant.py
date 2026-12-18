@@ -109,11 +109,13 @@ class EditProposal:
     def diff(self) -> str:
         """Diff unifie base -> propose, pret a afficher pour relecture.
 
-        Jamais vide pour une proposition non triviale : `splitlines()`
-        rend invisible une difference limitee au saut de ligne final
-        (base sans \\n final, propose avec, ou l'inverse). Dans ce cas
-        on l'affiche explicitement, sinon l'utilisateur confirmerait
-        un apercu vide pendant que l'application modifie le tampon."""
+        Jamais vide pour une proposition non triviale, et jamais
+        incomplet : `splitlines()` rend invisible une difference de
+        saut de ligne final (base sans \\n final, propose avec, ou
+        l'inverse), y compris quand un vrai changement de code existe
+        a cote. On l'annonce donc explicitement dans les deux cas,
+        sinon l'utilisateur confirmerait un apercu qui ne montre pas
+        tout ce que l'application modifie dans le tampon."""
         diff = "\n".join(difflib.unified_diff(
             self.base_text.splitlines(),
             self.proposed_text.splitlines(),
@@ -121,14 +123,14 @@ class EditProposal:
             tofile=self.filename + " (proposition Shion)",
             lineterm="",
         ))
-        if diff or self.is_noop:
+        base_nl = self.base_text.endswith("\n")
+        propose_nl = self.proposed_text.endswith("\n")
+        if base_nl == propose_nl:
             return diff
-        if self.proposed_text == self.base_text + "\n":
-            marqueur = "+ (saut de ligne final ajoute)"
-        elif self.base_text == self.proposed_text + "\n":
-            marqueur = "- (saut de ligne final retire)"
-        else:
-            marqueur = "+ (difference limitee au saut de ligne final)"
+        marqueur = ("+ (saut de ligne final ajoute)" if propose_nl
+                    else "- (saut de ligne final retire)")
+        if diff:
+            return diff + "\n" + marqueur
         return "\n".join([
             "--- " + self.filename + " (actuel)",
             "+++ " + self.filename + " (proposition Shion)",

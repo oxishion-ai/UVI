@@ -253,3 +253,51 @@ def test_trailing_newline_only_diff_is_explicit_never_empty():
         proposed_text=BASE.rstrip("\n"), base_sha256=A._sha256(BASE))
     assert "saut de ligne final retire" in retire.diff
     assert retire.changed_lines == 1
+
+
+# 8. Cas mixte (revue PR #2, Ylan, review 6410020337) ----------------------
+# Changement de code reel + difference de saut de ligne final : le diff
+# de code existait, donc l'ancien code ignorait le marqueur et l'apercu
+# n'annoncait pas le saut final ajoute/retire par l'application.
+
+def test_mixed_code_change_and_final_newline_added_is_announced():
+    base_sans_nl = BASE.rstrip("\n")
+    proposal = A.make_proposal("main.uvi", base_sans_nl, RESPONSE)
+    assert proposal is not None
+    assert "-x = 1" in proposal.diff
+    assert "+x = 2" in proposal.diff
+    assert "+ (saut de ligne final ajoute)" in proposal.diff
+    assert "+ (saut de ligne final ajoute)" in A.proposal_preview_text(proposal)
+    # 2 lignes de code + le saut final compte comme changement.
+    assert proposal.changed_lines == 3
+    applique = A.apply_proposal(proposal, base_sans_nl, approved=True)
+    assert applique == proposal.proposed_text
+    assert applique.endswith("\n") and not base_sans_nl.endswith("\n")
+
+
+def test_mixed_code_change_and_final_newline_removed_is_announced():
+    propose_sans_nl = BASE.replace("x = 1", "x = 2").rstrip("\n")
+    proposal = A.EditProposal(
+        filename="main.uvi", base_text=BASE,
+        proposed_text=propose_sans_nl, base_sha256=A._sha256(BASE))
+    assert "-x = 1" in proposal.diff
+    assert "+x = 2" in proposal.diff
+    assert "- (saut de ligne final retire)" in proposal.diff
+    assert "- (saut de ligne final retire)" in A.proposal_preview_text(proposal)
+    assert proposal.changed_lines == 3
+    applique = A.apply_proposal(proposal, BASE, approved=True)
+    assert applique == propose_sans_nl
+    assert not applique.endswith("\n") and BASE.endswith("\n")
+
+
+def test_code_change_without_final_newline_difference_unchanged():
+    # Meme presence de saut final des deux cotes : aucun marqueur,
+    # diff et compteur exactement comme avant le correctif.
+    for base, propose in ((BASE, BASE.replace("x = 1", "x = 2")),
+                          (BASE.rstrip("\n"),
+                           BASE.replace("x = 1", "x = 2").rstrip("\n"))):
+        proposal = A.EditProposal(
+            filename="main.uvi", base_text=base, proposed_text=propose,
+            base_sha256=A._sha256(base))
+        assert "saut de ligne final" not in proposal.diff
+        assert proposal.changed_lines == 2
