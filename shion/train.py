@@ -406,7 +406,8 @@ def _completion_lengths(mask_all) -> np.ndarray:
 
 def iter_completion_batches(examples, steps: int,
                             rng: np.random.Generator, batch_size: int,
-                            length_bucket: bool = False
+                            length_bucket: bool = False,
+                            epoch_sampling: bool = False
                             ) -> Iterator[Tuple[np.ndarray, np.ndarray,
                                                 np.ndarray]]:
     """`steps` lots d'enregistrements tirés uniformément AVEC remise
@@ -428,6 +429,50 @@ def iter_completion_batches(examples, steps: int,
     n = len(ids_all)
     if n == 0:
         raise ValueError("iter_completion_batches : aucun exemple.")
+    if epoch_sampling:
+        # Époques complètes SANS remise (priorité Axel 18 déc. : voir
+        # tout le dataset, exemples contrastifs inclus, plusieurs fois,
+        # au lieu d'un tirage avec remise qui s'arrête à mi-parcours).
+        # Chaque époque = permutation de tous les enregistrements ;
+        # bucketing par longueur dans des pools de la permutation pour
+        # garder des lots homogènes sans casser la couverture exacte.
+        lengths = _completion_lengths(mask_all)
+        produced = 0
+        while produced < steps:
+            perm = rng.permutation(n)
+            if length_bucket:
+                chunks = []
+                pool_size = batch_size * 32
+                for start in range(0, n, pool_size):
+                    pool = perm[start:start + pool_size]
+                    pool = pool[np.argsort(lengths[pool], kind="stable")]
+                    chunks.extend(pool[i:i + batch_size]
+                                  for i in range(0, len(pool), batch_size))
+                order = rng.permutation(len(chunks))
+                epoch_chunks = [chunks[int(i)] for i in order]
+            else:
+                epoch_chunks = [perm[i:i + batch_size]
+                                for i in range(0, n, batch_size)]
+            for idx in epoch_chunks:
+                if produced >= steps:
+                    break
+                if length_bucket:
+                    width = int(lengths[idx].max())
+                    if batch_size == 1:
+                        i = int(idx[0])
+                        yield ids_all[i, :width], targets_all[i, :width], \
+                            mask_all[i, :width]
+                    else:
+                        yield (ids_all[idx, :width],
+                               targets_all[idx, :width],
+                               mask_all[idx, :width])
+                elif batch_size == 1:
+                    i = int(idx[0])
+                    yield ids_all[i], targets_all[i], mask_all[i]
+                else:
+                    yield ids_all[idx], targets_all[idx], mask_all[idx]
+                produced += 1
+        return
     if not length_bucket:
         for _ in range(steps):
             idx = rng.integers(0, n, size=batch_size)
@@ -659,6 +704,7 @@ def train(
     val_dataset_jsonl: Optional[str] = None,
     completion_only: bool = False,
     completion_length_bucket: bool = False,
+    completion_epoch_sampling: bool = False,
     regenerate_dataset: bool = False,
     dataset_seed: int = 20261220,
     eval_tasks_path: Optional[str] = None,
@@ -869,7 +915,8 @@ def train(
     if completion_only:
         lots = iter_completion_batches(
             train_examples, steps, rng, batch_size,
-            length_bucket=completion_length_bucket)
+            length_bucket=completion_length_bucket,
+            epoch_sampling=completion_epoch_sampling)
     elif batch_size == 1:
         lots = ((ids, targets, None) for ids, targets in
                 iter_microbatches(train_ids, seq_len, steps, rng))

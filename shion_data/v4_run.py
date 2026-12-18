@@ -1,0 +1,1384 @@
+"""Run Micro Track B « v4 » : données combinées v3 + v4, completion-only.
+
+Adaptation de ``shion_data/conditioning_run.py`` (PR #8) pour le lot v4.
+Protocole honnête, inchangé dans ses règles :
+
+  1. datasets synthétiques v3 (24 000 par défaut) et v4 (18 000 par
+     défaut) régénérés de façon déterministe, chacun disjoints de
+     l'évaluation par empreintes (consigne ET trace attendue) ;
+  2. doublons de consigne entre v3 et v4 retirés par groupe entier
+     (côté v4), splits train/val GROUP-AWARE par version (les groupes
+     contrastifs ne sont jamais séparés), puis combinaison et mélange
+     déterministe par groupe entier. Les identifiants de groupe sont
+     préfixés par la version (``v3:cg-…`` / ``v4:cg-…``) : les deux
+     générateurs numérotent leurs groupes de la même façon et une
+     collision fusionnerait deux groupes sans rapport ;
+  3. entraînement completion-only, batché, bucketing par longueur,
+     reprise du checkpoint PR #8 (phase 2) par défaut ou départ de
+     zéro avec ``--fresh``, mêmes fusions BPE dans les deux cas ;
+  4. comptabilité explicite : époques (tirages avec remise, donc
+     couverture unique attendue rapportée), enregistrements vus,
+     jetons supervisés exacts par époque (encodage BPE réel) et vus
+     (résumé du trainer) ;
+  5. sweep de décodage sur validation synthétique held-out UNIQUEMENT
+     (stratifié version × catégorie, jamais sur l'évaluation) ;
+  6. évaluation stratifiée 40 tâches (8 par catégorie) : score BRUT
+     (parse / run / ``vm_faithful`` par catégorie) et score SYSTÈME
+     (une réparation après échec de parsing) rapportés séparément,
+     jamais fusionnés, plus taxonomie d'échecs comparée à PR #8.
+Corpus historique jamais lu/entraîné ; éval jamais entraînée ni
+utilisée pour choisir le décodage. Aucun checkpoint commité.
+Shion reste désactivé par défaut.
+
+Exemple (run complet par défaut, reprise PR #8, 1 époque) :
+
+    ~/.cache/venv-track-b/bin/python -u -m shion_data.v4_run \
+        --out ~/workspace/runs/track-b-v4-micro
+
+Voir ``--help`` pour toutes les options. Les imports lourds (NumPy,
+moteur, générateurs) sont paresseux : ce module s'importe en
+bibliothèque standard seule, ce qui rend ses fonctions de
+comptabilité/split testables sur de faux enregistrements.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import math
+import os
+import random
+import sys
+import time
+from collections import Counter, OrderedDict
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO_ROOT = os.path.dirname(HERE)
+
+DEFAULT_V3_COUNT = 24000
+DEFAULT_V4_COUNT = 18000
+DEFAULT_MERGES = os.path.join(HERE, "data", "bpe_merges_synthetic.json")
+DEFAULT_RESUME = os.path.expanduser(
+    "~/workspace/runs/track-b-conditioning-micro-phase2/"
+    "training_state.npz")
+DEFAULT_OUT = os.path.expanduser("~/workspace/runs/track-b-v4-micro")
+DEFAULT_EVAL_HARNESS_DIR = os.path.join(
+    os.path.dirname(REPO_ROOT), "UVI-eval-v7")
+DEFAULT_EVAL_TASKS = os.path.join(
+    DEFAULT_EVAL_HARNESS_DIR, "eval_v7", "tasks_public.jsonl")
+DEFAULT_EVAL_ANSWERS = os.path.expanduser(
+    "~/workspace/repos/UVI-eval-v7-answers-private.jsonl")
+
+# Mêmes prompts que PR #8 (conditioning_run.SAMPLE_PROMPTS), pour que
+# les échantillons verbatim soient comparables d'un run à l'autre.
+SAMPLE_PROMPTS = [
+    "Écris un programme UVI qui affiche les nombres pairs de 1 à 10.",
+    "Écris un programme UVI qui compte de 1 à 5 dans `compteur`, "
+    "puis affiche `compteur`.",
+    "Écris un programme UVI avec une fonction `TriplerSignal` qui "
+    "multiplie son argument par 3. Appelle-la avec 14, puis avec 9, "
+    "en affichant chaque résultat.",
+    "Voici l'état d'entrée, à conserver tel quel au début du "
+    "programme :\n```uvi\n@UVI\n@SYNTAX INDENT\nscore = 41\n"
+    "vies = 3\nnom = \"Nora\"\n```\nAjoute 6 à `score` uniquement, "
+    "puis affiche exactement `nom=<nom> score=<score> vies=<vies>`. "
+    "Réponds avec le programme complet en grammaire indentée v7 "
+    "(en-tête `@UVI` / `@SYNTAX INDENT`, blocs indentés de quatre "
+    "espaces) dans un bloc ```uvi.",
+    "Écris un programme UVI qui affiche la somme des multiples de 3 "
+    "strictement inférieurs à 30.",
+]
+
+# Référence PR #8 (conditioning, phase 2, éval stratifiée 40, brut) :
+# voir shion_data/MICRO_CONDITIONING_RUN.md. Les réparations système
+# par catégorie sont déduites des échecs de parsing brut (la réparation
+# ne se déclenche que sur échec de parsing) : 5 au total.
+PR8_BASELINE = {
+    "label": "PR #8 conditioning phase 2 (v3 seul, 2 x 1500 micro-lots)",
+    "subset_n": 40,
+    "raw": {"parse": 35, "run": 30, "vm_faithful": 0},
+    "system_repair": {"parse": 40, "vm_faithful": 0,
+                      "repair_attempts": 5},
+    "by_category": {
+        "composed_instructions": {"n": 8, "parse": 8, "run": 8,
+                                  "vm_faithful": 0,
+                                  "system_parse": 8,
+                                  "repair_attempts": 0},
+        "diagnostics": {"n": 8, "parse": 6, "run": 5,
+                        "vm_faithful": 0, "system_parse": 8,
+                        "repair_attempts": 2},
+        "ordered_traces": {"n": 8, "parse": 8, "run": 7,
+                           "vm_faithful": 0, "system_parse": 8,
+                           "repair_attempts": 0},
+        "state_conservation": {"n": 8, "parse": 8, "run": 6,
+                               "vm_faithful": 0, "system_parse": 8,
+                               "repair_attempts": 0},
+        "write_fix_complete": {"n": 8, "parse": 5, "run": 4,
+                               "vm_faithful": 0, "system_parse": 8,
+                               "repair_attempts": 3},
+    },
+}
+
+
+# ---------------------------------------------------------------------------
+# Petits utilitaires fichiers / comptages
+# ---------------------------------------------------------------------------
+
+def _sha256_file(path: str) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _write_jsonl(records: Sequence[dict], path: str) -> str:
+    with open(path, "w", encoding="utf-8") as handle:
+        for record in records:
+            handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+    return _sha256_file(path)
+
+
+def _write_json(payload: dict, path: str) -> None:
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(payload, handle, ensure_ascii=False, indent=2)
+        handle.write("\n")
+
+
+def counts_by(records: Sequence[dict], *fields: str) -> Dict[str, int]:
+    """Comptes déterministes (clés triées) par champ(s), ex.
+    ``counts_by(records, "dataset_version", "category")``."""
+    counter = Counter(
+        "/".join(str(record.get(field) or "?") for field in fields)
+        for record in records)
+    return {key: counter[key] for key in sorted(counter)}
+
+
+# ---------------------------------------------------------------------------
+# Combinaison v3 + v4 : namespace des groupes, dédup croisée, mélange
+# ---------------------------------------------------------------------------
+
+def namespace_records(records: Sequence[dict],
+                      version: str) -> List[dict]:
+    """Copies des enregistrements étiquetées ``dataset_version`` et
+    dont le ``contrast_group`` est préfixé par la version.
+
+    Sans ce préfixe, ``cg-000001`` v3 et ``cg-000001`` v4 seraient
+    lus comme UN groupe par tout split/contrôle ultérieur. L'id
+    d'origine est conservé dans ``contrast_group_original``."""
+    out = []
+    for record in records:
+        copied = dict(record)
+        copied["dataset_version"] = version
+        group = record.get("contrast_group")
+        if group:
+            copied["contrast_group_original"] = group
+            if not str(group).startswith(version + ":"):
+                copied["contrast_group"] = "%s:%s" % (version, group)
+        out.append(copied)
+    return out
+
+
+def group_key(record: dict) -> str:
+    """Clé de groupe atomique : groupe contrastif, sinon l'id seul."""
+    return str(record.get("contrast_group") or record.get("id")
+               or id(record))
+
+
+def group_units(records: Sequence[dict]) -> List[List[dict]]:
+    """Regroupe les enregistrements par groupe atomique, dans l'ordre
+    de première apparition (les variantes restent voisines)."""
+    units: "OrderedDict[str, List[dict]]" = OrderedDict()
+    for record in records:
+        units.setdefault(group_key(record), []).append(record)
+    return list(units.values())
+
+
+def deterministic_group_shuffle(records: Sequence[dict],
+                                seed: int) -> List[dict]:
+    """Mélange déterministe par groupe entier : l'ordre des groupes
+    change, jamais leur composition ni l'ordre interne des variantes."""
+    units = group_units(records)
+    random.Random(seed).shuffle(units)
+    return [record for unit in units for record in unit]
+
+
+def drop_cross_version_prompt_duplicates(
+        reference: Sequence[dict],
+        candidates: Sequence[dict]) -> Tuple[List[dict], dict]:
+    """Retire des ``candidates`` (v4) tout GROUPE dont une consigne
+    (``prompt_sha256``) existe déjà dans ``reference`` (v3).
+
+    Groupe entier, jamais une variante seule : une paire contrastive
+    cassée enseignerait le contraire du conditionnement. Les
+    enregistrements sans empreinte sont gardés et comptés à part.
+    Retourne (gardés, statistiques)."""
+    reference_prompts = {r["prompt_sha256"] for r in reference
+                         if r.get("prompt_sha256")}
+    kept: List[dict] = []
+    dropped_records = 0
+    dropped_groups = 0
+    missing_hash = 0
+    for unit in group_units(candidates):
+        hashes = [r.get("prompt_sha256") for r in unit]
+        missing_hash += sum(1 for h in hashes if not h)
+        if any(h in reference_prompts for h in hashes if h):
+            dropped_records += len(unit)
+            dropped_groups += 1
+            continue
+        kept.extend(unit)
+    stats = {
+        "reference_prompt_hashes": len(reference_prompts),
+        "candidate_records": len(candidates),
+        "kept_records": len(kept),
+        "dropped_records": dropped_records,
+        "dropped_groups": dropped_groups,
+        "records_without_prompt_hash": missing_hash,
+    }
+    return kept, stats
+
+
+def combine_splits(v3_train: Sequence[dict], v3_val: Sequence[dict],
+                   v4_train: Sequence[dict], v4_val: Sequence[dict],
+                   seed: int = 0) -> Tuple[List[dict], List[dict]]:
+    """Combine les splits déjà group-aware de chaque version.
+
+    Les splits sont faits PAR VERSION (chaque générateur garde ses
+    groupes entiers et sa proportion de validation), puis les trains
+    sont combinés et mélangés par groupe entier (graine ``seed``),
+    les vals de même (graine ``seed + 1``). Aucun enregistrement ne
+    change de côté lors de la combinaison."""
+    train = deterministic_group_shuffle(
+        namespace_records(v3_train, "v3")
+        + namespace_records(v4_train, "v4"), seed)
+    val = deterministic_group_shuffle(
+        namespace_records(v3_val, "v3")
+        + namespace_records(v4_val, "v4"), seed + 1)
+    return train, val
+
+
+def assert_groups_intact(train: Sequence[dict],
+                         val: Sequence[dict]) -> None:
+    """Lève si un groupe contrastif (namespacé) chevauche train/val
+    ou si un id apparaît des deux côtés."""
+    train_groups = {r["contrast_group"] for r in train
+                    if r.get("contrast_group")}
+    val_groups = {r["contrast_group"] for r in val
+                  if r.get("contrast_group")}
+    overlap = train_groups & val_groups
+    if overlap:
+        raise ValueError(
+            "groupes contrastifs à cheval sur train/val : %s"
+            % sorted(overlap)[:5])
+    train_ids = {r.get("id") for r in train}
+    val_ids = {r.get("id") for r in val}
+    if train_ids & val_ids:
+        raise ValueError("ids présents en train ET val : %s"
+                         % sorted(train_ids & val_ids)[:5])
+
+
+# ---------------------------------------------------------------------------
+# Comptabilité jetons / époques
+# ---------------------------------------------------------------------------
+
+def _user_assistant(record: dict) -> Tuple[str, str]:
+    user = assistant = ""
+    for message in record.get("messages", []):
+        if message.get("role") == "user":
+            user = message.get("content", "")
+        elif message.get("role") == "assistant":
+            assistant = message.get("content", "")
+    if not user or not assistant:
+        raise ValueError("enregistrement sans user/assistant : %r"
+                         % (record.get("id"),))
+    return user.strip(), assistant.strip()
+
+
+def token_accounting(records: Sequence[dict],
+                     encode_raw: Callable[[str], Sequence[int]],
+                     seq_len: int) -> dict:
+    """Jetons exacts au format completion-only du trainer.
+
+    Reproduit ``shion.train.encode_completion_example`` : prompt
+    ``[BOS] + "Q: …\\nR:"``, complétion ``" réponse\\n\\n" + [EOS]``
+    encodée séparément, perte sur la complétion seule. Un
+    enregistrement est gardé si ``len(prompt)+len(complétion)-1``
+    tient dans ``seq_len`` (jamais de troncature). Les sommes de
+    jetons portent sur les enregistrements GARDÉS ; ``max_seq_len_needed``
+    couvre aussi les écartés. ``encode_raw`` est injecté (BPE réel en
+    production, faux encodeur en test)."""
+    kept = skipped = 0
+    prompt_tokens = supervised_tokens = real_tokens = 0
+    max_needed = 0
+    by_version: Dict[str, dict] = {}
+    for record in records:
+        user, assistant = _user_assistant(record)
+        n_prompt = 1 + len(encode_raw("Q: %s\nR:" % user))  # + BOS
+        n_completion = len(encode_raw(" %s\n\n" % assistant)) + 1  # + EOS
+        needed = n_prompt + n_completion - 1
+        max_needed = max(max_needed, needed)
+        version = str(record.get("dataset_version")
+                      or record.get("generator_version") or "?")
+        bucket = by_version.setdefault(version, {
+            "records": 0, "kept": 0, "skipped_too_long": 0,
+            "supervised_tokens_kept": 0})
+        bucket["records"] += 1
+        if needed > seq_len:
+            skipped += 1
+            bucket["skipped_too_long"] += 1
+            continue
+        kept += 1
+        prompt_tokens += n_prompt
+        supervised_tokens += n_completion
+        real_tokens += needed
+        bucket["kept"] += 1
+        bucket["supervised_tokens_kept"] += n_completion
+    return {
+        "records": len(records),
+        "kept": kept,
+        "skipped_too_long": skipped,
+        "skipped_fraction": (skipped / len(records)) if records else 0.0,
+        "seq_len": seq_len,
+        "max_seq_len_needed": max_needed,
+        "prompt_tokens_kept": prompt_tokens,
+        "supervised_tokens_kept": supervised_tokens,
+        "real_tokens_kept": real_tokens,
+        "mean_supervised_tokens_per_kept_record": (
+            supervised_tokens / kept if kept else 0.0),
+        "by_version": {k: by_version[k] for k in sorted(by_version)},
+    }
+
+
+def plan_training(kept_train_records: int, batch_size: int,
+                  grad_accum: int, epochs: float, seq_len: int,
+                  supervised_tokens_per_epoch: int,
+                  steps_override: int = 0) -> dict:
+    """Plan d'entraînement : micro-lots, pas d'optimiseur, époques.
+
+    ``steps`` compte des MICRO-LOTS de ``batch_size`` enregistrements
+    (sémantique ``shion.train.train``). Sans ``steps_override``, le
+    nombre de micro-lots vise ``epochs`` passages sur les
+    enregistrements train GARDÉS (arrondi supérieur). Le trainer tire
+    les enregistrements uniformément AVEC remise : ``epochs_seen`` est
+    donc une espérance de passages, et la fraction d'enregistrements
+    uniques attendue vaut ``1 - exp(-epochs_seen)`` — rapportée pour
+    ne pas confondre « 1 époque » et « chaque exemple vu une fois ».
+    Les jetons supervisés vus attendus suivent la même espérance."""
+    if kept_train_records <= 0:
+        raise ValueError("aucun enregistrement train gardé")
+    if batch_size < 1 or grad_accum < 1:
+        raise ValueError("batch_size et grad_accum doivent être >= 1")
+    if steps_override > 0:
+        micro_steps = int(steps_override)
+        source = "steps_override"
+    else:
+        if epochs <= 0:
+            raise ValueError("epochs doit être > 0 (ou --steps > 0)")
+        micro_steps = int(math.ceil(
+            epochs * kept_train_records / batch_size))
+        source = "epochs"
+    records_seen = micro_steps * batch_size
+    epochs_seen = records_seen / kept_train_records
+    return {
+        "source": source,
+        "requested_epochs": epochs,
+        "kept_train_records": kept_train_records,
+        "batch_size": batch_size,
+        "grad_accum": grad_accum,
+        "effective_batch_records": batch_size * grad_accum,
+        "micro_steps": micro_steps,
+        "optimizer_steps": -(-micro_steps // grad_accum),
+        "records_seen": records_seen,
+        "epochs_seen": epochs_seen,
+        "expected_unique_records": kept_train_records
+        * (1.0 - math.exp(-epochs_seen)),
+        "expected_unique_fraction": 1.0 - math.exp(-epochs_seen),
+        "supervised_tokens_per_epoch": supervised_tokens_per_epoch,
+        "supervised_tokens_seen_expected": int(round(
+            epochs_seen * supervised_tokens_per_epoch)),
+        "padded_positions_max": records_seen * seq_len,
+        "sampling": "uniform with replacement (trainer), "
+                    "length-bucketed batches",
+    }
+
+
+def actual_accounting(summary: dict, plan: dict) -> dict:
+    """Réconcilie le résumé du trainer avec le plan.
+
+    Clés du résumé (``shion.train.train``) : ``jetons_supervises_vus``
+    (réel), ``jetons_supervises_train`` (par époque gardée),
+    ``jetons_vus`` (positions réelles traitées, bucketing inclus),
+    ``enregistrements_ignores_*``. Les valeurs absentes restent None,
+    jamais inventées."""
+    def _num(key):
+        value = summary.get(key)
+        return None if value is None else float(value)
+
+    supervised_seen = _num("jetons_supervises_vus")
+    expected = plan.get("supervised_tokens_seen_expected")
+    return {
+        "records_seen_planned": plan.get("records_seen"),
+        "epochs_seen_planned": plan.get("epochs_seen"),
+        "optimizer_steps_planned": plan.get("optimizer_steps"),
+        "supervised_tokens_seen_expected": expected,
+        "supervised_tokens_seen_actual": supervised_seen,
+        "supervised_tokens_seen_ratio_actual_over_expected": (
+            supervised_seen / expected
+            if supervised_seen is not None and expected else None),
+        "supervised_tokens_train_per_epoch_actual": _num(
+            "jetons_supervises_train"),
+        "positions_seen_actual": _num("jetons_vus"),
+        "records_ignored_train": _num("enregistrements_ignores_train"),
+        "records_ignored_val": _num(
+            "enregistrements_ignores_validation"),
+        "train_loss_initial": _num("perte_initiale"),
+        "train_loss_final": _num("perte_finale"),
+        "val_loss_initial": _num("perte_validation_initiale"),
+        "val_loss_final": _num("perte_validation_finale"),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Sélection sweep (validation synthétique) et éval stratifiée
+# ---------------------------------------------------------------------------
+
+def _evenly_spaced(group: Sequence, k: int) -> list:
+    """k éléments régulièrement espacés (même méthode que PR #8 pour
+    le sous-ensemble d'éval : comparable d'un run à l'autre)."""
+    if k <= 0 or not group:
+        return []
+    k = min(k, len(group))
+    if k == 1:
+        return [group[0]]
+    idx = sorted({round(i * (len(group) - 1) / (k - 1))
+                  for i in range(k)})
+    return [group[i] for i in idx]
+
+
+def select_sweep_examples(val_records: Sequence[dict],
+                          count: int) -> List[dict]:
+    """Échantillon de validation synthétique stratifié
+    (version × catégorie), allocation proportionnelle au plus fort
+    reste, choix régulièrement espacé dans chaque strate. Déterministe
+    à ordre de ``val_records`` donné (déjà mélangé par groupe)."""
+    if count <= 0 or not val_records:
+        return []
+    strata: Dict[Tuple[str, str], List[dict]] = {}
+    for record in val_records:
+        key = (str(record.get("dataset_version") or "?"),
+               str(record.get("category") or "?"))
+        strata.setdefault(key, []).append(record)
+    total = len(val_records)
+    count = min(count, total)
+    quotas: Dict[Tuple[str, str], int] = {}
+    remainders = []
+    for key in sorted(strata):
+        exact = count * len(strata[key]) / total
+        quotas[key] = int(exact)
+        remainders.append((exact - int(exact), key))
+    leftover = count - sum(quotas.values())
+    for _frac, key in sorted(remainders, reverse=True)[:leftover]:
+        quotas[key] += 1
+    selected: List[dict] = []
+    for key in sorted(strata):
+        selected.extend(_evenly_spaced(strata[key], quotas[key]))
+    return selected[:count]
+
+
+def stratified_eval_subset(tasks: Sequence[dict],
+                           per_category: int) -> List[dict]:
+    """Sous-ensemble d'éval stratifié : ``per_category`` tâches par
+    catégorie (8 par défaut, soit 40 sur 5 catégories), régulièrement
+    espacées comme en PR #8."""
+    by_category: Dict[str, List[dict]] = {}
+    for task in tasks:
+        by_category.setdefault(str(task["category"]), []).append(task)
+    subset: List[dict] = []
+    for category in sorted(by_category):
+        subset.extend(_evenly_spaced(by_category[category],
+                                     per_category))
+    return subset
+
+
+_EVAL_KEYS = ("passed", "vm_faithful", "fully_verified", "parse",
+              "run", "output_match")
+
+
+def summarize_eval(results: Sequence[Tuple[dict, dict]]) -> dict:
+    """Agrège des (tâche, résultat harnais) : totaux + par catégorie,
+    parse / run / vm_faithful toujours séparés."""
+    by_category: Dict[str, dict] = {}
+    totals = {"n": len(results)}
+    for key in _EVAL_KEYS:
+        totals[key] = 0
+    totals["parse_valid"] = 0
+    for task, result in results:
+        entry = by_category.setdefault(
+            str(task["category"]),
+            dict({"n": 0}, **{key: 0 for key in _EVAL_KEYS}))
+        entry["n"] += 1
+        for key in _EVAL_KEYS:
+            hit = bool(result.get(key))
+            entry[key] += hit
+            totals[key] += hit
+    totals["parse_valid"] = totals["parse"]
+    totals["by_category"] = {k: by_category[k]
+                             for k in sorted(by_category)}
+    return totals
+
+
+def classify_failure(result: dict) -> str:
+    """Taxonomie mutuellement exclusive d'UN résultat d'éval.
+
+    Ordre : fidèle d'abord, puis le premier étage qui casse
+    (parse -> run -> fidélité VM malgré une exécution propre)."""
+    if result.get("vm_faithful"):
+        return "vm_faithful"
+    if not result.get("parse"):
+        return "parse_fail"
+    if not result.get("run"):
+        return "run_fail_after_parse"
+    return "run_ok_not_vm_faithful"
+
+
+def failure_taxonomy(details: Sequence[dict]) -> dict:
+    """Taxonomie brute + réparation, totale et par catégorie.
+
+    ``details`` : dicts avec ``category``, ``raw`` / ``system``
+    (résultats harnais), ``repair_attempted``. Brut et système restent
+    séparés ; la réparation est comptée pour ce qu'elle récupère
+    (parse) et ce qu'elle ne récupère pas."""
+    raw = Counter()
+    system = Counter()
+    by_category: Dict[str, dict] = {}
+    repair = {"attempted": 0, "parse_recovered": 0,
+              "still_parse_fail": 0, "system_vm_faithful_after_repair": 0}
+    for detail in details:
+        raw_bucket = classify_failure(detail["raw"])
+        system_bucket = classify_failure(detail["system"])
+        raw[raw_bucket] += 1
+        system[system_bucket] += 1
+        entry = by_category.setdefault(str(detail["category"]), {
+            "n": 0, "raw": Counter(), "repair_attempted": 0})
+        entry["n"] += 1
+        entry["raw"][raw_bucket] += 1
+        if detail.get("repair_attempted"):
+            repair["attempted"] += 1
+            entry["repair_attempted"] += 1
+            if detail["system"].get("parse"):
+                repair["parse_recovered"] += 1
+            else:
+                repair["still_parse_fail"] += 1
+            if detail["system"].get("vm_faithful"):
+                repair["system_vm_faithful_after_repair"] += 1
+    buckets = ("vm_faithful", "parse_fail", "run_fail_after_parse",
+               "run_ok_not_vm_faithful")
+    return {
+        "n": len(details),
+        "raw": {b: raw.get(b, 0) for b in buckets},
+        "system_repair": {b: system.get(b, 0) for b in buckets},
+        "repair": repair,
+        "by_category": {
+            cat: {"n": e["n"],
+                  "raw": {b: e["raw"].get(b, 0) for b in buckets},
+                  "repair_attempted": e["repair_attempted"]}
+            for cat, e in sorted(by_category.items())},
+    }
+
+
+def compare_to_pr8(eval_report: dict) -> dict:
+    """Deltas vs PR #8 (même sous-ensemble stratifié 40, même graine
+    de génération ; le réglage de décodage, choisi sur validation
+    synthétique, peut différer — le delta n'est donc pas attribuable
+    au seul modèle)."""
+    raw = eval_report.get("raw", {})
+    system = eval_report.get("system_repair", {})
+    base = PR8_BASELINE
+    per_category = {}
+    for category, base_cat in sorted(base["by_category"].items()):
+        current = raw.get("by_category", {}).get(category, {})
+        per_category[category] = {
+            "n": current.get("n", 0),
+            "parse": current.get("parse", 0),
+            "parse_delta_vs_pr8": current.get("parse", 0)
+            - base_cat["parse"],
+            "run": current.get("run", 0),
+            "run_delta_vs_pr8": current.get("run", 0) - base_cat["run"],
+            "vm_faithful": current.get("vm_faithful", 0),
+            "vm_faithful_delta_vs_pr8": current.get("vm_faithful", 0)
+            - base_cat["vm_faithful"],
+        }
+    return {
+        "baseline": base,
+        "caveat": "same stratified 40 subset and generation seed as "
+                  "PR #8; decoding settings are chosen on synthetic "
+                  "validation and may differ, so deltas are not "
+                  "attributable to the model alone",
+        "raw_parse_delta": raw.get("parse", 0) - base["raw"]["parse"],
+        "raw_run_delta": raw.get("run", 0) - base["raw"]["run"],
+        "raw_vm_faithful_delta": raw.get("vm_faithful", 0)
+        - base["raw"]["vm_faithful"],
+        "system_parse_delta": system.get("parse", 0)
+        - base["system_repair"]["parse"],
+        "system_vm_faithful_delta": system.get("vm_faithful", 0)
+        - base["system_repair"]["vm_faithful"],
+        "repair_attempts_delta": eval_report.get("repair_attempts", 0)
+        - base["system_repair"]["repair_attempts"],
+        "by_category": per_category,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Résumé markdown (depuis le rapport JSON, tolérant aux phases absentes)
+# ---------------------------------------------------------------------------
+
+def _fmt(value, digits: int = 3) -> str:
+    if value is None:
+        return "—"
+    if isinstance(value, float):
+        return ("%.*f" % (digits, value)).rstrip("0").rstrip(".") \
+            if abs(value) < 1000 else "%.0f" % value
+    return str(value)
+
+
+def render_markdown(report: dict) -> str:
+    """Résumé markdown du run : données, comptabilité, sweep, éval
+    brut/système par catégorie, taxonomie vs PR #8, échantillons
+    verbatim. Ne lit que le dict rapport (même contenu que le JSON)."""
+    lines: List[str] = []
+    cfg = report.get("config", {})
+    phases = report.get("phases", {})
+    lines.append("# Run Micro Track B v4 — v3+v4 combinés, "
+                 "completion-only")
+    lines.append("")
+    lines.append("Reprise : `%s` · fusions BPE : `%s` · sortie : `%s`"
+                 % (cfg.get("resume_resolved") or "fresh (de zéro)",
+                    cfg.get("merges"), cfg.get("out")))
+    lines.append("")
+
+    dataset = phases.get("dataset")
+    if dataset:
+        lines.append("## Données")
+        lines.append("")
+        lines.append("| Jeu | Générés | Après dédup croisée | Train | "
+                     "Val |")
+        lines.append("|---|---:|---:|---:|---:|")
+        for version in ("v3", "v4"):
+            part = dataset.get(version, {})
+            lines.append("| %s | %s | %s | %s | %s |" % (
+                version, _fmt(part.get("generated")),
+                _fmt(part.get("after_cross_dedup")),
+                _fmt(part.get("train_records")),
+                _fmt(part.get("val_records"))))
+        combined = dataset.get("combined", {})
+        lines.append("| **combiné** | | | **%s** | **%s** |"
+                     % (_fmt(combined.get("train_records")),
+                        _fmt(combined.get("val_records"))))
+        lines.append("")
+        overlap = dataset.get("eval_overlap_combined", {})
+        lines.append("Recouvrement éval (combiné) : consignes %s, "
+                     "traces attendues %s. Doublons de consigne v4 "
+                     "retirés par groupe : %s enregistrements."
+                     % (_fmt(overlap.get("prompt_overlap")),
+                        _fmt(overlap.get("expected_output_overlap")),
+                        _fmt(dataset.get("cross_dedup", {})
+                             .get("dropped_records"))))
+        lines.append("")
+
+    accounting = phases.get("accounting")
+    if accounting:
+        plan = accounting.get("plan", {})
+        actual = accounting.get("actual", {})
+        tokens = accounting.get("train_tokens", {})
+        lines.append("## Comptabilité entraînement")
+        lines.append("")
+        lines.append("- Enregistrements train gardés : %s "
+                     "(écartés > seq_len : %s, max requis %s)"
+                     % (_fmt(tokens.get("kept")),
+                        _fmt(tokens.get("skipped_too_long")),
+                        _fmt(tokens.get("max_seq_len_needed"))))
+        lines.append("- Jetons supervisés par époque : %s"
+                     % _fmt(tokens.get("supervised_tokens_kept")))
+        lines.append("- Plan : %s micro-lots batch %s × accum %s "
+                     "(lot effectif %s), %s pas d'optimiseur, "
+                     "%s enregistrements vus = %s époques "
+                     "(couverture unique attendue %s)"
+                     % (_fmt(plan.get("micro_steps")),
+                        _fmt(plan.get("batch_size")),
+                        _fmt(plan.get("grad_accum")),
+                        _fmt(plan.get("effective_batch_records")),
+                        _fmt(plan.get("optimizer_steps")),
+                        _fmt(plan.get("records_seen")),
+                        _fmt(plan.get("epochs_seen")),
+                        _fmt(plan.get("expected_unique_fraction"))))
+        lines.append("- LR : pic %s, warmup %s pas d'optimiseur, "
+                     "cosinus vers %s × pic"
+                     % (_fmt(cfg.get("lr"), 6),
+                        _fmt(cfg.get("warmup_steps")),
+                        _fmt(cfg.get("min_lr_ratio"))))
+        if actual:
+            lines.append("- Réel : jetons supervisés vus %s "
+                         "(attendus %s), positions %s, perte val "
+                         "completion-only %s → %s"
+                         % (_fmt(actual.get(
+                                "supervised_tokens_seen_actual")),
+                            _fmt(actual.get(
+                                "supervised_tokens_seen_expected")),
+                            _fmt(actual.get("positions_seen_actual")),
+                            _fmt(actual.get("val_loss_initial")),
+                            _fmt(actual.get("val_loss_final"))))
+        lines.append("")
+
+    sweep = phases.get("decoding_sweep")
+    if sweep:
+        lines.append("## Décodage (sweep validation synthétique, "
+                     "n=%s)" % _fmt(sweep.get("examples")))
+        lines.append("")
+        lines.append("| Réglage | Fidèles | Parse | Répétition |")
+        lines.append("|---|---:|---:|---:|")
+        for result in sweep.get("results", []):
+            lines.append("| %s | %s/%s | %s/%s | %s |" % (
+                result.get("label"), _fmt(result.get("faithful")),
+                _fmt(result.get("n")), _fmt(result.get("parse")),
+                _fmt(result.get("n")),
+                _fmt(result.get("mean_repetition"))))
+        lines.append("")
+        lines.append("Choisi : **%s**" % sweep.get("chosen_label"))
+        lines.append("")
+
+    evaluation = report.get("eval")
+    if evaluation:
+        raw = evaluation.get("raw", {})
+        system = evaluation.get("system_repair", {})
+        lines.append("## Éval stratifiée %s — brut vs système "
+                     "(réparation séparée)"
+                     % _fmt(evaluation.get("subset_n")))
+        lines.append("")
+        lines.append("| Catégorie | Brut parse | Brut run | Brut "
+                     "`vm_faithful` | Système parse | Système "
+                     "`vm_faithful` |")
+        lines.append("|---|---:|---:|---:|---:|---:|")
+        for category in sorted(raw.get("by_category", {})):
+            r = raw["by_category"][category]
+            s = system.get("by_category", {}).get(category, {})
+            lines.append("| %s | %s/%s | %s/%s | %s/%s | %s/%s | "
+                         "%s/%s |" % (
+                             category, r.get("parse"), r.get("n"),
+                             r.get("run"), r.get("n"),
+                             r.get("vm_faithful"), r.get("n"),
+                             s.get("parse"), s.get("n"),
+                             s.get("vm_faithful"), s.get("n")))
+        lines.append("| **Total** | **%s/%s** | **%s/%s** | "
+                     "**%s/%s** | **%s/%s** | **%s/%s** |" % (
+                         raw.get("parse"), raw.get("n"),
+                         raw.get("run"), raw.get("n"),
+                         raw.get("vm_faithful"), raw.get("n"),
+                         system.get("parse"), system.get("n"),
+                         system.get("vm_faithful"), system.get("n")))
+        lines.append("")
+        taxonomy = evaluation.get("taxonomy", {})
+        lines.append("Taxonomie brute : %s. Réparations : %s "
+                     "tentées, %s parse récupérés, %s échecs "
+                     "persistants."
+                     % (json.dumps(taxonomy.get("raw", {}),
+                                   ensure_ascii=False),
+                        _fmt(taxonomy.get("repair", {})
+                             .get("attempted")),
+                        _fmt(taxonomy.get("repair", {})
+                             .get("parse_recovered")),
+                        _fmt(taxonomy.get("repair", {})
+                             .get("still_parse_fail"))))
+        comparison = evaluation.get("pr8_comparison", {})
+        if comparison:
+            lines.append("")
+            lines.append("Vs PR #8 (brut 35/40 parse, 30/40 run, "
+                         "0/40 `vm_faithful`) : parse %+d, run %+d, "
+                         "`vm_faithful` %+d ; système parse %+d, "
+                         "réparations %+d. %s"
+                         % (comparison.get("raw_parse_delta", 0),
+                            comparison.get("raw_run_delta", 0),
+                            comparison.get("raw_vm_faithful_delta", 0),
+                            comparison.get("system_parse_delta", 0),
+                            comparison.get("repair_attempts_delta", 0),
+                            comparison.get("caveat", "")))
+        lines.append("")
+
+    samples = report.get("samples")
+    if samples:
+        lines.append("## Échantillons verbatim (décodage choisi)")
+        lines.append("")
+        for sample in samples:
+            lines.append("Prompt : « %s »" % sample.get("prompt"))
+            lines.append("")
+            lines.append("````")
+            lines.append(str(sample.get("response", "")))
+            lines.append("````")
+            lines.append("")
+
+    if report.get("total_seconds") is not None:
+        lines.append("Durée totale : %s s. Aucun checkpoint commité, "
+                     "Shion désactivé par défaut."
+                     % _fmt(report.get("total_seconds"), 1))
+        lines.append("")
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------
+# CLI
+# ---------------------------------------------------------------------------
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="shion_data.v4_run",
+        description="Run Micro Track B v4 : v3+v4 combinés, "
+                    "completion-only, sweep sur validation "
+                    "synthétique, éval stratifiée 40 brut vs "
+                    "réparation, rapport JSON + markdown.")
+    data = parser.add_argument_group("données")
+    data.add_argument("--v3-count", type=int, default=DEFAULT_V3_COUNT,
+                      help="exemples v3 (défaut %(default)s ; 0 = "
+                           "désactiver v3)")
+    data.add_argument("--v4-count", type=int, default=DEFAULT_V4_COUNT,
+                      help="exemples v4 (défaut %(default)s ; 0 = "
+                           "désactiver v4)")
+    data.add_argument("--v3-dataset-seed", type=int, default=None,
+                      help="graine v3 (défaut : DEFAULT_SEED du "
+                           "générateur v3)")
+    data.add_argument("--v4-dataset-seed", type=int, default=None,
+                      help="graine v4 (défaut : DEFAULT_SEED du "
+                           "générateur v4)")
+    data.add_argument("--val-fraction", type=float, default=0.1,
+                      help="fraction validation par version, split "
+                           "group-aware (défaut %(default)s)")
+    data.add_argument("--seed", type=int, default=0,
+                      help="graine split/mélange/entraînement "
+                           "(défaut %(default)s)")
+
+    train = parser.add_argument_group("entraînement")
+    train.add_argument("--epochs", type=float, default=1.0,
+                       help="époques visées sur le train gardé "
+                            "(défaut %(default)s ; ignoré si --steps)")
+    train.add_argument("--steps", type=int, default=0,
+                       help="micro-lots explicites (0 = déduire de "
+                            "--epochs)")
+    train.add_argument("--seq-len", type=int, default=384,
+                       help="longueur max de séquence (défaut "
+                            "%(default)s ; PR #8 : 352)")
+    train.add_argument("--batch-size", type=int, default=4)
+    train.add_argument("--grad-accum", type=int, default=2)
+    train.add_argument("--lr", type=float, default=3e-4,
+                       help="LR de pic (défaut %(default)s, comme "
+                            "PR #8 phase 2)")
+    train.add_argument("--warmup-steps", type=int, default=100,
+                       help="warmup en pas d'OPTIMISEUR")
+    train.add_argument("--min-lr-ratio", type=float, default=0.1,
+                       help="plancher cosinus = ratio × pic")
+    train.add_argument("--max-grad-norm", type=float, default=1.0)
+    train.add_argument("--val-batches", type=int, default=128,
+                       help="enregistrements val par mesure de perte")
+    train.add_argument("--val-every", type=int, default=500,
+                       help="micro-lots entre mesures de perte val")
+    train.add_argument("--log-every", type=int, default=250)
+    train.add_argument("--save-every", type=int, default=1000,
+                       help="micro-lots entre checkpoints (0 = fin "
+                            "seulement)")
+    train.add_argument("--max-skipped-fraction", type=float,
+                       default=0.02,
+                       help="échec avant entraînement si plus de "
+                            "cette fraction d'enregistrements dépasse "
+                            "--seq-len (défaut %(default)s)")
+
+    ckpt = parser.add_argument_group("checkpoint / sorties")
+    ckpt.add_argument("--resume", default=None,
+                      help="training_state.npz à continuer (défaut : "
+                           "checkpoint PR #8 phase 2)")
+    ckpt.add_argument("--fresh", action="store_true",
+                      help="départ de zéro (ignore --resume)")
+    ckpt.add_argument("--merges", default=DEFAULT_MERGES,
+                      help="fusions BPE (défaut : "
+                           "shion_data/data/bpe_merges_synthetic.json)")
+    ckpt.add_argument("--out", default=DEFAULT_OUT,
+                      help="dossier du run, hors dépôt (défaut : "
+                           "~/workspace/runs/track-b-v4-micro)")
+    ckpt.add_argument("--allow-existing-out", action="store_true",
+                      help="autoriser un --out contenant déjà un "
+                           "checkpoint (sinon refus, anti-écrasement)")
+    ckpt.add_argument("--skip-train", action="store_true",
+                      help="sweep + éval sur le checkpoint déjà dans "
+                           "--out, sans entraîner")
+
+    ev = parser.add_argument_group("décodage / évaluation")
+    ev.add_argument("--sweep-examples", type=int, default=48,
+                    help="exemples de validation synthétique du sweep")
+    ev.add_argument("--max-new-tokens", type=int, default=160)
+    ev.add_argument("--eval-per-category", type=int, default=8,
+                    help="tâches d'éval par catégorie (8 = 40 au "
+                         "total sur 5 catégories)")
+    ev.add_argument("--eval-tasks", default=DEFAULT_EVAL_TASKS,
+                    help="tasks_public.jsonl du harnais d'éval")
+    ev.add_argument("--eval-answers", default=DEFAULT_EVAL_ANSWERS,
+                    help="réponses privées d'éval (vm_faithful)")
+    ev.add_argument("--eval-harness-dir",
+                    default=DEFAULT_EVAL_HARNESS_DIR,
+                    help="checkout du harnais (../UVI-eval-v7)")
+    ev.add_argument("--skip-eval", action="store_true",
+                    help="pas d'évaluation (sweep et échantillons "
+                         "seulement) ; les empreintes d'éval restent "
+                         "utilisées pour la disjonction si le fichier "
+                         "public existe")
+    return parser
+
+
+def validate_args(args: argparse.Namespace) -> None:
+    """Validations bon marché, avant tout import lourd/génération."""
+    if args.v3_count < 0 or args.v4_count < 0:
+        raise ValueError("--v3-count/--v4-count doivent être >= 0")
+    if args.v3_count == 0 and args.v4_count == 0:
+        raise ValueError("au moins un de --v3-count/--v4-count > 0")
+    if not 0.0 <= args.val_fraction < 1.0:
+        raise ValueError("--val-fraction doit être dans [0, 1)")
+    if args.steps < 0:
+        raise ValueError("--steps doit être >= 0")
+    if args.steps == 0 and args.epochs <= 0:
+        raise ValueError("--epochs doit être > 0 (ou --steps > 0)")
+    if args.seq_len <= 0 or args.batch_size < 1 or args.grad_accum < 1:
+        raise ValueError("--seq-len/--batch-size/--grad-accum "
+                         "invalides")
+    if args.lr <= 0 or args.warmup_steps < 0:
+        raise ValueError("--lr doit être > 0, --warmup-steps >= 0")
+    if not 0.0 <= args.min_lr_ratio <= 1.0:
+        raise ValueError("--min-lr-ratio doit être dans [0, 1]")
+    if not 0.0 <= args.max_skipped_fraction <= 1.0:
+        raise ValueError("--max-skipped-fraction doit être dans [0, 1]")
+    if args.sweep_examples < 1 or args.max_new_tokens < 1:
+        raise ValueError("--sweep-examples/--max-new-tokens >= 1")
+    if args.eval_per_category < 1:
+        raise ValueError("--eval-per-category doit être >= 1")
+
+
+def resolve_resume(args: argparse.Namespace) -> Optional[str]:
+    """Checkpoint à continuer, ou None si départ de zéro.
+
+    Défaut : le checkpoint PR #8 phase 2. ``--fresh`` (ou
+    ``--resume ""``) force le départ de zéro."""
+    if getattr(args, "fresh", False):
+        return None
+    resume = getattr(args, "resume", None)
+    if resume is None:
+        return DEFAULT_RESUME
+    return os.path.expanduser(resume) or None
+
+
+# ---------------------------------------------------------------------------
+# Orchestration (imports lourds paresseux)
+# ---------------------------------------------------------------------------
+
+def _build_manifest(module, stats, seed, file_sha, eval_info, extra):
+    """build_manifest des générateurs v3/v4 (API miroir), en ne
+    passant que les paramètres que la signature accepte."""
+    import inspect
+    params = inspect.signature(module.build_manifest).parameters
+    kwargs = {}
+    if "extra" in params:
+        kwargs["extra"] = extra
+    manifest = module.build_manifest(stats, seed, file_sha, eval_info,
+                                     **kwargs)
+    if "extra" not in params and isinstance(manifest, dict):
+        manifest.update(extra)
+    return manifest
+
+
+def _generate_version(module, count, seed_arg, prompt_hashes,
+                      output_hashes):
+    """(records, stats, seed résolue) pour un générateur v3/v4."""
+    seed = seed_arg if seed_arg is not None else getattr(
+        module, "DEFAULT_SEED", 0)
+    if count == 0:
+        return [], {"accepted": 0, "by_category": {},
+                    "by_subcategory": {}}, seed
+    quotas = module.scaled_quotas(count)
+    records, stats = module.generate_dataset(
+        seed=seed, quotas=quotas,
+        eval_prompt_hashes=prompt_hashes,
+        eval_output_hashes=output_hashes)
+    return records, stats, seed
+
+
+def main(argv=None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    try:
+        validate_args(args)
+    except ValueError as exc:
+        parser.error(str(exc))
+    sys.path.insert(0, REPO_ROOT)
+
+    args.merges = os.path.expanduser(args.merges)
+    args.out = os.path.expanduser(args.out)
+    args.eval_tasks = os.path.expanduser(args.eval_tasks)
+    args.eval_answers = os.path.expanduser(args.eval_answers)
+    args.eval_harness_dir = os.path.expanduser(args.eval_harness_dir)
+    resume = resolve_resume(args)
+
+    # Pré-vol bon marché, avant la génération coûteuse.
+    if not os.path.isfile(args.merges):
+        parser.error("fusions BPE introuvables : %s" % args.merges)
+    if resume and not args.skip_train and not os.path.isfile(resume):
+        parser.error("checkpoint de reprise introuvable : %s "
+                     "(ou --fresh)" % resume)
+    if resume and os.path.abspath(os.path.dirname(resume)) == \
+            os.path.abspath(args.out):
+        parser.error("--out ne doit pas être le dossier du checkpoint "
+                     "de reprise (%s)" % args.out)
+    if not args.skip_train and not args.allow_existing_out and \
+            os.path.isfile(os.path.join(args.out, "meta.json")):
+        parser.error("--out contient déjà un checkpoint : %s "
+                     "(--allow-existing-out pour écraser)" % args.out)
+    eval_tasks_present = os.path.isfile(args.eval_tasks)
+    if not args.skip_eval:
+        if not eval_tasks_present:
+            parser.error("tâches d'éval introuvables : %s"
+                         % args.eval_tasks)
+        if not os.path.isdir(args.eval_harness_dir):
+            parser.error("harnais d'éval introuvable : %s"
+                         % args.eval_harness_dir)
+        if not os.path.isfile(args.eval_answers):
+            parser.error("réponses d'éval introuvables : %s "
+                         "(vm_faithful impossible sans elles)"
+                         % args.eval_answers)
+    os.makedirs(args.out, exist_ok=True)
+
+    import numpy as np
+    from dataclasses import replace
+
+    from shion.bpe import ByteBPE
+    from shion.config import MICRO, config_from_meta
+    from shion.engine import ShionEngine
+    from shion.memory import load_meta
+    from shion.train import train
+    from shion_data import synthetic_v3, synthetic_v4
+    from shion_data.decoding import (default_grid, engine_backend,
+                                     repair_generate, sweep_decoding)
+    from shion_data.synthetic import load_eval_digests, overlap_counts
+
+    config = vars(args).copy()
+    config["resume_resolved"] = resume
+    report = {"config": config, "phases": {}}
+    t_all = time.time()
+
+    bpe = ByteBPE.load(args.merges)
+    report["phases"]["bpe"] = {"vocab_size": bpe.vocab_size,
+                               "merges_sha256": bpe.merges_sha256(),
+                               "source": args.merges}
+    print("BPE: vocab %d sha %s" % (bpe.vocab_size,
+                                    bpe.merges_sha256()), flush=True)
+    if resume and not args.skip_train:
+        # Compatibilité reprise vérifiée AVANT de générer/entraîner :
+        # mêmes fusions, même vocabulaire, même architecture nommée.
+        with np.load(resume) as data:
+            meta = json.loads(str(data["meta_json"][0]))
+        if meta.get("tokenizer_merges_sha256") != bpe.merges_sha256():
+            raise ValueError(
+                "reprise incompatible : fusions du checkpoint %s, "
+                "fusions demandées %s"
+                % (meta.get("tokenizer_merges_sha256"),
+                   bpe.merges_sha256()))
+        report["phases"]["resume_meta"] = meta
+        print("Reprise : %s (pas %s)" % (resume, meta), flush=True)
+
+    # 1. Données v3 + v4, disjonction éval par empreintes.
+    t0 = time.time()
+    prompt_hashes, output_hashes, n_eval = set(), set(), 0
+    if eval_tasks_present:
+        prompt_hashes, output_hashes, n_eval = load_eval_digests(
+            args.eval_tasks)
+    modules = {"v3": (synthetic_v3, args.v3_count,
+                      args.v3_dataset_seed),
+               "v4": (synthetic_v4, args.v4_count,
+                      args.v4_dataset_seed)}
+    generated, stats_by, seed_by = {}, {}, {}
+    for version, (module, count, seed_arg) in modules.items():
+        records, stats, seed = _generate_version(
+            module, count, seed_arg, prompt_hashes, output_hashes)
+        generated[version] = records
+        stats_by[version] = stats
+        seed_by[version] = seed
+        print("Dataset %s: %d générés (graine %d)"
+              % (version, len(records), seed), flush=True)
+
+    v4_kept, cross_dedup = drop_cross_version_prompt_duplicates(
+        generated["v3"], generated["v4"])
+    kept_by = {"v3": generated["v3"], "v4": v4_kept}
+
+    # Splits group-aware PAR VERSION, puis combinaison mélangée.
+    splits = {}
+    for version, (module, _count, _seed) in modules.items():
+        if kept_by[version]:
+            splits[version] = module.group_aware_split(
+                kept_by[version], val_fraction=args.val_fraction,
+                seed=args.seed)
+        else:
+            splits[version] = ([], [])
+    train_records, val_records = combine_splits(
+        splits["v3"][0], splits["v3"][1],
+        splits["v4"][0], splits["v4"][1], seed=args.seed)
+    assert_groups_intact(train_records, val_records)
+    combined = train_records + val_records
+    overlap = overlap_counts(combined, prompt_hashes, output_hashes)
+    if overlap["prompt_overlap"] or \
+            overlap["expected_output_overlap"]:
+        raise ValueError("recouvrement éval non nul : %s" % overlap)
+
+    dataset_phase = {
+        "eval_tasks": n_eval,
+        "eval_overlap_combined": overlap,
+        "cross_dedup": cross_dedup,
+        "combined": {
+            "train_records": len(train_records),
+            "val_records": len(val_records),
+            "train_by_version_category": counts_by(
+                train_records, "dataset_version", "category"),
+            "val_by_version_category": counts_by(
+                val_records, "dataset_version", "category"),
+            "split": "group-aware per version, then deterministic "
+                     "group-atomic combined shuffle",
+            "shuffle_seed": args.seed,
+        },
+        "seconds": round(time.time() - t0, 2),
+    }
+    for version, (module, count, _seed) in modules.items():
+        path = os.path.join(args.out, "train_v7_%s.jsonl" % version)
+        file_sha = _write_jsonl(kept_by[version], path)
+        dataset_phase[version] = {
+            "requested": count,
+            "generated": len(generated[version]),
+            "after_cross_dedup": len(kept_by[version]),
+            "train_records": len(splits[version][0]),
+            "val_records": len(splits[version][1]),
+            "seed": seed_by[version],
+            "stats": stats_by[version],
+            "file": path,
+            "file_sha256": file_sha,
+        }
+        if count:
+            manifest = _build_manifest(
+                module, stats_by[version], seed_by[version], file_sha,
+                {"eval_tasks": n_eval,
+                 "prompt_overlap": overlap["prompt_overlap"],
+                 "expected_output_overlap":
+                     overlap["expected_output_overlap"]},
+                extra={"train_records": len(splits[version][0]),
+                       "val_records": len(splits[version][1]),
+                       "after_cross_version_dedup":
+                           len(kept_by[version]),
+                       "split": "group-aware (contrast groups intact)"})
+            _write_json(manifest, os.path.join(
+                args.out, "train_v7_%s_manifest.json" % version))
+    train_path = os.path.join(args.out, "combined_train.jsonl")
+    val_path = os.path.join(args.out, "combined_val.jsonl")
+    dataset_phase["combined"]["train_file_sha256"] = _write_jsonl(
+        train_records, train_path)
+    dataset_phase["combined"]["val_file_sha256"] = _write_jsonl(
+        val_records, val_path)
+    _write_json({"dataset": "combined v3+v4", "training_only": True,
+                 **dataset_phase},
+                os.path.join(args.out, "combined_manifest.json"))
+    report["phases"]["dataset"] = dataset_phase
+    print("Combiné: train %d / val %d, overlap éval %s, dédup "
+          "croisée -%d, %.1fs"
+          % (len(train_records), len(val_records), overlap,
+             cross_dedup["dropped_records"], time.time() - t0),
+          flush=True)
+
+    # 2. Comptabilité jetons exacte + plan (avant entraînement).
+    encode_raw = lambda text: bpe.encode(  # noqa: E731
+        text, add_bos=False, add_eos=False)
+    train_tokens = token_accounting(train_records, encode_raw,
+                                    args.seq_len)
+    val_tokens = token_accounting(val_records, encode_raw, args.seq_len)
+    plan = plan_training(
+        train_tokens["kept"], args.batch_size, args.grad_accum,
+        args.epochs, args.seq_len,
+        train_tokens["supervised_tokens_kept"],
+        steps_override=args.steps)
+    report["phases"]["accounting"] = {
+        "train_tokens": train_tokens, "val_tokens": val_tokens,
+        "plan": plan, "actual": {}}
+    print("Plan: %d micro-lots, %d pas optimiseur, %d records vus "
+          "(%.3f époques), ~%d jetons supervisés vus ; écartés "
+          "seq_len train %d / val %d (max requis %d)"
+          % (plan["micro_steps"], plan["optimizer_steps"],
+             plan["records_seen"], plan["epochs_seen"],
+             plan["supervised_tokens_seen_expected"],
+             train_tokens["skipped_too_long"],
+             val_tokens["skipped_too_long"],
+             max(train_tokens["max_seq_len_needed"],
+                 val_tokens["max_seq_len_needed"])), flush=True)
+    total_records = train_tokens["records"] + val_tokens["records"]
+    total_skipped = (train_tokens["skipped_too_long"]
+                     + val_tokens["skipped_too_long"])
+    if not args.skip_train and total_records and \
+            total_skipped / total_records > args.max_skipped_fraction:
+        raise ValueError(
+            "%d/%d enregistrements dépassent seq_len=%d (max requis "
+            "%d) : augmenter --seq-len ou --max-skipped-fraction"
+            % (total_skipped, total_records, args.seq_len,
+               max(train_tokens["max_seq_len_needed"],
+                   val_tokens["max_seq_len_needed"])))
+
+    # 3. Entraînement completion-only batché.
+    cfg = replace(MICRO, name="shion-micro-rope-bpe", use_rope=True)
+    if not args.skip_train:
+        t0 = time.time()
+        history: list = []
+        summary = train(
+            cfg, None, args.out, steps=plan["micro_steps"],
+            seq_len=args.seq_len, grad_accum_steps=args.grad_accum,
+            batch_size=args.batch_size, lr=args.lr, seed=args.seed,
+            log_every=args.log_every,
+            save_every=args.save_every or None,
+            warmup_steps=args.warmup_steps,
+            min_lr_ratio=args.min_lr_ratio,
+            max_grad_norm=args.max_grad_norm, val_fraction=0.0,
+            val_every=args.val_every, val_batches=args.val_batches,
+            resume_from=resume, tokenizer_kind="bpe",
+            merges_path=args.merges, dataset_jsonl=train_path,
+            val_dataset_jsonl=val_path, completion_only=True,
+            completion_length_bucket=True,
+            completion_epoch_sampling=True, history=history)
+        seconds = time.time() - t0
+        report["phases"]["accounting"]["actual"] = actual_accounting(
+            summary, plan)
+        report["phases"]["train"] = {
+            "summary": summary, "history": history,
+            "resume_from": resume, "fresh": resume is None,
+            "lr_schedule": "linear warmup (%d optimizer steps) then "
+                           "cosine to %g x peak %g"
+                           % (args.warmup_steps, args.min_lr_ratio,
+                              args.lr),
+            "seconds": round(seconds, 2),
+            "positions_per_second": round(
+                float(summary.get("jetons_vus", 0)) / seconds, 1)
+            if seconds else None}
+        print("Train: %.1fs, résumé %s" % (seconds, summary),
+              flush=True)
+
+    if not os.path.isfile(os.path.join(args.out, "meta.json")):
+        raise ValueError("aucun checkpoint dans --out (%s) : entraîner "
+                         "d'abord ou corriger --out" % args.out)
+    meta = load_meta(args.out)
+    eff_cfg = config_from_meta(meta)
+    report["phases"].setdefault("train", {})["params"] = \
+        eff_cfg.param_count()
+    report["phases"]["train"]["meta"] = meta
+    engine = ShionEngine(args.out, eff_cfg, max_resident_layers=8)
+    backend = engine_backend(engine)
+
+    # 4. Sweep décodage : validation synthétique held-out uniquement.
+    sweep_examples = select_sweep_examples(val_records,
+                                           args.sweep_examples)
+    grid = default_grid(max_new_tokens=args.max_new_tokens)
+    t0 = time.time()
+    sweep = sweep_decoding(backend, sweep_examples, grid,
+                           dataset_kind="synthetic_validation")
+    chosen = sweep.best.settings
+    report["phases"]["decoding_sweep"] = {
+        "examples": len(sweep_examples),
+        "dataset_kind": "synthetic_validation",
+        "strata": counts_by(sweep_examples, "dataset_version",
+                            "category"),
+        "seconds": round(time.time() - t0, 2),
+        "results": [{
+            "settings": vars(r.settings), "label": r.settings.label(),
+            "faithful": r.faithful_count, "parse": r.parse_count,
+            "nonempty": r.nonempty_count, "n": r.n,
+            "mean_repetition": r.mean_repetition,
+            "mean_chars": r.mean_chars} for r in sweep.results],
+        "chosen": vars(chosen), "chosen_label": chosen.label()}
+    print("Sweep décodage (val synthétique, n=%d): choisi %s"
+          % (len(sweep_examples), chosen.label()), flush=True)
+    for r in sweep.results:
+        print("  %-42s fidèles %d/%d parse %d/%d rép %.3f"
+              % (r.settings.label(), r.faithful_count, r.n,
+                 r.parse_count, r.n, r.mean_repetition), flush=True)
+
+    # Échantillons verbatim au réglage choisi (prompts PR #8).
+    samples = []
+    for prompt in SAMPLE_PROMPTS:
+        t0 = time.time()
+        text = backend(prompt, chosen, 1234)
+        samples.append({"prompt": prompt, "response": text,
+                        "seconds": round(time.time() - t0, 2)})
+        print("SAMPLE prompt=%r\n---\n%s\n---" % (prompt, text),
+              flush=True)
+    report["samples"] = samples
+
+    # 5. Évaluation stratifiée : brut vs système, séparés.
+    if not args.skip_eval:
+        sys.path.insert(0, args.eval_harness_dir)
+        from eval_v7.harness import read_jsonl, score_response
+
+        tasks = read_jsonl(args.eval_tasks)
+        subset = stratified_eval_subset(tasks, args.eval_per_category)
+        answers = {a["id"]: a for a in read_jsonl(args.eval_answers)}
+        raw_results, system_results, details = [], [], []
+        t0 = time.time()
+        for task in subset:
+            repair = repair_generate(
+                backend, task["instruction"], settings=chosen,
+                seed=1234)
+            raw = score_response(task, repair.raw_response,
+                                 answers.get(task["id"]))
+            system = score_response(task, repair.system_response,
+                                    answers.get(task["id"]))
+            raw_results.append((task, raw))
+            system_results.append((task, system))
+            details.append({
+                "id": task["id"], "category": task["category"],
+                "repair_attempted": repair.repair_attempted,
+                "diagnostic": repair.diagnostic,
+                "raw": {k: raw.get(k) for k in _EVAL_KEYS},
+                "system": {k: system.get(k) for k in _EVAL_KEYS},
+                "raw_failure_bucket": classify_failure(raw),
+                "system_failure_bucket": classify_failure(system),
+                "raw_response": repair.raw_response,
+                "system_response": repair.system_response})
+            print("EVAL %s %s brut vm_faithful=%s parse=%s run=%s | "
+                  "système vm_faithful=%s parse=%s réparation=%s"
+                  % (task["id"], task["category"],
+                     raw.get("vm_faithful"), raw.get("parse"),
+                     raw.get("run"), system.get("vm_faithful"),
+                     system.get("parse"), repair.repair_attempted),
+                  flush=True)
+        eval_report = {
+            "subset_n": len(subset),
+            "per_category": args.eval_per_category,
+            "settings": vars(chosen), "settings_label": chosen.label(),
+            "seconds": round(time.time() - t0, 2),
+            "raw": summarize_eval(raw_results),
+            "system_repair": summarize_eval(system_results),
+            "repair_attempts": sum(d["repair_attempted"]
+                                   for d in details),
+            "taxonomy": failure_taxonomy(details),
+            "details": details}
+        eval_report["pr8_comparison"] = compare_to_pr8(eval_report)
+        report["eval"] = eval_report
+        print("ÉVAL brut: %s" % eval_report["raw"], flush=True)
+        print("ÉVAL système: %s" % eval_report["system_repair"],
+              flush=True)
+        print("Taxonomie: %s" % eval_report["taxonomy"], flush=True)
+
+    report["total_seconds"] = round(time.time() - t_all, 2)
+    report_path = os.path.join(args.out, "v4_report.json")
+    _write_json(report, report_path)
+    summary_path = os.path.join(args.out, "v4_summary.md")
+    with open(summary_path, "w", encoding="utf-8") as handle:
+        handle.write(render_markdown(report))
+    print("Rapport: %s\nRésumé: %s (total %.1fs)"
+          % (report_path, summary_path, time.time() - t_all))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
