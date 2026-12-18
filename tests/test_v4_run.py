@@ -198,8 +198,13 @@ def test_plan_training_epochs_and_steps_override():
     assert plan["epochs_seen"] == 1.0
     assert plan["effective_batch_records"] == 8
     assert plan["supervised_tokens_seen_expected"] == 2_700_000
-    assert plan["expected_unique_fraction"] == pytest.approx(
-        1.0 - math.exp(-1.0))
+    # Échantillonnage par époques sans remise : 1 époque complète =
+    # chaque enregistrement vu exactement une fois.
+    assert plan["complete_epochs"] == 1
+    assert plan["partial_epoch_fraction"] == 0
+    assert plan["expected_unique_records"] == 37800
+    assert plan["expected_unique_fraction"] == 1.0
+    assert "without replacement" in plan["sampling"]
 
     plan2 = v4_run.plan_training(
         kept_train_records=100, batch_size=4, grad_accum=2,
@@ -210,6 +215,81 @@ def test_plan_training_epochs_and_steps_override():
     assert plan2["epochs_seen"] == 60.0
     with pytest.raises(ValueError):
         v4_run.plan_training(0, 4, 2, 1.0, 128, 0)
+
+
+def test_plan_training_partial_final_lot_per_epoch():
+    # Cas Ylan (revue PR #9) : 21 exemples, batch 4, 3 époques.
+    # Chaque époque = 6 micro-lots (5 pleins + 1 de 1), donc 18 lots
+    # et 63 enregistrements, pas 16 lots / 64 tirages avec remise.
+    plan = v4_run.plan_training(21, 4, 3, 3, 112, 400)
+    assert plan["micro_steps_per_epoch"] == 6
+    assert plan["last_lot_size"] == 1
+    assert plan["micro_steps"] == 18
+    assert plan["records_seen"] == 63
+    assert plan["epochs_seen"] == 3.0
+    assert plan["complete_epochs"] == 3
+    assert plan["partial_epoch_fraction"] == 0
+    # Début d'époque : distingué des passages complets.
+    plan2 = v4_run.plan_training(21, 4, 3, 1.5, 112, 400)
+    assert plan2["complete_epochs"] == 1
+    assert plan2["partial_epoch_fraction"] == pytest.approx(0.5)
+    assert plan2["micro_steps"] == 6 + 3  # 11 records -> 3 lots
+    assert plan2["records_seen"] == 21 + 11
+    # steps_override : le lot partiel borne les enregistrements vus.
+    plan3 = v4_run.plan_training(21, 4, 3, 0, 112, 400,
+                                 steps_override=6)
+    assert plan3["records_seen"] == 21
+    assert plan3["complete_epochs"] == 1
+    plan4 = v4_run.plan_training(21, 4, 3, 0, 112, 400,
+                                 steps_override=7)
+    assert plan4["records_seen"] == 25
+    assert plan4["partial_epoch_fraction"] == pytest.approx(4 / 21)
+
+
+def test_resume_mode_explicit_phase_by_default():
+    parser = v4_run.build_parser()
+    # Parcours documenté : reprise PR #8 -> nouveau pool/mode = phase.
+    args = parser.parse_args([])
+    assert args.resume_mode is None
+    assert v4_run.resolve_resume_mode(
+        args, v4_run.resolve_resume(args)) == "phase"
+    # Sans reprise : exact (sans objet), jamais phase implicite.
+    fresh = parser.parse_args(["--fresh"])
+    assert v4_run.resolve_resume_mode(
+        fresh, v4_run.resolve_resume(fresh)) == "exact"
+    # Mode explicite honoré tel quel, exact non affaibli.
+    for mode in ("exact", "extend", "phase"):
+        parsed = parser.parse_args(["--resume-mode", mode])
+        v4_run.validate_args(parsed)
+        assert v4_run.resolve_resume_mode(parsed, "/tmp/x") == mode
+    with pytest.raises(SystemExit):
+        parser.parse_args(["--resume-mode", "approx"])
+    bad = parser.parse_args([])
+    bad.resume_mode = "approx"
+    with pytest.raises(ValueError):
+        v4_run.validate_args(bad)
+    with pytest.raises(ValueError):
+        v4_run.resolve_resume_mode(bad, "/tmp/x")
+
+
+def test_eval_filter_always_pinned_even_skip_eval(tmp_path):
+    from shion_data.synthetic import (assert_pinned_eval_source,
+                                     load_eval_digests)
+    # --skip-eval / fichier public absent : empreintes commitées.
+    source = v4_run.resolve_eval_filter_source(
+        str(tmp_path / "absent" / "tasks_public.jsonl"))
+    assert source == v4_run.DEFAULT_EVAL_DIGESTS
+    assert_pinned_eval_source(source)
+    prompt_hashes, _output_hashes, n_eval = load_eval_digests(source)
+    assert n_eval == 200 and len(prompt_hashes) == 200
+    # Fichier public tronqué (1 tâche) : source choisie mais refusée
+    # par le contrôle épinglé, jamais un filtre partiel silencieux.
+    truncated = tmp_path / "tasks_public.jsonl"
+    truncated.write_text('{"id": "x"}\n', encoding="utf-8")
+    assert v4_run.resolve_eval_filter_source(
+        str(truncated)) == str(truncated)
+    with pytest.raises(ValueError):
+        assert_pinned_eval_source(str(truncated))
 
 
 def test_actual_accounting_reconciles_summary():

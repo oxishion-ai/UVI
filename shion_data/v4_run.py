@@ -16,8 +16,8 @@ Protocole honnête, inchangé dans ses règles :
   3. entraînement completion-only, batché, bucketing par longueur,
      reprise du checkpoint PR #8 (phase 2) par défaut ou départ de
      zéro avec ``--fresh``, mêmes fusions BPE dans les deux cas ;
-  4. comptabilité explicite : époques (tirages avec remise, donc
-     couverture unique attendue rapportée), enregistrements vus,
+  4. comptabilité explicite : époques sans remise (lot partiel final
+     compté, couverture par époque), enregistrements vus,
      jetons supervisés exacts par époque (encodage BPE réel) et vus
      (résumé du trainer) ;
   5. sweep de décodage sur validation synthétique held-out UNIQUEMENT
@@ -67,6 +67,7 @@ DEFAULT_EVAL_HARNESS_DIR = os.path.join(
     os.path.dirname(REPO_ROOT), "UVI-eval-v7")
 DEFAULT_EVAL_TASKS = os.path.join(
     DEFAULT_EVAL_HARNESS_DIR, "eval_v7", "tasks_public.jsonl")
+DEFAULT_EVAL_DIGESTS = os.path.join(HERE, "data", "eval_digests.json")
 DEFAULT_EVAL_ANSWERS = os.path.expanduser(
     "~/workspace/repos/UVI-eval-v7-answers-private.jsonl")
 
@@ -357,29 +358,51 @@ def plan_training(kept_train_records: int, batch_size: int,
     """Plan d'entraînement : micro-lots, pas d'optimiseur, époques.
 
     ``steps`` compte des MICRO-LOTS de ``batch_size`` enregistrements
-    (sémantique ``shion.train.train``). Sans ``steps_override``, le
-    nombre de micro-lots vise ``epochs`` passages sur les
-    enregistrements train GARDÉS (arrondi supérieur). Le trainer tire
-    les enregistrements uniformément AVEC remise : ``epochs_seen`` est
-    donc une espérance de passages, et la fraction d'enregistrements
-    uniques attendue vaut ``1 - exp(-epochs_seen)`` — rapportée pour
-    ne pas confondre « 1 époque » et « chaque exemple vu une fois ».
-    Les jetons supervisés vus attendus suivent la même espérance."""
+    au plus (sémantique ``shion.train.train`` en échantillonnage par
+    époques SANS remise) : chaque époque complète exige
+    ``ceil(kept / batch_size)`` micro-lots, lot final partiel inclus
+    (21 exemples, batch 4 : 6 lots dont un de 1, donc 3 époques =
+    18 lots et 63 enregistrements, pas 16 lots / 64 tirages).
+    ``complete_epochs`` compte les passages entiers,
+    ``partial_epoch_fraction`` le début d'époque suivant ; un
+    ``steps_override`` ne prouve qu'un nombre de micro-lots, les
+    enregistrements vus sont alors bornés par le lot partiel de
+    chaque époque traversée."""
     if kept_train_records <= 0:
         raise ValueError("aucun enregistrement train gardé")
     if batch_size < 1 or grad_accum < 1:
         raise ValueError("batch_size et grad_accum doivent être >= 1")
+    lots_per_epoch = -(-kept_train_records // batch_size)
+    last_lot_size = kept_train_records - (lots_per_epoch - 1) * batch_size
     if steps_override > 0:
         micro_steps = int(steps_override)
         source = "steps_override"
+        complete_epochs, lots_into_epoch = divmod(micro_steps,
+                                                 lots_per_epoch)
+        # Le lot partiel (dernier de l'époque) ne contient que
+        # last_lot_size enregistrements ; les autres sont pleins.
+        records_seen = complete_epochs * kept_train_records + min(
+            lots_into_epoch * batch_size, kept_train_records)
+        partial_fraction = (records_seen
+                            - complete_epochs * kept_train_records) \
+            / kept_train_records
     else:
         if epochs <= 0:
             raise ValueError("epochs doit être > 0 (ou --steps > 0)")
-        micro_steps = int(math.ceil(
-            epochs * kept_train_records / batch_size))
         source = "epochs"
-    records_seen = micro_steps * batch_size
+        complete_epochs = int(math.floor(epochs))
+        partial_fraction = epochs - complete_epochs
+        partial_records = int(math.ceil(
+            partial_fraction * kept_train_records)) \
+            if partial_fraction > 0 else 0
+        partial_lots = -(-partial_records // batch_size) \
+            if partial_records else 0
+        micro_steps = complete_epochs * lots_per_epoch + partial_lots
+        records_seen = (complete_epochs * kept_train_records
+                        + partial_records)
     epochs_seen = records_seen / kept_train_records
+    unique_records = kept_train_records if complete_epochs >= 1 \
+        else records_seen
     return {
         "source": source,
         "requested_epochs": epochs,
@@ -388,20 +411,24 @@ def plan_training(kept_train_records: int, batch_size: int,
         "grad_accum": grad_accum,
         "effective_batch_records": batch_size * grad_accum,
         "micro_steps": micro_steps,
+        "micro_steps_per_epoch": lots_per_epoch,
+        "last_lot_size": last_lot_size,
         "optimizer_steps": -(-micro_steps // grad_accum),
         "records_seen": records_seen,
         "epochs_seen": epochs_seen,
-        "expected_unique_records": kept_train_records
-        * (1.0 - math.exp(-epochs_seen)),
-        "expected_unique_fraction": 1.0 - math.exp(-epochs_seen),
+        "complete_epochs": complete_epochs,
+        "partial_epoch_fraction": partial_fraction,
+        "expected_unique_records": unique_records,
+        "expected_unique_fraction": unique_records
+        / kept_train_records,
         "supervised_tokens_per_epoch": supervised_tokens_per_epoch,
         "supervised_tokens_seen_expected": int(round(
             epochs_seen * supervised_tokens_per_epoch)),
-        "padded_positions_max": records_seen * seq_len,
-        "sampling": "uniform with replacement (trainer), "
-                    "length-bucketed batches",
+        "padded_positions_max": micro_steps * batch_size * seq_len,
+        "sampling": "epoch sampling without replacement (trainer), "
+                    "length-bucketed batches, partial final lot "
+                    "per epoch",
     }
-
 
 def actual_accounting(summary: dict, plan: dict) -> dict:
     """Réconcilie le résumé du trainer avec le plan.
@@ -895,6 +922,16 @@ def build_parser() -> argparse.ArgumentParser:
                            "checkpoint PR #8 phase 2)")
     ckpt.add_argument("--fresh", action="store_true",
                       help="départ de zéro (ignore --resume)")
+    ckpt.add_argument("--resume-mode",
+                      choices=("exact", "extend", "phase"),
+                      default=None,
+                      help="mode de reprise transmis au trainer : "
+                           "phase = transition déclarée (nouveau "
+                           "pool/mode, parcours documenté par "
+                           "défaut depuis le checkpoint PR #8), "
+                           "exact = continuation stricte du run "
+                           "prévu, extend = prolongation assumée ; "
+                           "défaut : phase si reprise, exact sinon")
     ckpt.add_argument("--merges", default=DEFAULT_MERGES,
                       help="fusions BPE (défaut : "
                            "shion_data/data/bpe_merges_synthetic.json)")
@@ -923,10 +960,11 @@ def build_parser() -> argparse.ArgumentParser:
                     default=DEFAULT_EVAL_HARNESS_DIR,
                     help="checkout du harnais (../UVI-eval-v7)")
     ev.add_argument("--skip-eval", action="store_true",
-                    help="pas d'évaluation (sweep et échantillons "
-                         "seulement) ; les empreintes d'éval restent "
-                         "utilisées pour la disjonction si le fichier "
-                         "public existe")
+                    help="pas de notation d'évaluation (sweep et "
+                         "échantillons seulement) ; le filtre de "
+                         "disjonction reste toujours appliqué, "
+                         "contre le jeu figé épinglé (SHA + 200 "
+                         "tâches) ou les empreintes commitées")
     return parser
 
 
@@ -955,6 +993,9 @@ def validate_args(args: argparse.Namespace) -> None:
         raise ValueError("--sweep-examples/--max-new-tokens >= 1")
     if args.eval_per_category < 1:
         raise ValueError("--eval-per-category doit être >= 1")
+    if getattr(args, "resume_mode", None) not in \
+            (None, "exact", "extend", "phase"):
+        raise ValueError("--resume-mode doit être exact|extend|phase")
 
 
 def resolve_resume(args: argparse.Namespace) -> Optional[str]:
@@ -968,6 +1009,38 @@ def resolve_resume(args: argparse.Namespace) -> Optional[str]:
     if resume is None:
         return DEFAULT_RESUME
     return os.path.expanduser(resume) or None
+
+
+def resolve_resume_mode(args: argparse.Namespace,
+                        resume: Optional[str]) -> str:
+    """Mode de reprise effectif, explicite et contrôlé ici.
+
+    Le parcours documenté par défaut reprend le checkpoint PR #8
+    (ancien pool, tirage avec remise) vers le pool v4 en époques :
+    c'est une transition de phase déclarée, jamais une reprise
+    exacte. Sans reprise, ``exact`` (sans objet). Un mode explicite
+    est toujours honoré tel quel, ``exact`` n'est pas affaibli."""
+    mode = getattr(args, "resume_mode", None)
+    if mode is not None:
+        if mode not in ("exact", "extend", "phase"):
+            raise ValueError(
+                "--resume-mode doit être exact|extend|phase, pas %r"
+                % (mode,))
+        return mode
+    return "phase" if resume else "exact"
+
+
+def resolve_eval_filter_source(eval_tasks: str) -> str:
+    """Source d'empreintes du filtre de disjonction, toujours épinglée.
+
+    Si le fichier public ``--eval-tasks`` existe, il est utilisé et
+    devra passer le contrôle SHA + 200 tâches du jeu figé (un fichier
+    tronqué est refusé, jamais un filtre partiel silencieux). Sinon
+    les empreintes publiques commitées font foi : ``--skip-eval`` ne
+    désactive que la notation, jamais le filtre des données."""
+    if eval_tasks and os.path.isfile(eval_tasks):
+        return eval_tasks
+    return DEFAULT_EVAL_DIGESTS
 
 
 # ---------------------------------------------------------------------------
@@ -1020,6 +1093,7 @@ def main(argv=None) -> int:
     args.eval_answers = os.path.expanduser(args.eval_answers)
     args.eval_harness_dir = os.path.expanduser(args.eval_harness_dir)
     resume = resolve_resume(args)
+    resume_mode = resolve_resume_mode(args, resume)
 
     # Pré-vol bon marché, avant la génération coûteuse.
     if not os.path.isfile(args.merges):
@@ -1036,6 +1110,14 @@ def main(argv=None) -> int:
         parser.error("--out contient déjà un checkpoint : %s "
                      "(--allow-existing-out pour écraser)" % args.out)
     eval_tasks_present = os.path.isfile(args.eval_tasks)
+    # Filtre de disjonction TOUJOURS épinglé, même avec --skip-eval
+    # ou sans fichier public : empreintes commitées en repli, refus
+    # fail-closed de toute source non conforme (revue Ylan PR #9).
+    eval_filter_source = resolve_eval_filter_source(args.eval_tasks)
+    if not os.path.isfile(eval_filter_source):
+        parser.error("source d'empreintes d'éval introuvable : %s "
+                     "(filtre de disjonction impossible)"
+                     % eval_filter_source)
     if not args.skip_eval:
         if not eval_tasks_present:
             parser.error("tâches d'éval introuvables : %s"
@@ -1060,10 +1142,13 @@ def main(argv=None) -> int:
     from shion_data import synthetic_v3, synthetic_v4
     from shion_data.decoding import (default_grid, engine_backend,
                                      repair_generate, sweep_decoding)
-    from shion_data.synthetic import load_eval_digests, overlap_counts
+    from shion_data.synthetic import (assert_pinned_eval_source,
+                                    load_eval_digests,
+                                    overlap_counts)
 
     config = vars(args).copy()
     config["resume_resolved"] = resume
+    config["resume_mode_resolved"] = resume_mode
     report = {"config": config, "phases": {}}
     t_all = time.time()
 
@@ -1089,10 +1174,14 @@ def main(argv=None) -> int:
 
     # 1. Données v3 + v4, disjonction éval par empreintes.
     t0 = time.time()
-    prompt_hashes, output_hashes, n_eval = set(), set(), 0
-    if eval_tasks_present:
-        prompt_hashes, output_hashes, n_eval = load_eval_digests(
-            args.eval_tasks)
+    assert_pinned_eval_source(eval_filter_source)
+    prompt_hashes, output_hashes, n_eval = load_eval_digests(
+        eval_filter_source)
+    if n_eval != 200 or len(prompt_hashes) != 200:
+        raise ValueError(
+            "filtre éval refusé : %d tâches / %d empreintes de "
+            "consigne, attendu le jeu figé de 200 tâches"
+            % (n_eval, len(prompt_hashes)))
     modules = {"v3": (synthetic_v3, args.v3_count,
                       args.v3_dataset_seed),
                "v4": (synthetic_v4, args.v4_count,
@@ -1132,6 +1221,7 @@ def main(argv=None) -> int:
 
     dataset_phase = {
         "eval_tasks": n_eval,
+        "eval_filter_source": eval_filter_source,
         "eval_overlap_combined": overlap,
         "cross_dedup": cross_dedup,
         "combined": {
@@ -1242,7 +1332,8 @@ def main(argv=None) -> int:
             min_lr_ratio=args.min_lr_ratio,
             max_grad_norm=args.max_grad_norm, val_fraction=0.0,
             val_every=args.val_every, val_batches=args.val_batches,
-            resume_from=resume, tokenizer_kind="bpe",
+            resume_from=resume, resume_mode=resume_mode,
+            tokenizer_kind="bpe",
             merges_path=args.merges, dataset_jsonl=train_path,
             val_dataset_jsonl=val_path, completion_only=True,
             completion_length_bucket=True,
@@ -1252,7 +1343,8 @@ def main(argv=None) -> int:
             summary, plan)
         report["phases"]["train"] = {
             "summary": summary, "history": history,
-            "resume_from": resume, "fresh": resume is None,
+            "resume_from": resume, "resume_mode": resume_mode,
+            "fresh": resume is None,
             "lr_schedule": "linear warmup (%d optimizer steps) then "
                            "cosine to %g x peak %g"
                            % (args.warmup_steps, args.min_lr_ratio,
