@@ -358,7 +358,8 @@ def _final_state_matches(run: dict, spec: List[dict],
         return state_digest({name: variables[name] for name in names})
 
     interp = _digest(run.get("variables") or {}) == expected_digest
-    vm = bool(run.get("vm_trapped") is None
+    vm = bool(run.get("vm_completed") is True
+              and run.get("vm_trapped") is None
               and _digest(run.get("vm_variables") or {})
               == expected_digest)
     return interp, vm
@@ -380,7 +381,8 @@ def _check_state(task: dict, code: str, first_run: dict,
 
     def _both(run, expected):
         interp = _state_matches(run.get("variables") or {}, expected)
-        vm = bool(run.get("vm_trapped") is None
+        vm = bool(run.get("vm_completed") is True
+                  and run.get("vm_trapped") is None
                   and _state_matches(run.get("vm_variables") or {},
                                      expected))
         return interp, vm
@@ -461,6 +463,7 @@ def _check_state(task: dict, code: str, first_run: dict,
                 variant_checked += 1
                 if not (output_digest(run["output"])
                         == variant_hashes[variant]
+                        and run.get("vm_completed") is True
                         and run["vm_trapped"] is None
                         and output_digest(run["vm_output"])
                         == variant_hashes[variant]):
@@ -567,7 +570,8 @@ def score_response(task: dict, response: str,
         "has_code": False, "v7_header": False, "parse": False,
         "allowlisted": False, "constrained": True, "run": False,
         "vm_agree": False, "output_match": False,
-        "vm_output_match": False, "vm_faithful": False,
+        "vm_output_match": False, "vm_completed": False,
+        "vm_faithful": False,
         "state_preserved": None, "state_verified": False,
         "vm_state_preserved": None, "state_lines_present": None,
         "state_inputs_checked": 0,
@@ -609,15 +613,21 @@ def score_response(task: dict, response: str,
     result["parse"] = bool(run["parse"])
     result["allowlisted"] = bool(run["allowlisted"])
     result["run"] = bool(run["run"])
+    result["vm_completed"] = bool(run.get("vm_completed") is True
+                                  and run["vm_trapped"] is None)
     result["vm_agree"] = bool(
-        run["vm_trapped"] is None and run["vm_output"] == run["output"])
+        result["vm_completed"]
+        and run["vm_output"] == run["output"])
     result["output_match"] = bool(
         run["run"]
         and output_digest(run["output"]) == task["expected_output_sha256"])
     # Verdict de fidélité VM : sa propre trace, terminée sans trap.
     # L'état VM est ajouté après le contrôle de conservation.
+    # Sans preuve de fin d'exécution VM (et parse/run), une trace
+    # VM vide par défaut ne vaut pas trace conforme : 0148.
     result["vm_output_match"] = bool(
-        run["vm_trapped"] is None
+        result["parse"] and result["allowlisted"] and result["run"]
+        and result["vm_completed"]
         and output_digest(run["vm_output"])
         == task["expected_output_sha256"])
     if run["error"]:
@@ -646,7 +656,8 @@ def score_response(task: dict, response: str,
                        and result["final_state_checked"] == 3
                        and result["final_state_match"] is True))
     result["vm_faithful"] = bool(
-        result["vm_output_match"] and coverage_ok
+        result["parse"] and result["run"] and result["vm_completed"]
+        and result["vm_output_match"] and coverage_ok
         and result["vm_state_preserved"] is not False)
 
     code_ok = bool(result["parse"] and result["allowlisted"]

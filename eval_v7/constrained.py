@@ -247,7 +247,8 @@ def _run_in_worker(code: str) -> dict:
     import uvi_engine as engine
     result = {"parse": False, "allowlisted": False, "run": False,
               "output": [], "diagnostics": [], "variables": {},
-              "vm_output": [], "vm_trapped": None, "vm_variables": {},
+              "vm_output": [], "vm_trapped": None, "vm_completed": False,
+              "vm_variables": {},
               "constructs": {}, "error": ""}
     try:
         nodes = engine.UVIParser(engine.UVILexer()).parse_program(
@@ -302,6 +303,13 @@ def _run_in_worker(code: str) -> dict:
                                for x in vm_result.output[:MAX_OUTPUT_LINES]]
         result["vm_trapped"] = (None if vm_result.trapped is None
                                 else str(vm_result.trapped)[:200])
+        # Preuve explicite de fin d'exécution VM (revue Ylan PR #11,
+        # faux positif 0148) : vm_trapped=None est aussi la valeur
+        # par défaut quand rien n'a tourné (parse refusé, allowlist,
+        # interpréteur en échec) ; seul un vm.run() revenu sans trap
+        # pose vm_completed, avec le nombre de pas exécutés.
+        result["vm_completed"] = vm_result.trapped is None
+        result["vm_steps"] = int(vm_result.steps)
         result["vm_variables"] = {
             str(k): encode_value(v)
             for k, v in list((vm_result.variables or {}).items())
@@ -383,7 +391,8 @@ def run_constrained(code: str,
     ou crash du worker est rapporté dans le dict retourné."""
     failure = {"parse": False, "allowlisted": False, "run": False,
                "output": [], "diagnostics": [], "variables": {},
-               "vm_output": [], "vm_trapped": None, "vm_variables": {},
+               "vm_output": [], "vm_trapped": None, "vm_completed": False,
+              "vm_variables": {},
                "constructs": {}, "error": "", "constrained": True}
     if not isinstance(code, str) or len(code) > MAX_CODE_CHARS \
             or code.count("\n") > MAX_CODE_LINES:
@@ -444,7 +453,8 @@ def _worker() -> int:
         print(json.dumps({"parse": False, "allowlisted": False,
                           "run": False, "output": [], "diagnostics": [],
                           "variables": {}, "vm_output": [],
-                          "vm_trapped": None, "vm_variables": {},
+                          "vm_trapped": None, "vm_completed": False,
+                          "vm_variables": {},
                           "error": "limites de processus indisponibles "
                                    "sur cette plateforme"}))
         return 0
@@ -461,7 +471,7 @@ def _worker() -> int:
         payload = {"parse": False, "allowlisted": False, "run": False,
                    "output": [], "diagnostics": [], "variables": {},
                    "vm_output": [], "vm_trapped": None,
-                   "vm_variables": {},
+                   "vm_completed": False, "vm_variables": {},
                    "error": "%s: %s" % (type(exc).__name__, exc)}
     text = json.dumps(payload, ensure_ascii=False)
     if len(text.encode("utf-8")) > MAX_WORKER_STDOUT:

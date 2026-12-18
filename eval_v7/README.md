@@ -98,8 +98,13 @@
   Cette parité VM/interpréteur des *références* reste vérifiée côté
   générateur. Côté notation des sorties de modèle, la parité
   (`vm_agree`) reste une métrique rapportée à part, mais le verdict
-  de fidélité VM (`vm_faithful`) conditionne la réussite : VM
-  terminée sans trap, sa propre trace conforme à l'empreinte
+  de fidélité VM (`vm_faithful`) conditionne la réussite : fin
+  d'exécution VM prouvée explicitement (`vm_completed`, posé par
+  le worker uniquement quand `vm.run()` revient sans trap —
+  `vm_trapped=None` seul est aussi la valeur par défaut d'un
+  candidat non parsable, faux positif 0148 à trace attendue vide,
+  revue Ylan PR #11), parse et exécution interpréteur réussis,
+  sa propre trace conforme à l'empreinte
   attendue et état final VM conforme à chaque entrée. Un
   interpréteur vert avec une VM divergente ne passe pas.
 - **Conformité structurelle (indicateur séparé)** : `vm_faithful`

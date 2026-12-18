@@ -406,6 +406,44 @@ def test_vm_fidelity_required_even_when_interpreter_green(monkeypatch):
     assert scored["passed"] is False
 
 
+def test_vm_faithful_requires_explicit_vm_completion_proof():
+    # Faux positif 0148 (revue Ylan PR #11, 18 déc. 2026) : tâche
+    # diagnostics à trace attendue VIDE (« afficher grand si x
+    # dépasse le seuil, rien sinon », x=5). Le script fautif public
+    # ne parse pas et ne s'exécute pas, mais vm_trapped=None et
+    # vm_output=[] par défaut donnaient vm_output_match/vm_faithful
+    # vrais. Sans preuve explicite de fin d'exécution VM, faux.
+    task = _task("diagnostics", [], subcategory="inline_block_body")
+    faulty = "@UVI\n@SYNTAX INDENT\nx = 5\n~ x > 8 -> ! \"grand\"\n"
+    scored = score_response(task, faulty)
+    assert scored["parse"] is False, scored
+    assert scored["run"] is False
+    assert scored["vm_completed"] is False
+    assert scored["vm_output_match"] is False
+    assert scored["vm_faithful"] is False
+    assert scored["passed"] is False
+    # Réponse vide / sans code : même refus, jamais fidèle.
+    empty = score_response(task, "")
+    assert empty["vm_completed"] is False
+    assert empty["vm_faithful"] is False
+    # Script valide réellement silencieux : il termine en VM, la
+    # preuve est posée, et il reste fidèle (et réussi).
+    silent = ("@UVI\n@SYNTAX INDENT\nx = 5\n~ x > 8 ->\n"
+              "    ! \"grand\"\n")
+    scored = score_response(task, silent)
+    assert scored["parse"] is True and scored["run"] is True, scored
+    assert scored["vm_completed"] is True
+    assert scored["vm_output_match"] is True
+    assert scored["vm_faithful"] is True
+    assert scored["passed"] is True
+    # Le worker contraint pose la preuve (et les pas) uniquement
+    # après un vm.run() revenu sans trap.
+    run = run_constrained(silent)
+    assert run["vm_completed"] is True and run["vm_steps"] > 0
+    run = run_constrained(faulty)
+    assert run["vm_completed"] is False
+
+
 def test_state_bench_provides_inputs_and_vm_checked_each_input():
     task = _task("state_conservation", ["alpha=15 beta=47 gamma=15"],
                  preserve=["beta = 47", "gamma = 15"],
