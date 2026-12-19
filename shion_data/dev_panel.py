@@ -118,9 +118,13 @@ def _gen(category, rng):
         seuil = rng.randint(10, 80)
         value = seuil  # égalité: > donne la mauvaise branche
         oui, non = rng.choice(_LABELS)
+        # Un seul défaut (Ylan 6424377164) : l'opérateur. Les
+        # libellés restent corrects, sinon à l'égalité le mauvais
+        # `>` tombe sur le `else` inversé et la copie du bloc
+        # fautif passe à tort.
         buggy = (f"{var} = {value}\n~ {var} > {seuil} ->\n"
-                 f"    ! \"{non} : {{{var}}}\"\n|| ->\n"
-                 f"    ! \"{oui} : {{{var}}}\"")
+                 f"    ! \"{oui} : {{{var}}}\"\n|| ->\n"
+                 f"    ! \"{non} : {{{var}}}\"")
         code = _prog(
             f"{var} = {value}\n~ {var} >= {seuil} ->\n"
             f"    ! \"{oui} : {{{var}}}\"\n|| ->\n"

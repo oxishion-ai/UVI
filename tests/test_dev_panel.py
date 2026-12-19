@@ -58,6 +58,24 @@ def test_threshold_equality_negative_control():
             wrong, record["expected_output"])["output_match"]
 
 
+def test_diagnostic_prompt_copy_fails_reference_passes():
+    """Ylan 6424377164 : copier le bloc fautif doit échouer."""
+    from shion_data.synthetic import verify_code
+    records, _ = _panel()
+    diag = [r for r in records
+            if r["category"] == "diagnostic_repair_long"]
+    assert len(diag) == 15
+    for record in diag:
+        prompt = record["messages"][1]["content"]
+        buggy = prompt.split("```uvi\n")[1].split("```")[0]
+        reference = record["messages"][2]["content"].split(
+            "```uvi\n")[1].split("```")[0]
+        assert verify_code(
+            reference, record["expected_output"])["output_match"]
+        assert not verify_code(
+            buggy, record["expected_output"])["output_match"]
+
+
 def test_protected_state_mutate_restore_negative_control():
     """Mutation suivie de restauration : trace juste, écriture refusée."""
     from shion_data.dev_panel import protected_state_preserved
