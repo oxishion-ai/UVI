@@ -133,6 +133,28 @@ def migrate_legacy_state(state_path: str, out_path: str,
             "source_sha256": _sha256_file(state_path)}
 
 
+def exact_remainder(state_path: str) -> int:
+    """Reliquat exact : planned_total_steps - pas enregistré.
+
+    Revue Ylan 6422584573 : transmettre le reliquat, jamais la
+    phase entière, jamais basculer en extend. Reliquat nul ou
+    négatif = refus propre (phase déjà terminée)."""
+    import numpy as np
+    with np.load(state_path) as data:
+        meta = json.loads(str(data["meta_json"][0]))
+        step = int(data["step"][0])
+    planned = (meta.get("run") or {}).get("planned_total_steps")
+    if planned is None:
+        raise ValueError("reprise exact : planned_total_steps absent")
+    remainder = int(planned) - step
+    if remainder <= 0:
+        raise ValueError(
+            "reprise exact : reliquat %d (pas %d, planifié %d), "
+            "phase terminée, rien à reprendre"
+            % (remainder, step, int(planned)))
+    return remainder
+
+
 def group_split(records, val_fraction=0.1, seed=0):
     """Découpage train/val par groupe entier (jamais par index)."""
     groups = {}
@@ -209,6 +231,27 @@ def preflight(args) -> dict:
         120, seed=DEV_SEED, dev=True,
         eval_prompt_hashes=prompt_hashes,
         eval_output_hashes=output_hashes)
+    binding = baseline.get("binding") or {}
+    dev_hash = __import__("hashlib").sha256(
+        "\n".join(sorted(r["prompt_sha256"]
+                          for r in dev60)).encode()).hexdigest()
+    if binding.get("dev_prompt_hashes_sha256") != dev_hash:
+        raise ValueError(
+            "baseline non liée aux tâches dev régénérées "
+            "(empreintes absentes ou différentes) : remesurer")
+    ckpt_state = os.path.join(
+        baseline.get("checkpoint") or "", "training_state.npz")
+    if not binding.get("checkpoint_state_sha256") or \
+            not os.path.isfile(ckpt_state) or \
+            _sha256_file(ckpt_state) != \
+            binding["checkpoint_state_sha256"]:
+        raise ValueError(
+            "baseline non liée au checkpoint v5 mesuré "
+            "(SHA état absent ou différent) : remesurer")
+    for label in ("v5_reference_T0.2", "greedy"):
+        if not (results.get(label) or {}).get("settings"):
+            raise ValueError(
+                "baseline sans réglages de décodage (%s)" % label)
     guard = dev60 + dev120
     records, stats = generate_dataset(
         args.count, eval_prompt_hashes=prompt_hashes,
@@ -320,8 +363,11 @@ def main(argv=None) -> int:
         json.dump(manifest, handle, ensure_ascii=False, indent=2)
     print("Migration état hérité:", migration, flush=True)
     cfg = replace(MICRO, name="shion-micro-rope-bpe", use_rope=True)
+    steps = (exact_remainder(args.resume)
+             if args.resume_mode == "exact"
+             else plan["micro_steps"])
     summary = train(
-        cfg, None, args.out, steps=plan["micro_steps"],
+        cfg, None, args.out, steps=steps,
         seq_len=SEQ_LEN, grad_accum_steps=2, batch_size=BATCH_SIZE,
         lr=args.lr, seed=0, log_every=50, save_every=100,
         warmup_steps=25, min_lr_ratio=0.1, max_grad_norm=1.0,

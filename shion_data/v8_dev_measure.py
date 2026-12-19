@@ -10,6 +10,7 @@ la construction de contrôle. Aucune réponse d'éval utilisée.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -62,8 +63,17 @@ def main(argv=None) -> int:
             temperature=0.2, top_p=0.9, repetition_penalty=1.0),
         "greedy": DecodingSettings(temperature=0.0),
     }
-    out = {"checkpoint": args.checkpoint, "dev_stats": stats,
-           "dev_n": len(dev), "results": {}}
+    state = os.path.join(args.checkpoint, "training_state.npz")
+    binding = {
+        "checkpoint_state_sha256": hashlib.sha256(
+            open(state, "rb").read()).hexdigest()
+        if os.path.isfile(state) else None,
+        "dev_prompt_hashes_sha256": hashlib.sha256(
+            "\n".join(sorted(r["prompt_sha256"]
+                              for r in dev)).encode()).hexdigest(),
+        "dev_seed": DEV_SEED, "generation_seed": 1234}
+    out = {"checkpoint": args.checkpoint, "binding": binding,
+           "dev_stats": stats, "dev_n": len(dev), "results": {}}
     for label, cfg in settings.items():
         rows = []
         for record in dev:

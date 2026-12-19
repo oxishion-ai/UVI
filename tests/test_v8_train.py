@@ -58,3 +58,18 @@ def test_core_train_resume_modes_are_validated_ones():
     import shion_data.v8_train as v8
     src = inspect.getsource(v8.main)
     assert 'default="phase"' in src
+
+
+def test_exact_remainder_transmits_reliquat_not_phase(tmp_path):
+    import numpy as np
+    from shion_data.v8_train import exact_remainder
+    state = tmp_path / "state.npz"
+    meta = {"config": {}, "run": {"planned_total_steps": 16}}
+    np.savez(state, step=np.array([4]),
+             meta_json=np.array([json.dumps(meta)]))
+    assert exact_remainder(str(state)) == 12
+    meta["run"]["planned_total_steps"] = 4
+    np.savez(state, step=np.array([4]),
+             meta_json=np.array([json.dumps(meta)]))
+    with pytest.raises(ValueError, match="reliquat"):
+        exact_remainder(str(state))

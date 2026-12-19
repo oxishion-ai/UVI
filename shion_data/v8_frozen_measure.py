@@ -38,8 +38,17 @@ def main(argv=None) -> int:
         ids = [d["id"] for d in json.load(handle)["eval"]["details"]]
     if len(ids) != 40 or len(set(ids)) != 40:
         raise SystemExit("IDs historiques inattendus : %d" % len(ids))
+    # Revue Ylan 6422933565 : comparer aux IDs du sous-ensemble
+    # public déterministe, pas seulement leur nombre.
     sys.path.insert(0, harness_dir)
     sys.path.insert(0, REPO_ROOT)
+    from shion_data.v6_run import stratified_eval_subset
+    from eval_v7.harness import read_jsonl as _read
+    _tasks = _read(eval_tasks)
+    _expected = [t["id"] for t in stratified_eval_subset(_tasks, 8)]
+    if sorted(ids) != sorted(_expected):
+        raise SystemExit(
+            "IDs != sous-ensemble stratifié public déterministe")
     from eval_v7.harness import read_jsonl, score_response
     from shion.config import config_from_meta
     from shion.engine import ShionEngine
@@ -91,6 +100,13 @@ def main(argv=None) -> int:
            "checkpoint_dir": checkpoint_dir,
            "raw": aggregate(raw_results),
            "system": aggregate(system_results),
+           "vm_and_structural": {
+               "raw": sum(1 for r in raw_results
+                          if r.get("vm_faithful")
+                          and r.get("structural_compliance")),
+               "system": sum(1 for r in system_results
+                             if r.get("vm_faithful")
+                             and r.get("structural_compliance"))},
            "per_id": per_id}
     with open(os.path.expanduser(args.out), "w",
               encoding="utf-8") as handle:
