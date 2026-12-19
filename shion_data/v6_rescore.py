@@ -146,9 +146,18 @@ def main(argv=None) -> int:
               encoding="utf-8") as handle:
         report = json.load(handle)
     details = report["eval"]["details"]
-    sys.path.insert(0, harness_dir)
+    # Ordre sys.path (revue Ylan PR #11, 6420248833) : REPO_ROOT
+    # d'abord, checkout demandé ensuite en tête, pour que le harnais
+    # demandé prime sur un éventuel eval_v7 du dépôt courant — et
+    # non l'inverse. Le contrôle fail-closed juste après import
+    # attrape en outre tout module eval_v7 déjà en cache venu
+    # d'ailleurs : refus explicite, aucun rapport produit.
     sys.path.insert(0, REPO_ROOT)
+    from shion_data.v6_run import assert_harness_matches_declared
+    sys.path.insert(0, harness_dir)
     from eval_v7.harness import read_jsonl, score_response
+    verified_harness_identity = assert_harness_matches_declared(
+        harness_dir)
 
     tasks = {t["id"]: t for t in read_jsonl(eval_tasks)}
     answers = {a["id"]: a for a in read_jsonl(
@@ -174,12 +183,15 @@ def main(argv=None) -> int:
                     "IDs first, raw/repair separate, structural via "
                     "bench b6be874, aggregate discrepancies if "
                     "vm_faithful still 0, coverage apart",
-        "bench_structural_commit": BENCH_STRUCTURAL_COMMIT,
-        # Provenance liée aux modules réellement importés, pas au
-        # seul répertoire annoncé (revue Ylan PR #11).
-        "harness_identity": __import__(
-            "shion_data.v6_run", fromlist=["harness_identity"]
-        ).harness_identity(harness_dir),
+        # Libellé historique du protocole, PAS une preuve du code
+        # importé (revue Ylan PR #11) : la preuve est
+        # harness_identity, vérifiée fail-closed juste après import.
+        "bench_structural_commit_historical_label":
+            BENCH_STRUCTURAL_COMMIT,
+        "bench_structural_commit_note":
+            "historical protocol label only; not evidence of the "
+            "imported code — see harness_identity",
+        "harness_identity": verified_harness_identity,
         "ids": [d["id"] for d in details],
         "raw": aggregate(raw_results),
         "system_repair": aggregate(system_results),

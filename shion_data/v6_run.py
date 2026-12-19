@@ -1217,6 +1217,33 @@ def harness_identity(harness_dir: str) -> dict:
         and len(loaded) == len(EXPECTED_HARNESS_MODULES),
     }
 
+
+def assert_harness_matches_declared(harness_dir: str) -> dict:
+    """Contrôle fail-closed juste après l'import du harnais
+    (revue Ylan PR #11, 6420248833).
+
+    À appeler immédiatement après ``from eval_v7.harness import …``,
+    avant tout scoring : si les modules ``eval_v7.*`` réellement
+    chargés ne proviennent pas tous du checkout demandé (module déjà
+    en cache, autre entrée ``sys.path`` prioritaire, module manquant),
+    refuse de produire un rapport comparable plutôt que d'étiqueter
+    le checkout annoncé. L'erreur nomme les chemins réels vs demandé.
+    Retourne l'identité vérifiée, à réutiliser telle quelle dans le
+    rapport (pas de recalcul ultérieur qui pourrait diverger)."""
+    identity = harness_identity(harness_dir)
+    if identity["loaded_matches_declared_dir"]:
+        return identity
+    real = ", ".join(
+        "%s=%s" % (e["name"], e["file"])
+        for e in identity["loaded_modules"]) or "(aucun module chargé)"
+    raise RuntimeError(
+        "harnais importé != checkout demandé : refus de produire un "
+        "rapport comparable. Checkout demandé : %s ; modules "
+        "réellement chargés : %s ; modules manquants : %s"
+        % (os.path.realpath(harness_dir), real,
+           ", ".join(identity["missing_modules"]) or "(aucun)"))
+
+
 def resolve_resume_mode(args: argparse.Namespace,
                         resume: Optional[str]) -> str:
     """Mode de reprise effectif, explicite et contrôlé ici.
@@ -1658,6 +1685,12 @@ def main(argv=None) -> int:
     if not args.skip_eval:
         sys.path.insert(0, args.eval_harness_dir)
         from eval_v7.harness import read_jsonl, score_response
+        # Fail-closed immédiat (revue Ylan PR #11) : un module déjà
+        # en cache ou venu d'ailleurs contourne l'insertion sys.path
+        # ci-dessus ; on refuse avant tout scoring plutôt que de
+        # produire un rapport étiqueté du mauvais checkout.
+        verified_harness_identity = assert_harness_matches_declared(
+            args.eval_harness_dir)
 
         tasks = read_jsonl(args.eval_tasks)
         subset = stratified_eval_subset(tasks, args.eval_per_category)
@@ -1706,8 +1739,9 @@ def main(argv=None) -> int:
         # figé (revue Ylan PR #11) ; bench_commit historique conservé
         # comme commit des tâches/empreintes figées.
         eval_report["bench_commit"] = BENCH_COMMIT
-        eval_report["harness_identity"] = harness_identity(
-            args.eval_harness_dir)
+        # Identité vérifiée juste après import, réutilisée telle
+        # quelle : c'est elle qui a autorisé le scoring ci-dessus.
+        eval_report["harness_identity"] = verified_harness_identity
         structural_keys = sorted({
             key for _task, result in raw_results + system_results
             for key in result if "structural" in key})

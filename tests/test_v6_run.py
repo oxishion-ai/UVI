@@ -633,3 +633,46 @@ def test_harness_identity_no_loaded_module_invents_nothing(
     assert identity["loaded_matches_declared_dir"] is False
     assert identity["missing_modules"] == list(
         v6_run.EXPECTED_HARNESS_MODULES)
+
+
+def test_assert_harness_matches_declared_refuses_elsewhere(
+        tmp_path, monkeypatch):
+    # Revue Ylan PR #11 (6420248833) : identité vérifiée juste après
+    # import, fail-closed. Modules chargés depuis un autre chemin que
+    # le checkout demandé -> refus explicite nommant les deux chemins,
+    # aucun rapport comparable.
+    declared = tmp_path / "declared"
+    (declared / "eval_v7").mkdir(parents=True)
+    elsewhere = tmp_path / "elsewhere"
+    _fake_loaded_harness(monkeypatch, elsewhere, "modifié")
+    with pytest.raises(RuntimeError) as excinfo:
+        v6_run.assert_harness_matches_declared(str(declared))
+    message = str(excinfo.value)
+    assert str(declared) in message
+    assert str(elsewhere) in message
+    assert "refus" in message
+
+
+def test_assert_harness_matches_declared_accepts_conforming(
+        tmp_path, monkeypatch):
+    # Import conforme au checkout demandé -> accepté, identité
+    # vérifiée retournée pour réutilisation dans le rapport.
+    declared = tmp_path / "declared"
+    _fake_loaded_harness(monkeypatch, declared, "déclaré")
+    identity = v6_run.assert_harness_matches_declared(str(declared))
+    assert identity["loaded_matches_declared_dir"] is True
+    assert identity["missing_modules"] == []
+    assert all(e["in_declared_harness_dir"]
+               for e in identity["loaded_modules"])
+
+
+def test_assert_harness_matches_declared_refuses_missing(
+        tmp_path, monkeypatch):
+    # Aucun module chargé (import contourné/partiel) -> refus aussi :
+    # pas d'identité, pas de rapport comparable.
+    import sys as _sys
+    for name in v6_run.EXPECTED_HARNESS_MODULES:
+        monkeypatch.delitem(_sys.modules, name, raising=False)
+    with pytest.raises(RuntimeError) as excinfo:
+        v6_run.assert_harness_matches_declared(str(tmp_path))
+    assert "eval_v7.harness" in str(excinfo.value)
