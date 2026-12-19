@@ -34,7 +34,7 @@ def load_anchor():
         return json.load(handle)
 
 
-def measure(checkpoint):
+def measure(checkpoint, scaffold=False):
     from shion.config import config_from_meta
     from shion.engine import ShionEngine
     from shion.memory import load_meta
@@ -71,7 +71,11 @@ def measure(checkpoint):
                            repetition_penalty=1.0)
     rows = []
     for record in records:
-        text = backend(record["messages"][1]["content"], cfg, 1234)
+        prompt = record["messages"][1]["content"]
+        if scaffold:
+            from shion_data.instruction_scaffold import apply_scaffold
+            prompt = apply_scaffold(prompt)
+        text = backend(prompt, cfg, 1234)
         code = extract_code(text)
         check = verify_code(code, record["expected_output"])
         constructs = ast_constructs(code)
@@ -105,6 +109,7 @@ def measure(checkpoint):
     identity["manifest_sha256"] = anchor["manifest_sha256"]
     identity["preregistration_version"] = PREREGISTRATION["version"]
     identity["checkpoint_identity"] = checkpoint_identity(checkpoint)
+    identity["instruction_scaffold"] = bool(scaffold)
     return {"panel_stats": stats, "manifest": manifest,
             "identity": identity, "rows": rows,
             "checkpoint": checkpoint,
@@ -114,6 +119,8 @@ def measure(checkpoint):
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="shion_data.dev_evaluator")
     parser.add_argument("--checkpoint")
+    parser.add_argument("--scaffold", action="store_true",
+                        help="aide déterministe extraite de la consigne")
     parser.add_argument("--out")
     parser.add_argument("--combine", nargs=2,
                         metavar=("BASELINE", "CANDIDATE"))
@@ -139,7 +146,7 @@ def main(argv=None):
             json.dump(report, handle, ensure_ascii=False, indent=2)
         print(json.dumps(gate, ensure_ascii=False, indent=2))
         return 0
-    report = measure(args.checkpoint)
+    report = measure(args.checkpoint, scaffold=args.scaffold)
     os.makedirs(os.path.dirname(os.path.abspath(args.out)),
                 exist_ok=True)
     with open(args.out, "w", encoding="utf-8") as handle:
