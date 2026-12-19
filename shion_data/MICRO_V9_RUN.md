@@ -20,7 +20,7 @@
   249 train / 237 val).
 - Baseline dev v5 remesurée liée avant entraînement (60 cas,
   réglages/graines exacts, SHA d'état = `--resume` en `phase`,
-  empreintes des 166 fichiers d'inférence) ; elle reproduit les
+  empreintes des fichiers d'inférence) ; elle reproduit les
   chiffres v8 et ajoute la conformité au nom imposé : **0/10**.
 
 ## Entraînement
@@ -70,3 +70,12 @@ Brut/réparé séparés, fidélité/état/structure séparés :
 - Aucun merge, `main` intact, Shion désactivé par défaut. La
   porte d'Axel reste fermée sur ce lot : ni fidélité positive,
   ni structure imposée sur le figé.
+
+Note de réconciliation : le code poussé aligne le format de
+liaison sur la tête PR #12 `4c659a2` (bundle d'inférence complet
+`inference_files_sha256`, manifeste original adjacent à l'état
+repris en `exact`, budget `max_new_tokens` vérifié), en y ajoutant
+lignes/compteurs/réglages exacts et la conformité au nom imposé.
+Le run ci-dessus a été mesuré avec le format de liaison
+antérieur, équivalent sur l'état et les fichiers d'inférence ;
+toute reprise future remesurera la baseline au nouveau format.

@@ -30,43 +30,6 @@ def extract_code(text: str) -> str:
     return match.group(1) if match else text
 
 
-# Fichiers réellement chargés pour l'inférence par ShionEngine
-# (shion/memory.py : meta, fusions BPE, embedding quantifié, norme
-# finale, poids par couche). Le seul training_state.npz ne prouve
-# pas quels poids ont produit les réponses (Ylan 6422957154).
-_INFERENCE_CORE = ("meta.json", "bpe_merges.json",
-                   "embed.packed.npy", "embed.scales.npy",
-                   "embed.meta.json", "final_norm.npy")
-
-
-def inference_file_hashes(checkpoint_dir: str) -> dict:
-    """SHA-256 par chemin relatif des fichiers d'inférence."""
-    import glob as _glob
-    paths = [os.path.join(checkpoint_dir, name)
-             for name in _INFERENCE_CORE]
-    paths += sorted(_glob.glob(os.path.join(
-        checkpoint_dir, "layer_*", "*.npy")))
-    paths += sorted(_glob.glob(os.path.join(
-        checkpoint_dir, "layer_*", "*.meta.json")))
-    missing = [p for p in paths if not os.path.isfile(p)]
-    if missing:
-        raise ValueError(
-            "fichiers d'inférence absents du checkpoint : %s"
-            % ", ".join(os.path.basename(p) for p in missing))
-    hashes = {}
-    for path in paths:
-        rel = os.path.relpath(path, checkpoint_dir)
-        with open(path, "rb") as handle:
-            hashes[rel] = hashlib.sha256(handle.read()).hexdigest()
-    return hashes
-
-
-def inference_files_digest(hashes: dict) -> str:
-    return hashlib.sha256("\n".join(
-        "%s %s" % (rel, hashes[rel])
-        for rel in sorted(hashes)).encode()).hexdigest()
-
-
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="shion_data.v8_dev_measure")
     parser.add_argument("--checkpoint", default=os.path.expanduser(
@@ -101,22 +64,24 @@ def main(argv=None) -> int:
         "greedy": DecodingSettings(temperature=0.0),
     }
     state = os.path.join(args.checkpoint, "training_state.npz")
-    inference_hashes = inference_file_hashes(args.checkpoint)
     binding = {
         "checkpoint_state_sha256": hashlib.sha256(
             open(state, "rb").read()).hexdigest()
         if os.path.isfile(state) else None,
-        "inference_files": inference_hashes,
-        "inference_files_digest": inference_files_digest(
-            inference_hashes),
-        # Compatibilité format PR #12 @47dab27 (meta/BPE).
-        "inference_files_sha256": {
-            name: inference_hashes[name]
-            for name in ("meta.json", "bpe_merges.json")},
         "dev_prompt_hashes_sha256": hashlib.sha256(
             "\n".join(sorted(r["prompt_sha256"]
                               for r in dev)).encode()).hexdigest(),
-        "dev_seed": DEV_SEED, "generation_seed": 1234}
+        "dev_seed": DEV_SEED, "generation_seed": 1234,
+        # Bundle d'inférence complet (revue Ylan 6422974184) :
+        # tous les fichiers du checkpoint, poids quantifiés
+        # compris, pas seulement meta/BPE.
+        "inference_files_sha256": {
+            os.path.relpath(os.path.join(dirpath, name),
+                            args.checkpoint):
+            hashlib.sha256(open(os.path.join(dirpath, name),
+                                "rb").read()).hexdigest()
+            for dirpath, _dirs, files in os.walk(args.checkpoint)
+            for name in sorted(files)}}
     out = {"checkpoint": args.checkpoint, "binding": binding,
            "dev_stats": stats, "dev_n": len(dev), "results": {}}
     for label, cfg in settings.items():

@@ -127,10 +127,26 @@ def preflight(args) -> dict:
         120, seed=DEV_SEED, dev=True,
         eval_prompt_hashes=prompt_hashes,
         eval_output_hashes=output_hashes)
+    manifest_path = os.path.join(
+        os.path.dirname(os.path.abspath(args.resume)),
+        "v9_manifest.json") if args.resume_mode == "exact" else \
+        os.path.join(args.out, "v9_manifest.json")
     baseline_binding = validate_bound_baseline(
         baseline, args.dev_baseline, dev60, args.resume,
-        args.resume_mode,
-        os.path.join(args.out, "v9_manifest.json"), DEV_SEED)
+        args.resume_mode, manifest_path, DEV_SEED)
+    import hashlib as _hashlib
+    baseline_fingerprint = _hashlib.sha256(
+        open(args.dev_baseline, "rb").read()
+        + baseline_binding["checkpoint_state_sha256"].encode()
+        + baseline_binding["dev_prompt_hashes_sha256"].encode()
+    ).hexdigest()
+    if args.resume_mode == "exact":
+        with open(manifest_path, encoding="utf-8") as handle:
+            prior = json.load(handle)
+        if prior.get("baseline_fingerprint") != baseline_fingerprint:
+            raise ValueError(
+                "exact : empreinte baseline/origine différente "
+                "du manifeste original adjacent")
     records, stats = build_mixed_pool(
         v5_count=args.v5_count,
         imposed_count=args.imposed_count,
@@ -183,6 +199,7 @@ def preflight(args) -> dict:
             "separation_dev120": separation120,
             "merges_sha256": merges_sha,
             "baseline_binding": baseline_binding,
+            "baseline_fingerprint": baseline_fingerprint,
             "baseline": {k: {x: v[x] for x in
                              ("parse", "run", "exact_trace",
                               "vm_faithful_dev",
@@ -251,6 +268,8 @@ def main(argv=None) -> int:
                     "dev_baseline_v5": checked["baseline"],
                     "baseline_binding":
                         checked["baseline_binding"],
+                    "baseline_fingerprint":
+                        checked["baseline_fingerprint"],
                     "merges_sha256": checked["merges_sha256"],
                     "eval_filter_tasks": checked["n_eval"]}
         with open(os.path.join(args.out, "v9_manifest.json"), "w",

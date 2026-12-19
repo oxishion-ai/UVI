@@ -66,9 +66,11 @@ def _baseline(tmp_path, dev, state_bytes=b"state-v5",
     origin.mkdir(exist_ok=True)
     (origin / "training_state.npz").write_bytes(state_bytes)
     (origin / "meta.json").write_bytes(inference_bytes)
-    inference = {"meta.json": hashlib.sha256(
-        inference_bytes).hexdigest()}
-    from shion_data.v8_dev_measure import inference_files_digest
+    (origin / "bpe_merges.json").write_bytes(b"merges")
+    inference = {
+        "training_state.npz": hashlib.sha256(state_bytes).hexdigest(),
+        "meta.json": hashlib.sha256(inference_bytes).hexdigest(),
+        "bpe_merges.json": hashlib.sha256(b"merges").hexdigest()}
     rows = [{"id": r["id"], "parse": True, "run": True,
              "output_match": False, "vm_faithful_dev": False,
              "structural_compliance": False,
@@ -88,9 +90,6 @@ def _baseline(tmp_path, dev, state_bytes=b"state-v5",
         "binding": {
             "checkpoint_state_sha256": hashlib.sha256(
                 state_bytes).hexdigest(),
-            "inference_files": inference,
-            "inference_files_digest": inference_files_digest(
-                inference),
             "inference_files_sha256": dict(inference),
             "dev_prompt_hashes_sha256": hashlib.sha256(
                 "\n".join(sorted(r["prompt_sha256"]
@@ -122,6 +121,7 @@ def test_bound_baseline_phase_rejects_other_resume(tmp_path):
     other.mkdir()
     (other / "training_state.npz").write_bytes(b"state-v8")
     (other / "meta.json").write_bytes(b"weights-v5")
+    (other / "bpe_merges.json").write_bytes(b"merges")
     with pytest.raises(ValueError, match="autre état"):
         validate_bound_baseline(
             baseline, path, dev,

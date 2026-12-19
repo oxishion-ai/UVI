@@ -183,8 +183,6 @@ def validate_bound_baseline(baseline, baseline_path, dev_records,
     courant. Aucune écriture : lève avant toute réécriture.
     Retourne le résumé de liaison à conserver au manifeste.
     """
-    from shion_data.v8_dev_measure import inference_files_digest
-
     results = baseline.get("results") or {}
     if baseline.get("dev_n") != 60 or len(dev_records) != 60:
         raise ValueError(
@@ -243,21 +241,23 @@ def validate_bound_baseline(baseline, baseline_path, dev_records,
             "baseline non liée aux tâches dev régénérées "
             "(empreintes absentes ou différentes) : remesurer")
     state_sha = binding.get("checkpoint_state_sha256")
-    inference = binding.get("inference_files") or {}
-    core = binding.get("inference_files_sha256") or {}
-    if not state_sha or not inference or \
-            binding.get("inference_files_digest") != \
-            inference_files_digest(inference) or \
-            any(inference.get(name) != digest
-                for name, digest in core.items()):
+    # Bundle d'inférence complet (format PR #12 @4c659a2) :
+    # inference_files_sha256 = {chemin relatif: SHA} de tous les
+    # fichiers du checkpoint, poids quantifiés compris.
+    inference = binding.get("inference_files_sha256") or {}
+    if not state_sha or not isinstance(inference, dict) or \
+            not inference or "meta.json" not in inference or \
+            "bpe_merges.json" not in inference:
         raise ValueError(
-            "baseline sans empreintes des fichiers d'inférence "
-            "cohérentes : remesurer avec v8_dev_measure à jour")
+            "baseline sans bundle d'inférence complet : "
+            "remesurer avec v8_dev_measure à jour")
+    inference_digest = hashlib.sha256("\n".join(
+        "%s %s" % (rel, inference[rel])
+        for rel in sorted(inference)).encode()).hexdigest()
     summary = {
         "baseline_file_sha256": _sha256_file(baseline_path),
         "checkpoint_state_sha256": state_sha,
-        "inference_files_sha256":
-            binding["inference_files_digest"],
+        "inference_files_sha256": inference_digest,
         "dev_prompt_hashes_sha256": dev_hash,
         "origin_state_sha256": state_sha}
     if resume_mode == "phase":
@@ -266,10 +266,16 @@ def validate_bound_baseline(baseline, baseline_path, dev_records,
                 "baseline liée à un autre état que --resume "
                 "(phase) : remesurer sur le checkpoint de départ")
         origin_dir = os.path.dirname(os.path.abspath(resume_path))
+        current = {
+            os.path.relpath(os.path.join(dirpath, name), origin_dir)
+            for dirpath, _dirs, files in os.walk(origin_dir)
+            for name in files}
+        if set(inference) != current:
+            raise ValueError(
+                "baseline : bundle d'inférence différent du "
+                "répertoire de --resume : remesurer")
         for rel, digest in sorted(inference.items()):
-            path = os.path.join(origin_dir, rel)
-            if not os.path.isfile(path) or \
-                    _sha256_file(path) != digest:
+            if _sha256_file(os.path.join(origin_dir, rel)) != digest:
                 raise ValueError(
                     "baseline : fichier d'inférence %s différent "
                     "du répertoire de --resume : remesurer" % rel)
@@ -280,8 +286,16 @@ def validate_bound_baseline(baseline, baseline_path, dev_records,
                 "empreinte de baseline invérifiable, refus"
                 % manifest_path)
         with open(manifest_path, encoding="utf-8") as handle:
-            stored = (json.load(handle).get("baseline_binding")
-                      or {})
+            manifest = json.load(handle)
+        stored = manifest.get("baseline_binding") or {}
+        if not stored:
+            # Manifeste d'une phase lancée avant baseline_binding :
+            # l'appelant doit contrôler baseline_fingerprint.
+            if not manifest.get("baseline_fingerprint"):
+                raise ValueError(
+                    "reprise exact : manifeste sans empreinte de "
+                    "baseline, refus avant réécriture")
+            return summary
         for key in ("baseline_file_sha256",
                     "checkpoint_state_sha256",
                     "inference_files_sha256",
@@ -373,10 +387,29 @@ def preflight(args) -> dict:
         120, seed=DEV_SEED, dev=True,
         eval_prompt_hashes=prompt_hashes,
         eval_output_hashes=output_hashes)
+    # Baseline liée renforcée (Ylan 6422957154 + 6422974184) :
+    # 60 cas/lignes/compteurs, réglages exacts budget compris,
+    # bundle d'inférence complet désignant --resume en phase,
+    # manifeste original adjacent à l'état repris en exact.
+    manifest_path = os.path.join(
+        os.path.dirname(os.path.abspath(args.resume)),
+        "v8_manifest.json") if args.resume_mode == "exact" else \
+        os.path.join(args.out, "v8_manifest.json")
     baseline_binding = validate_bound_baseline(
         baseline, args.dev_baseline, dev60, args.resume,
-        args.resume_mode,
-        os.path.join(args.out, "v8_manifest.json"), DEV_SEED)
+        args.resume_mode, manifest_path, DEV_SEED)
+    baseline_fingerprint = hashlib.sha256(
+        open(args.dev_baseline, "rb").read()
+        + baseline_binding["checkpoint_state_sha256"].encode()
+        + baseline_binding["dev_prompt_hashes_sha256"].encode()
+    ).hexdigest()
+    if args.resume_mode == "exact":
+        with open(manifest_path, encoding="utf-8") as handle:
+            prior = json.load(handle)
+        if prior.get("baseline_fingerprint") != baseline_fingerprint:
+            raise ValueError(
+                "exact : empreinte baseline/origine différente "
+                "du manifeste original")
     guard = dev60 + dev120
     records, stats = generate_dataset(
         args.count, eval_prompt_hashes=prompt_hashes,
@@ -416,14 +449,8 @@ def preflight(args) -> dict:
             "separation_dev60": separation,
             "separation_dev120": separation120,
             "merges_sha256": merges_sha,
+            "baseline_fingerprint": baseline_fingerprint,
             "baseline_binding": baseline_binding,
-            "baseline_fingerprint": hashlib.sha256(
-                open(args.dev_baseline, "rb").read()
-                + baseline_binding[
-                    "checkpoint_state_sha256"].encode()
-                + baseline_binding[
-                    "dev_prompt_hashes_sha256"].encode()
-            ).hexdigest(),
             "baseline": {k: {x: v[x] for x in
                              ("parse", "run", "exact_trace",
                               "vm_faithful_dev",
@@ -478,9 +505,9 @@ def main(argv=None) -> int:
                 "separation_dev60": checked["separation_dev60"],
                 "separation_dev120": checked["separation_dev120"],
                 "dev_baseline_v5": checked["baseline"],
-                "baseline_binding": checked["baseline_binding"],
                 "baseline_fingerprint":
                     checked["baseline_fingerprint"],
+                "baseline_binding": checked["baseline_binding"],
                 "merges_sha256": checked["merges_sha256"],
                 "eval_filter_tasks": checked["n_eval"]}
     with open(os.path.join(args.out, "v8_manifest.json"), "w",
