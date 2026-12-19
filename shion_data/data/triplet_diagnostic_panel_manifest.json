@@ -1,0 +1,366 @@
+{
+ "manifest": {
+  "version": "triplet-diagnostic-dev-2026-12-19",
+  "seed": 20261261,
+  "count": 12,
+  "by_category": {
+   "assignment_only": 3,
+   "retour_only": 3,
+   "call_only": 3,
+   "triplet_combined": 3
+  },
+  "imposed_name_cases": 9,
+  "distinct_prompts": 12,
+  "normalized_prompt_templates": 4,
+  "normalized_code_templates": 4,
+  "condition_schedule": [
+   {
+    "case_id": "triplet-assignment_only-0000",
+    "category": "assignment_only",
+    "condition": "syntax_reminder",
+    "position_in_case": 0,
+    "prompt_sha256": "d5d12a7a9b8f822f9591fabbbc7e75c720435e81597b50ee51975222ad051070"
+   },
+   {
+    "case_id": "triplet-assignment_only-0000",
+    "category": "assignment_only",
+    "condition": "no_reminder",
+    "position_in_case": 1,
+    "prompt_sha256": "f2a89a0f4e83fb553c0c1138e5f78f0d50f20f01e2d326f24cb0cfbce219aace"
+   },
+   {
+    "case_id": "triplet-assignment_only-0001",
+    "category": "assignment_only",
+    "condition": "no_reminder",
+    "position_in_case": 0,
+    "prompt_sha256": "4247ae652ddca07542e8461de05f37fe3dde2efdc257b77f28c334e7fb14c852"
+   },
+   {
+    "case_id": "triplet-assignment_only-0001",
+    "category": "assignment_only",
+    "condition": "syntax_reminder",
+    "position_in_case": 1,
+    "prompt_sha256": "4dff7e2405648d40d6e8eb48f383b8f2a769431c50a24bcd78fd983508ce63b2"
+   },
+   {
+    "case_id": "triplet-assignment_only-0002",
+    "category": "assignment_only",
+    "condition": "syntax_reminder",
+    "position_in_case": 0,
+    "prompt_sha256": "ab85ea6516b138eff54d20935914aa92bf573198737717cc276cf448cfe6cbf3"
+   },
+   {
+    "case_id": "triplet-assignment_only-0002",
+    "category": "assignment_only",
+    "condition": "no_reminder",
+    "position_in_case": 1,
+    "prompt_sha256": "127887be0a291e5fb62da1b9853b40857e09f84bfe1dd643d90c022c329cca56"
+   },
+   {
+    "case_id": "triplet-retour_only-0000",
+    "category": "retour_only",
+    "condition": "no_reminder",
+    "position_in_case": 0,
+    "prompt_sha256": "8fc87ad3cee237609dc353bcd8628b0bc11382d43870542238c6e5898cff383b"
+   },
+   {
+    "case_id": "triplet-retour_only-0000",
+    "category": "retour_only",
+    "condition": "syntax_reminder",
+    "position_in_case": 1,
+    "prompt_sha256": "04102fc640ee0436059202b83200230b8044821e75c21e668424715fb153fa29"
+   },
+   {
+    "case_id": "triplet-retour_only-0001",
+    "category": "retour_only",
+    "condition": "syntax_reminder",
+    "position_in_case": 0,
+    "prompt_sha256": "fb81bdec52b7b8b441db1ddeb3c735c8700eace081ff98d9f8349215b3533f8c"
+   },
+   {
+    "case_id": "triplet-retour_only-0001",
+    "category": "retour_only",
+    "condition": "no_reminder",
+    "position_in_case": 1,
+    "prompt_sha256": "05a4f4eb041f63bb9c9bfa3f5d732569034f233ccfa721f73dde1df8da3f9c46"
+   },
+   {
+    "case_id": "triplet-retour_only-0002",
+    "category": "retour_only",
+    "condition": "no_reminder",
+    "position_in_case": 0,
+    "prompt_sha256": "7c4be5219726664f8b427bf2ebf329c4beb19cc4a8744a7e46404527c04f2242"
+   },
+   {
+    "case_id": "triplet-retour_only-0002",
+    "category": "retour_only",
+    "condition": "syntax_reminder",
+    "position_in_case": 1,
+    "prompt_sha256": "fbf920a628c1ff908383ff8634fd8cff0d7189c3c759a0f39f5567985a91f9da"
+   },
+   {
+    "case_id": "triplet-call_only-0000",
+    "category": "call_only",
+    "condition": "syntax_reminder",
+    "position_in_case": 0,
+    "prompt_sha256": "b772048f3bc592777257e0167fbfdf079f5f0006f61245484acf999a64486a7b"
+   },
+   {
+    "case_id": "triplet-call_only-0000",
+    "category": "call_only",
+    "condition": "no_reminder",
+    "position_in_case": 1,
+    "prompt_sha256": "99623623e47af9f55268ab2ba03b8723f84e8828fe5501841af3f930c4b4c0b2"
+   },
+   {
+    "case_id": "triplet-call_only-0001",
+    "category": "call_only",
+    "condition": "no_reminder",
+    "position_in_case": 0,
+    "prompt_sha256": "6574eb662e44af83c75fa43b092558460eed24fada4ad0f1ff148a5db7bee331"
+   },
+   {
+    "case_id": "triplet-call_only-0001",
+    "category": "call_only",
+    "condition": "syntax_reminder",
+    "position_in_case": 1,
+    "prompt_sha256": "4306d075fb8e6c9dd48ad6e90bd6fe330049007405755f8f292e28c00837ce43"
+   },
+   {
+    "case_id": "triplet-call_only-0002",
+    "category": "call_only",
+    "condition": "syntax_reminder",
+    "position_in_case": 0,
+    "prompt_sha256": "15aac87fe8474666c14172655ef4a9f0e1ee55bc6d871d39829d69f9c15fe42c"
+   },
+   {
+    "case_id": "triplet-call_only-0002",
+    "category": "call_only",
+    "condition": "no_reminder",
+    "position_in_case": 1,
+    "prompt_sha256": "22d738130cb74610245e32f751027c62084fe5da412bcfc8482f003dfda8a1ec"
+   },
+   {
+    "case_id": "triplet-triplet_combined-0000",
+    "category": "triplet_combined",
+    "condition": "no_reminder",
+    "position_in_case": 0,
+    "prompt_sha256": "c2f456e8e3ac1e3ceceedca13f82750292d94db881afaea234b982cb323589a3"
+   },
+   {
+    "case_id": "triplet-triplet_combined-0000",
+    "category": "triplet_combined",
+    "condition": "syntax_reminder",
+    "position_in_case": 1,
+    "prompt_sha256": "cb7f463907d3dedba7c60e159e65be139368061319d661e1072ab920ade6b270"
+   },
+   {
+    "case_id": "triplet-triplet_combined-0001",
+    "category": "triplet_combined",
+    "condition": "syntax_reminder",
+    "position_in_case": 0,
+    "prompt_sha256": "7c27c2c189b20af0f8e0f759ac75e189b74edd36e169cc67dbedae6d5e66592c"
+   },
+   {
+    "case_id": "triplet-triplet_combined-0001",
+    "category": "triplet_combined",
+    "condition": "no_reminder",
+    "position_in_case": 1,
+    "prompt_sha256": "b90f5113b0dbf6ed07e90075c1cd55f137fcbfbf2bcabf27cf811f6df6a6fb82"
+   },
+   {
+    "case_id": "triplet-triplet_combined-0002",
+    "category": "triplet_combined",
+    "condition": "no_reminder",
+    "position_in_case": 0,
+    "prompt_sha256": "5c900a3b5efe2bbddb44707343e0f8d2caddb3e9c16abba2638c8d1aa3f19de2"
+   },
+   {
+    "case_id": "triplet-triplet_combined-0002",
+    "category": "triplet_combined",
+    "condition": "syntax_reminder",
+    "position_in_case": 1,
+    "prompt_sha256": "09bd6d8fcbba2bdeea76f12bd55e12bb431747d28bb8b307fce9ca7103800ff4"
+   }
+  ],
+  "protocol_sha256": "5da6e14733c2490ba3ab190b746d3568f2f2a76a02eac168ab6dfaa35229a09c",
+  "scope": "lot diagnostic distinct figé avant génération ; cas du comparatif et du 3+3 non recyclés ; mesure ciblée, pas de généralisation",
+  "cases": [
+   {
+    "id": "triplet-assignment_only-0000",
+    "category": "assignment_only",
+    "prompt_sha256": "f2a89a0f4e83fb553c0c1138e5f78f0d50f20f01e2d326f24cb0cfbce219aace",
+    "code_sha256": "495a333938473b6927f7a62df4bbbc93adf9ddd30bb8c49591c81acd33ba7fe3",
+    "output_sha256": "69d4a184ec7bd91d89280df415ed22c6684617fd42aeac04813485ae6ef84ef0",
+    "prompt_normalized_sha256": "32140331567a558d8f7ef1cca56c71612cb012725fb801c582b2a33889af9102",
+    "code_normalized_sha256": "3b9d21eac9b4abfc8ea1310a5d44ba747b369b4255246473c56fc8b506dfa3bb",
+    "required_constructs": [],
+    "imposed_name_applicable": false,
+    "semantic_check_type": null,
+    "semantic_check_sha256": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b"
+   },
+   {
+    "id": "triplet-assignment_only-0001",
+    "category": "assignment_only",
+    "prompt_sha256": "4247ae652ddca07542e8461de05f37fe3dde2efdc257b77f28c334e7fb14c852",
+    "code_sha256": "ae1371540fbb4ffe5b55490134d4f1e96d144477487d9951ac9e2a558e8d20b8",
+    "output_sha256": "867fc5fb72acac9965396d2b65f66e8c8f5b0f942d577f222b0b60bad05b2bb7",
+    "prompt_normalized_sha256": "32140331567a558d8f7ef1cca56c71612cb012725fb801c582b2a33889af9102",
+    "code_normalized_sha256": "3b9d21eac9b4abfc8ea1310a5d44ba747b369b4255246473c56fc8b506dfa3bb",
+    "required_constructs": [],
+    "imposed_name_applicable": false,
+    "semantic_check_type": null,
+    "semantic_check_sha256": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b"
+   },
+   {
+    "id": "triplet-assignment_only-0002",
+    "category": "assignment_only",
+    "prompt_sha256": "127887be0a291e5fb62da1b9853b40857e09f84bfe1dd643d90c022c329cca56",
+    "code_sha256": "bde5b0c1137c9a607820028c0912a82b716450444019d60ce4c811d5a523d336",
+    "output_sha256": "74b7bf6ce8867c795672a143113497aab6748d990b95a97c9181c345533aae7a",
+    "prompt_normalized_sha256": "32140331567a558d8f7ef1cca56c71612cb012725fb801c582b2a33889af9102",
+    "code_normalized_sha256": "3b9d21eac9b4abfc8ea1310a5d44ba747b369b4255246473c56fc8b506dfa3bb",
+    "required_constructs": [],
+    "imposed_name_applicable": false,
+    "semantic_check_type": null,
+    "semantic_check_sha256": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b"
+   },
+   {
+    "id": "triplet-retour_only-0000",
+    "category": "retour_only",
+    "prompt_sha256": "8fc87ad3cee237609dc353bcd8628b0bc11382d43870542238c6e5898cff383b",
+    "code_sha256": "50f7e98f10ff33cbdc024c7c52e63706c4bf2925afa34400d067b6da9acc21b4",
+    "output_sha256": "4f8d83523b48a74422c2a0549acdf09a0582293768ce8f2cec3383498433ff89",
+    "prompt_normalized_sha256": "159d77facd79f27b580c520676462b32c462dbcd26879bc0dda81e0ca3135190",
+    "code_normalized_sha256": "a1f386b850bf59c54c960ad4ae70870587f7e79bd374d582487dd467ad95969e",
+    "required_constructs": [
+     "function"
+    ],
+    "imposed_name_applicable": true,
+    "semantic_check_type": "extra_call",
+    "semantic_check_sha256": "998e125fcbabe974f597a9ebf77edb7f279a13b210051854087fc9bf8517dc1d"
+   },
+   {
+    "id": "triplet-retour_only-0001",
+    "category": "retour_only",
+    "prompt_sha256": "05a4f4eb041f63bb9c9bfa3f5d732569034f233ccfa721f73dde1df8da3f9c46",
+    "code_sha256": "286d579caf3eb589e9cdd9926324da81b1bab7f12f4c89e99574293499838a39",
+    "output_sha256": "3627f8df966a3ce50a61ad31f44a25b3fb115615d91017881af5085a6e861242",
+    "prompt_normalized_sha256": "159d77facd79f27b580c520676462b32c462dbcd26879bc0dda81e0ca3135190",
+    "code_normalized_sha256": "a1f386b850bf59c54c960ad4ae70870587f7e79bd374d582487dd467ad95969e",
+    "required_constructs": [
+     "function"
+    ],
+    "imposed_name_applicable": true,
+    "semantic_check_type": "extra_call",
+    "semantic_check_sha256": "72a34aead6b7ca12c140400cede3aef051219d6f9cdabfcae46e186cf20a2aec"
+   },
+   {
+    "id": "triplet-retour_only-0002",
+    "category": "retour_only",
+    "prompt_sha256": "7c4be5219726664f8b427bf2ebf329c4beb19cc4a8744a7e46404527c04f2242",
+    "code_sha256": "5f6d7b48158acbd2a2ffcdd923b06cb2f9295e9db3f8c799ab0702ce640f78fb",
+    "output_sha256": "a68bbc435443a1bcdd2ad8694caf17d9c8916cfc2fc4fb399cab5d00a53fb7a1",
+    "prompt_normalized_sha256": "159d77facd79f27b580c520676462b32c462dbcd26879bc0dda81e0ca3135190",
+    "code_normalized_sha256": "a1f386b850bf59c54c960ad4ae70870587f7e79bd374d582487dd467ad95969e",
+    "required_constructs": [
+     "function"
+    ],
+    "imposed_name_applicable": true,
+    "semantic_check_type": "extra_call",
+    "semantic_check_sha256": "2c19834c74c6f3d97067ee592daf45e1f43295888e90987cde154469f1ecc63e"
+   },
+   {
+    "id": "triplet-call_only-0000",
+    "category": "call_only",
+    "prompt_sha256": "99623623e47af9f55268ab2ba03b8723f84e8828fe5501841af3f930c4b4c0b2",
+    "code_sha256": "a6f65f32ee8fa9754b885cfa9d0d4cbca4cfc005c9b11625e84c108fa5d2bf04",
+    "output_sha256": "3fba7a8974a0a84d42102f333b365ca6fefb48f5ea138e94cd549c49638dee2c",
+    "prompt_normalized_sha256": "a76b313f3dd2b3587fc2366a02246f40b793e219534d04ba9e4f83f567860728",
+    "code_normalized_sha256": "9471caf5783b07796800b5426ca3c04c28cbde232f9fac5edbe8ad4b26555612",
+    "required_constructs": [
+     "function"
+    ],
+    "imposed_name_applicable": true,
+    "semantic_check_type": "extra_call",
+    "semantic_check_sha256": "ff9603a12121bb3a6b08a6845709c3c647fe65df41c1e3d8d0d765e6799b5c9a"
+   },
+   {
+    "id": "triplet-call_only-0001",
+    "category": "call_only",
+    "prompt_sha256": "6574eb662e44af83c75fa43b092558460eed24fada4ad0f1ff148a5db7bee331",
+    "code_sha256": "168a16dc5b009aead597cf6cf13cd54849a41df341c9f3d70757f06a90226d97",
+    "output_sha256": "581a43a6611b2b659f9c3072ba58af41e087160f5ed8dd743f2820b4bd154015",
+    "prompt_normalized_sha256": "a76b313f3dd2b3587fc2366a02246f40b793e219534d04ba9e4f83f567860728",
+    "code_normalized_sha256": "9471caf5783b07796800b5426ca3c04c28cbde232f9fac5edbe8ad4b26555612",
+    "required_constructs": [
+     "function"
+    ],
+    "imposed_name_applicable": true,
+    "semantic_check_type": "extra_call",
+    "semantic_check_sha256": "ca1946591d6bd365b7b85f058183c1757fbc49dddcb2c715ac86ef52a0eee727"
+   },
+   {
+    "id": "triplet-call_only-0002",
+    "category": "call_only",
+    "prompt_sha256": "22d738130cb74610245e32f751027c62084fe5da412bcfc8482f003dfda8a1ec",
+    "code_sha256": "3000bee4216fcd91a2ab3cf62a92f50b78cb0f2948377d6fe169208389a00cc3",
+    "output_sha256": "e6763bb5e5064c2fed45456f183138666486365c6ba1b8a171ab8417428eee79",
+    "prompt_normalized_sha256": "a76b313f3dd2b3587fc2366a02246f40b793e219534d04ba9e4f83f567860728",
+    "code_normalized_sha256": "9471caf5783b07796800b5426ca3c04c28cbde232f9fac5edbe8ad4b26555612",
+    "required_constructs": [
+     "function"
+    ],
+    "imposed_name_applicable": true,
+    "semantic_check_type": "extra_call",
+    "semantic_check_sha256": "95f027c5ef25c0b821f51a5d47ddc17c30f1ec50415d15d62054ae776b12dc05"
+   },
+   {
+    "id": "triplet-triplet_combined-0000",
+    "category": "triplet_combined",
+    "prompt_sha256": "c2f456e8e3ac1e3ceceedca13f82750292d94db881afaea234b982cb323589a3",
+    "code_sha256": "4162a8ee0d6b79c7ad87d784b837ba663b05e79b0370dbf63637bfa70bdf611f",
+    "output_sha256": "1a6455227a00d8235c5b215e56a8f4ce31ea45284f1b3cc676357ea7333b2122",
+    "prompt_normalized_sha256": "b2f634443a0bac8c98ae5ae8f2a75dd2c1a7e207459e7754966f74c87a74b882",
+    "code_normalized_sha256": "676fa3e84feeb6d5263aabcf1da1c0a0c906217b2f6181dd28605ee9aeb30f37",
+    "required_constructs": [
+     "function"
+    ],
+    "imposed_name_applicable": true,
+    "semantic_check_type": "extra_call",
+    "semantic_check_sha256": "1e8e243231a61330d63ffb2b2619debedb7ae78465a5cfffae89a990d26ba3d0"
+   },
+   {
+    "id": "triplet-triplet_combined-0001",
+    "category": "triplet_combined",
+    "prompt_sha256": "b90f5113b0dbf6ed07e90075c1cd55f137fcbfbf2bcabf27cf811f6df6a6fb82",
+    "code_sha256": "d217fe0880edc9d8c75ac04ca9e42066d808d197cd7a7058842ab419d3618766",
+    "output_sha256": "8df0c23d14e1a360853498de85cdb4636d64ff61637773e79593286be077e3d9",
+    "prompt_normalized_sha256": "b2f634443a0bac8c98ae5ae8f2a75dd2c1a7e207459e7754966f74c87a74b882",
+    "code_normalized_sha256": "676fa3e84feeb6d5263aabcf1da1c0a0c906217b2f6181dd28605ee9aeb30f37",
+    "required_constructs": [
+     "function"
+    ],
+    "imposed_name_applicable": true,
+    "semantic_check_type": "extra_call",
+    "semantic_check_sha256": "5a0097353495c3f469e9f6258c97f78a5c4ae288e391c848ae82d17ef96c1109"
+   },
+   {
+    "id": "triplet-triplet_combined-0002",
+    "category": "triplet_combined",
+    "prompt_sha256": "5c900a3b5efe2bbddb44707343e0f8d2caddb3e9c16abba2638c8d1aa3f19de2",
+    "code_sha256": "fa6348c829d302e7dcedf7c57537344d2f1a6346b872b4bf71ccfa0e1ac8c6bc",
+    "output_sha256": "11b7cf3129c197b295e9b273017b8cd97f53cb2df3a397d5fb7d5450a027fcd2",
+    "prompt_normalized_sha256": "b2f634443a0bac8c98ae5ae8f2a75dd2c1a7e207459e7754966f74c87a74b882",
+    "code_normalized_sha256": "676fa3e84feeb6d5263aabcf1da1c0a0c906217b2f6181dd28605ee9aeb30f37",
+    "required_constructs": [
+     "function"
+    ],
+    "imposed_name_applicable": true,
+    "semantic_check_type": "extra_call",
+    "semantic_check_sha256": "9b1e74e0f666713d411d05f572c5487e8f701202dfdd841849b9a724c58b1a3f"
+   }
+  ]
+ },
+ "manifest_sha256": "091a1e2e119d33ee6995cfdab057aaf6f449a37e3463b59ac8b76ee9ef1b3cd4"
+}
