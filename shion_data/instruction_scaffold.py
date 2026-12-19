@@ -13,7 +13,14 @@ _IDENT = r"[A-Za-z_][A-Za-z0-9_]*"
 
 
 def extract_scaffold(prompt):
-    """Retourne le dict d'aide extrait de ``prompt`` (déterministe)."""
+    """Retourne le dict d'aide extrait de ``prompt`` (déterministe).
+
+    Le code cité à corriger (blocs ```) n'est jamais une source
+    d'exigences : seul le texte de la consigne compte (Ylan
+    6425385523). Les littéraux typés sont respectés : ``"42"``
+    est une chaîne, pas un entier.
+    """
+    prompt = re.sub(r"```.*?```", " ", prompt, flags=re.S)
     defs = []
     for name, params in re.findall(
             r"DEF\s+(%s)\s*\(([^)]*)\)" % _IDENT, prompt):
@@ -22,21 +29,22 @@ def extract_scaffold(prompt):
             defs.append({"name": name, "params": plist})
     state = []
     patterns = [
-        r"`(%s)`\s+vaut\s+(-?\d+)" % _IDENT,
+        r'`(%s)`\s+(?:vaut|=)\s+("[^"]*")' % _IDENT,
+        r'`(%s)`\s+vaut\s+(-?\d+)(?![\w"])' % _IDENT,
         r"`(%s)`\s+commence à\s+(-?\d+)" % _IDENT,
-        r"`(%s)`\s*=\s*(-?\d+)" % _IDENT,
-        r"`(%s)`\s+vaut\s+\"([^\"]*)\"" % _IDENT,
+        r'`(%s)`\s*=\s*(-?\d+)(?![\w"])' % _IDENT,
+        r"sur\s+`(%s)`\s+de\s+(-?\d+)\s+à\s+-?\d+" % _IDENT,
     ]
     for pat in patterns:
         for name, value in re.findall(pat, prompt):
             if name not in [s["name"] for s in state]:
-                kind = "entier" if re.fullmatch(r"-?\d+", value) \
-                    else "chaîne"
+                kind = "chaîne" if value.startswith('"') \
+                    else "entier"
                 state.append({"name": name, "value": value,
                               "type": kind})
     protected = []
     for name in re.findall(
-            r"`(%s)`[^.]*?(?:ne doit pas changer|doit rester "
+            r"`(%s)`\s+(?:vaut\s+\S+\s+et\s+)?(?:ne doit pas changer|doit rester "
             r"inchangé|inchangée|inchangé)" % _IDENT, prompt):
         if name not in protected:
             protected.append(name)

@@ -55,3 +55,16 @@ def test_string_state_type():
                          "et ne doit pas changer.")
     assert s["state"][0]["type"] == "chaîne"
     assert s["protected"] == ["etat"]
+
+
+def test_quoted_numeric_is_string_not_int():
+    s = extract_scaffold('`code` vaut "42" et ne doit pas changer.')
+    assert s["state"] == [{"name": "code", "value": '"42"',
+                           "type": "chaîne"}]
+
+
+def test_draft_code_is_not_a_requirement_source():
+    s = extract_scaffold(
+        "Corrige :\n```uvi\nDEF Brouillon(n) ->\n"
+        "    _retour = n\n```\nAffiche 3.")
+    assert s["defs"] == [] and s["state"] == []

@@ -11,6 +11,9 @@
     },
     "imposed_name_cases": 24,
     "name_only_pairs": 12,
+    "distinct_prompts": 48,
+    "normalized_prompt_templates": 4,
+    "scope": "mesure ciblée sur 4 gabarits de prompt normalisés, pas de généralisation",
     "cases": [
       {
         "id": "contractdev-def_threshold_named-0000",
@@ -433,7 +436,7 @@
         ]
       },
       {
-        "id": "contractdev-diagnostic_threshold-0000",
+        "id": "contractdev-diagnostic_threshold-0011",
         "category": "diagnostic_threshold",
         "pair_id": null,
         "prompt_sha256": "2e93842e1a239edcedf0b9b41ce1f2c9e20320d41d43fc1c9c6d3831e9973448",
@@ -444,7 +447,7 @@
         "protected_vars": []
       },
       {
-        "id": "contractdev-diagnostic_threshold-0001",
+        "id": "contractdev-diagnostic_threshold-0011",
         "category": "diagnostic_threshold",
         "pair_id": null,
         "prompt_sha256": "5206f4b4bbb44009ee9182fb07a082acb6597211ade0431ee66e723093097f12",
@@ -455,100 +458,12 @@
         "protected_vars": []
       },
       {
-        "id": "contractdev-diagnostic_threshold-0002",
+        "id": "contractdev-diagnostic_threshold-0011",
         "category": "diagnostic_threshold",
         "pair_id": null,
         "prompt_sha256": "ad9c36bcef7f0f74dfa4513a267c9eafeb911e0474bbbfee70648babc6ba246d",
         "code_sha256": "a85a40d936551925fc1f5d9e902dc8a2f814759569953c26cf980ec307e6e747",
         "output_sha256": "60072f11522ef3590116ebd4477bfac8ae70245e18f1fb0887f5aad12f3c6615",
-        "prompt_normalized_sha256": "20453f06509853d537e8ebb3bd23dc07194a041b5fda22d837ff5c64c640da8f",
-        "imposed_name_applicable": false,
-        "protected_vars": []
-      },
-      {
-        "id": "contractdev-diagnostic_threshold-0003",
-        "category": "diagnostic_threshold",
-        "pair_id": null,
-        "prompt_sha256": "e76b692f7bed461931dc5d14e424421feda57710fcd79385dba1ca6b6c494c30",
-        "code_sha256": "fabe9e325b359b4e242380d0717117b04e6b22a90151ff44f370026de91b8879",
-        "output_sha256": "f48d14f39a6ba9d3526426481835daa18ea75c7fca6968ee23ef7a0d35aea5fb",
-        "prompt_normalized_sha256": "20453f06509853d537e8ebb3bd23dc07194a041b5fda22d837ff5c64c640da8f",
-        "imposed_name_applicable": false,
-        "protected_vars": []
-      },
-      {
-        "id": "contractdev-diagnostic_threshold-0004",
-        "category": "diagnostic_threshold",
-        "pair_id": null,
-        "prompt_sha256": "e6e38a4dbf35d6b88f66baab37277c2ee07bc123423a76129e6d95ea5853c7ba",
-        "code_sha256": "bf5fb3a3ea8d7ebb227482d82b95d3a063a352f8ac96a88f7563f61651a7cc0c",
-        "output_sha256": "1d8a710864a50ae29a2c8728de3b3e2c945e4fc729faa9d34fe97444b6a85319",
-        "prompt_normalized_sha256": "20453f06509853d537e8ebb3bd23dc07194a041b5fda22d837ff5c64c640da8f",
-        "imposed_name_applicable": false,
-        "protected_vars": []
-      },
-      {
-        "id": "contractdev-diagnostic_threshold-0005",
-        "category": "diagnostic_threshold",
-        "pair_id": null,
-        "prompt_sha256": "5d5bf76c8451f1a68aea925278ea4a804ee635d7196fffde220ae896e5c03c1b",
-        "code_sha256": "2cee3075534d55bf498c0b5aed9429937e9543b6f0c7698fe8a8e63e90dca2ab",
-        "output_sha256": "b32d671452fce416153b3fe7eca744003a8730aab3d374246997525935621b71",
-        "prompt_normalized_sha256": "20453f06509853d537e8ebb3bd23dc07194a041b5fda22d837ff5c64c640da8f",
-        "imposed_name_applicable": false,
-        "protected_vars": []
-      },
-      {
-        "id": "contractdev-diagnostic_threshold-0006",
-        "category": "diagnostic_threshold",
-        "pair_id": null,
-        "prompt_sha256": "4b628cb6d21d02bc6794885053cce660b04cc8b014813f2c5a9c0b5b4c845afb",
-        "code_sha256": "3a0d80e72d90f2c02e4adefd75d1465402c8e4683dbec4914b931e2cb211a2c9",
-        "output_sha256": "615d8f68a8bb4fe5dca28d9d75438a4021fd7bea174745c4be75d48dc1243092",
-        "prompt_normalized_sha256": "20453f06509853d537e8ebb3bd23dc07194a041b5fda22d837ff5c64c640da8f",
-        "imposed_name_applicable": false,
-        "protected_vars": []
-      },
-      {
-        "id": "contractdev-diagnostic_threshold-0007",
-        "category": "diagnostic_threshold",
-        "pair_id": null,
-        "prompt_sha256": "04cb7fb27f53d6350a63eceb53b9324f508dc61d571c5d5964aba210d1c96174",
-        "code_sha256": "9aa8a9769c6e3263da361bd9c2fa786dc0d37d31a9663f4036cfc73793739572",
-        "output_sha256": "b707dc69d1863f7e82979d3d0584c14d2ed52a1eebe7e8f64da4df1468de15f1",
-        "prompt_normalized_sha256": "20453f06509853d537e8ebb3bd23dc07194a041b5fda22d837ff5c64c640da8f",
-        "imposed_name_applicable": false,
-        "protected_vars": []
-      },
-      {
-        "id": "contractdev-diagnostic_threshold-0008",
-        "category": "diagnostic_threshold",
-        "pair_id": null,
-        "prompt_sha256": "3eda07cb4be19ffaf7f40a14c1768266565c0b2ffb8a457edaa5d786bcd6dc32",
-        "code_sha256": "15c0fc7945e1621e1489e114df643994395fc8a08271783f0a58ffb83b6fbe0b",
-        "output_sha256": "76f78cefb8e8c02c24bd15f032c255355a302b1fffe32c4eca32a7ac1d802d4c",
-        "prompt_normalized_sha256": "20453f06509853d537e8ebb3bd23dc07194a041b5fda22d837ff5c64c640da8f",
-        "imposed_name_applicable": false,
-        "protected_vars": []
-      },
-      {
-        "id": "contractdev-diagnostic_threshold-0009",
-        "category": "diagnostic_threshold",
-        "pair_id": null,
-        "prompt_sha256": "e8f535d91c3c7dc3ddf8ef7c441e5f3a9667cb275e0461ce8e0ff974fd75cd90",
-        "code_sha256": "9b1926ef02e3c0daa89f0c83c6c452e04b022b613dfbee3402edb97ca9ee1be0",
-        "output_sha256": "9c82b035d83e1e91f311d8ac28103a0133a29c1ad827f62c8f4a287aec604f28",
-        "prompt_normalized_sha256": "20453f06509853d537e8ebb3bd23dc07194a041b5fda22d837ff5c64c640da8f",
-        "imposed_name_applicable": false,
-        "protected_vars": []
-      },
-      {
-        "id": "contractdev-diagnostic_threshold-0010",
-        "category": "diagnostic_threshold",
-        "pair_id": null,
-        "prompt_sha256": "f20271244448a8267e65fda06ad92e1de54d08d42e1d64639765facb8a6c021f",
-        "code_sha256": "3f14aaa0791939406dd3e9009d28de8812c2d46abd6ac4ed12195567acba25f1",
-        "output_sha256": "5040e2fb3feab1f7b3ddc719ba07c543b32b3418ce740a156d4033e0b0f0acbc",
         "prompt_normalized_sha256": "20453f06509853d537e8ebb3bd23dc07194a041b5fda22d837ff5c64c640da8f",
         "imposed_name_applicable": false,
         "protected_vars": []
@@ -563,8 +478,96 @@
         "prompt_normalized_sha256": "20453f06509853d537e8ebb3bd23dc07194a041b5fda22d837ff5c64c640da8f",
         "imposed_name_applicable": false,
         "protected_vars": []
+      },
+      {
+        "id": "contractdev-diagnostic_threshold-0011",
+        "category": "diagnostic_threshold",
+        "pair_id": null,
+        "prompt_sha256": "e6e38a4dbf35d6b88f66baab37277c2ee07bc123423a76129e6d95ea5853c7ba",
+        "code_sha256": "bf5fb3a3ea8d7ebb227482d82b95d3a063a352f8ac96a88f7563f61651a7cc0c",
+        "output_sha256": "1d8a710864a50ae29a2c8728de3b3e2c945e4fc729faa9d34fe97444b6a85319",
+        "prompt_normalized_sha256": "20453f06509853d537e8ebb3bd23dc07194a041b5fda22d837ff5c64c640da8f",
+        "imposed_name_applicable": false,
+        "protected_vars": []
+      },
+      {
+        "id": "contractdev-diagnostic_threshold-0011",
+        "category": "diagnostic_threshold",
+        "pair_id": null,
+        "prompt_sha256": "04cb7fb27f53d6350a63eceb53b9324f508dc61d571c5d5964aba210d1c96174",
+        "code_sha256": "9aa8a9769c6e3263da361bd9c2fa786dc0d37d31a9663f4036cfc73793739572",
+        "output_sha256": "b707dc69d1863f7e82979d3d0584c14d2ed52a1eebe7e8f64da4df1468de15f1",
+        "prompt_normalized_sha256": "20453f06509853d537e8ebb3bd23dc07194a041b5fda22d837ff5c64c640da8f",
+        "imposed_name_applicable": false,
+        "protected_vars": []
+      },
+      {
+        "id": "contractdev-diagnostic_threshold-0011",
+        "category": "diagnostic_threshold",
+        "pair_id": null,
+        "prompt_sha256": "e8f535d91c3c7dc3ddf8ef7c441e5f3a9667cb275e0461ce8e0ff974fd75cd90",
+        "code_sha256": "9b1926ef02e3c0daa89f0c83c6c452e04b022b613dfbee3402edb97ca9ee1be0",
+        "output_sha256": "9c82b035d83e1e91f311d8ac28103a0133a29c1ad827f62c8f4a287aec604f28",
+        "prompt_normalized_sha256": "20453f06509853d537e8ebb3bd23dc07194a041b5fda22d837ff5c64c640da8f",
+        "imposed_name_applicable": false,
+        "protected_vars": []
+      },
+      {
+        "id": "contractdev-diagnostic_threshold-0011",
+        "category": "diagnostic_threshold",
+        "pair_id": null,
+        "prompt_sha256": "f20271244448a8267e65fda06ad92e1de54d08d42e1d64639765facb8a6c021f",
+        "code_sha256": "3f14aaa0791939406dd3e9009d28de8812c2d46abd6ac4ed12195567acba25f1",
+        "output_sha256": "5040e2fb3feab1f7b3ddc719ba07c543b32b3418ce740a156d4033e0b0f0acbc",
+        "prompt_normalized_sha256": "20453f06509853d537e8ebb3bd23dc07194a041b5fda22d837ff5c64c640da8f",
+        "imposed_name_applicable": false,
+        "protected_vars": []
+      },
+      {
+        "id": "contractdev-diagnostic_threshold-0011",
+        "category": "diagnostic_threshold",
+        "pair_id": null,
+        "prompt_sha256": "f88e7566d3b23594312cee66d7889f84c71d43f47b4d3c9c02947bb722d99828",
+        "code_sha256": "a2a7ddced9f67ba86540aa71b9ea17b21093e70614262f411d7007b9edd32bb5",
+        "output_sha256": "7ba3cf7beec9ef11a7259d03557eac606baec7b06af8e5225d93cf3fb2f712a4",
+        "prompt_normalized_sha256": "20453f06509853d537e8ebb3bd23dc07194a041b5fda22d837ff5c64c640da8f",
+        "imposed_name_applicable": false,
+        "protected_vars": []
+      },
+      {
+        "id": "contractdev-diagnostic_threshold-0011",
+        "category": "diagnostic_threshold",
+        "pair_id": null,
+        "prompt_sha256": "2503e0ce37431d697479e341f6c50c407bf7bea8f431ed2da874d7ca1feafa3e",
+        "code_sha256": "262f78c7d6b6b1d4b822b30886af4dc2bcd2b0e22f07c45ed4927e8e1d0b5e5d",
+        "output_sha256": "d7cd7e9db4691b04cdb3517a7b0ac5d8cdc60d701453fbceb19fb132e632ddd9",
+        "prompt_normalized_sha256": "20453f06509853d537e8ebb3bd23dc07194a041b5fda22d837ff5c64c640da8f",
+        "imposed_name_applicable": false,
+        "protected_vars": []
+      },
+      {
+        "id": "contractdev-diagnostic_threshold-0011",
+        "category": "diagnostic_threshold",
+        "pair_id": null,
+        "prompt_sha256": "0d0ab6f36695cf4d0cd75d428b798479a92609633bcc176371ad6a2b747369c3",
+        "code_sha256": "d225da3e29521fd2ad27ff75fe29b68a3c1bfa3023c0390ab16ee1d7346b4e26",
+        "output_sha256": "72233bbe6c80b74baa2ea82d38e9ed5f5e1a6ce46c131e636d18d252ec34873f",
+        "prompt_normalized_sha256": "20453f06509853d537e8ebb3bd23dc07194a041b5fda22d837ff5c64c640da8f",
+        "imposed_name_applicable": false,
+        "protected_vars": []
+      },
+      {
+        "id": "contractdev-diagnostic_threshold-0011",
+        "category": "diagnostic_threshold",
+        "pair_id": null,
+        "prompt_sha256": "b8638cc3b1776fe883209a7de71fc7b701f8e546797de957acb12922b99ecb4e",
+        "code_sha256": "01c971095d8613b072be193d018eae03a310c03cf382795229e0363a8ca793bc",
+        "output_sha256": "fa1eeff5dd1525c0e4fd37b9a0e1697bafb24d11c52c65ac20dee452b2081725",
+        "prompt_normalized_sha256": "20453f06509853d537e8ebb3bd23dc07194a041b5fda22d837ff5c64c640da8f",
+        "imposed_name_applicable": false,
+        "protected_vars": []
       }
     ]
   },
-  "manifest_sha256": "eef057de72d3df2c7cab9f66aea11c0cbbd9b60c89f3be8e2a500286277fa7ab"
+  "manifest_sha256": "a13df79999714b8ffbed251814f5ea5249c3f334f3a76d24f97eb6f38e94c57f"
 }

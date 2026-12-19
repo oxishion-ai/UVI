@@ -123,8 +123,7 @@ def generate_panel(eval_prompt_hashes=(), eval_output_hashes=()):
             "state_loop_protected", i, prompt, code,
             [str(x) for x in range(start, end + 1) if x % mod == 0]
             + [str(base)], protected=("temoin_fixe",)))
-    for i in range(PER_CATEGORY):
-        seuil = rng.randint(12, 90)
+    for seuil in rng.sample(range(12, 91), PER_CATEGORY):
         code = (HEADER + "mesure = %d\n~ mesure >= %d ->\n"
                 "    ! \"atteint : {mesure}\"\n|| ->\n"
                 "    ! \"manque : {mesure}\"\n" % (seuil, seuil))
@@ -142,6 +141,12 @@ def generate_panel(eval_prompt_hashes=(), eval_output_hashes=()):
         records.append(_rec(
             "diagnostic_threshold", i, prompt, code,
             ["atteint : %d" % seuil]))
+    prompts = [r["messages"][1]["content"] for r in records]
+    codes = [r["messages"][2]["content"] for r in records]
+    if len(set(prompts)) != len(prompts) or \
+            len(set(codes)) != len(codes):
+        raise ValueError("doublon exact dans le lot (hors paires "
+                         "nom-seul, distinctes par le nom)")
     ph, oh = set(eval_prompt_hashes), set(eval_output_hashes)
     for r in records:
         if prompt_digest(r["messages"][1]["content"]) in ph:
@@ -170,6 +175,13 @@ def panel_manifest(records):
             1 for r in records if r["imposed_name_applicable"]),
         "name_only_pairs": len({r["pair_id"] for r in records
                                 if r["pair_id"]}),
+        "distinct_prompts": len({r["messages"][1]["content"]
+                                 for r in records}),
+        "normalized_prompt_templates": len({
+            normalized_signature(r["messages"][1]["content"])
+            for r in records}),
+        "scope": "mesure ciblée sur 4 gabarits de prompt "
+                 "normalisés, pas de généralisation",
         "cases": [{
             "id": r["id"], "category": r["category"],
             "pair_id": r["pair_id"],
