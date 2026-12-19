@@ -36,15 +36,28 @@ def main(argv=None) -> int:
                              "identités) ; sans porte passée "
                              "recalculée, le banc figé reste fermé "
                              "(Ylan 6424057408)")
+    parser.add_argument("--expected-dev-manifest-sha256",
+                        required=True,
+                        help="empreinte du manifeste dev "
+                             "enregistrée indépendamment avant "
+                             "le run (ancre, Ylan 6424085705)")
     args = parser.parse_args(argv)
     # Porte câblée de bout en bout, avant tout accès au banc :
     # refus par défaut sans rapport valide et passé.
     sys.path.insert(0, REPO_ROOT)
-    from shion_data.dev_gate import (load_gate_report,
+    from shion_data.dev_gate import (EXPECTED_EFFECTIVE_SETTINGS,
+                                     checkpoint_identity,
+                                     load_gate_report,
                                      require_frozen_opening)
     try:
-        gate = require_frozen_opening(load_gate_report(
-            os.path.expanduser(args.dev_gate_report)))
+        gate = require_frozen_opening(
+            load_gate_report(os.path.expanduser(
+                args.dev_gate_report)),
+            expected_manifest_sha256=(
+                args.expected_dev_manifest_sha256),
+            effective_settings=EXPECTED_EFFECTIVE_SETTINGS,
+            candidate_checkpoint_identity=checkpoint_identity(
+                os.path.expanduser(args.checkpoint_dir)))
     except (ValueError, OSError) as exc:
         raise SystemExit("Banc figé fermé : %s" % exc)
     checkpoint_dir = os.path.expanduser(args.checkpoint_dir)

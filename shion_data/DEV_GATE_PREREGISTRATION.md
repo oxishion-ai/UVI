@@ -100,3 +100,19 @@ porte via `require_frozen_opening` avant tout accès au banc :
 refus par défaut sans rapport valide et passé, aucun booléen
 précalculé n'est cru. Aucun entraînement avant validation Ylan
 de cette v2 ; aucun choix à partir des 40 cas déjà consultés.
+
+## Ancrage v3 (Ylan 6424085705)
+
+La cohérence entre deux rapports ne constitue pas un ancrage.
+`require_frozen_opening` exige trois ancrages indépendants du
+rapport, refus par défaut si l'un manque ou désaccorde :
+1. empreinte du manifeste dev enregistrée avant le run
+   (`--expected-dev-manifest-sha256` du lanceur figé) ;
+2. réglages effectifs épinglés du lanceur (décodage complet
+   T=0,2/top_p=0,9/rep=1/fréq=0/ngram=0/max_new_tokens=160,
+   graine 1234, harnais 1f7957a) — température 99, budget 1,
+   graine 42 ou version arbitraire refusés même concordants ;
+3. identité complète du checkpoint candidat (poids .npy +
+   meta.json, tokenizer bpe_merges.json, empreintes séparées)
+   calculée par le lanceur sur le dossier évalué.
+Aucun entraînement ni ouverture du figé avant validation Ylan.

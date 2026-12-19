@@ -5,9 +5,16 @@ import json
 
 import pytest
 
-from shion_data.dev_gate import (PREREGISTRATION, manifest_sha256,
+from shion_data.dev_gate import (EXPECTED_EFFECTIVE_SETTINGS,
+                                 PREREGISTRATION, checkpoint_identity,
+                                 manifest_sha256,
                                  require_frozen_opening,
                                  strict_dev_gate)
+
+_CKPT = {"weights_sha256": "a" * 64, "tokenizer_sha256": "b" * 64,
+         "weight_files": 3}
+_CKPT_BASE = {"weights_sha256": "c" * 64,
+              "tokenizer_sha256": "b" * 64, "weight_files": 3}
 
 
 def _sha(text):
@@ -52,12 +59,10 @@ def _rows(manifest, vm=3, structural=60, run=58, parse=60,
 
 def _identity(manifest, **over):
     ident = {
-        "decoding_settings": {"temperature": 0.2, "top_p": 0.9,
-                              "repetition_penalty": 1.0},
-        "seed": 1234,
-        "versions": {"harness": "1f7957a", "generator": "v-test"},
+        **EXPECTED_EFFECTIVE_SETTINGS,
         "manifest_sha256": manifest_sha256(manifest),
         "preregistration_version": PREREGISTRATION["version"],
+        "checkpoint_identity": dict(_CKPT),
     }
     ident.update(over)
     return ident
@@ -66,7 +71,9 @@ def _identity(manifest, **over):
 def _gate(manifest, baseline, after, **kw):
     return strict_dev_gate(
         baseline, after, manifest=manifest,
-        baseline_identity=kw.get("base_id", _identity(manifest)),
+        baseline_identity=kw.get(
+            "base_id", _identity(
+                manifest, checkpoint_identity=dict(_CKPT_BASE))),
         after_identity=kw.get("after_id", _identity(manifest)))
 
 
@@ -211,19 +218,86 @@ def _report(m, base_vm=3, after_vm=5):
     return {"manifest": m,
             "baseline_rows": _rows(m, vm=base_vm),
             "after_rows": _rows(m, vm=after_vm),
-            "baseline_identity": _identity(m),
+            "baseline_identity": _identity(
+                m, checkpoint_identity=dict(_CKPT_BASE)),
             "after_identity": _identity(m)}
+
+
+def _anchored(m, report):
+    return require_frozen_opening(
+        report, expected_manifest_sha256=manifest_sha256(m),
+        effective_settings=EXPECTED_EFFECTIVE_SETTINGS,
+        candidate_checkpoint_identity=dict(_CKPT))
 
 
 def test_require_frozen_opening_recomputes_and_refuses():
     m = _manifest()
-    assert require_frozen_opening(_report(m))["passed"]
+    assert _anchored(m, _report(m))["passed"]
     failing = _report(m, after_vm=3)  # intersection 3 < 4
     failing["passed"] = True  # booléen précalculé jamais cru
     with pytest.raises(ValueError, match="banc figé fermé"):
-        require_frozen_opening(failing)
+        _anchored(m, failing)
     with pytest.raises(ValueError, match="fermé par défaut"):
         require_frozen_opening(None)
+
+
+# --- Cas Ylan 6424085705 : ancrage -------------------------------
+
+def test_self_declared_manifest_without_anchor_refused():
+    m = _manifest()
+    with pytest.raises(ValueError, match="ancre manifeste"):
+        require_frozen_opening(
+            _report(m),
+            effective_settings=EXPECTED_EFFECTIVE_SETTINGS,
+            candidate_checkpoint_identity=dict(_CKPT))
+    with pytest.raises(ValueError, match="ancre enregistrée"):
+        require_frozen_opening(
+            _report(m), expected_manifest_sha256="0" * 64,
+            effective_settings=EXPECTED_EFFECTIVE_SETTINGS,
+            candidate_checkpoint_identity=dict(_CKPT))
+
+
+def test_arbitrary_settings_refused_even_if_concordant():
+    m = _manifest()
+    bad = {"decoding_settings": {"temperature": 99,
+                                 "max_new_tokens": 1},
+           "seed": 42, "versions": {"harness": "arbitrary"}}
+    report = _report(m)
+    report["baseline_identity"].update(bad)
+    report["after_identity"].update(bad)
+    with pytest.raises(ValueError, match="réglages effectifs"):
+        _anchored(m, report)
+
+
+def test_candidate_checkpoint_mismatch_refused():
+    m = _manifest()
+    other = dict(_CKPT, weights_sha256="d" * 64)
+    with pytest.raises(ValueError, match="checkpoint candidat"):
+        require_frozen_opening(
+            _report(m),
+            expected_manifest_sha256=manifest_sha256(m),
+            effective_settings=EXPECTED_EFFECTIVE_SETTINGS,
+            candidate_checkpoint_identity=other)
+    with pytest.raises(ValueError, match="identité checkpoint"):
+        require_frozen_opening(
+            _report(m),
+            expected_manifest_sha256=manifest_sha256(m),
+            effective_settings=EXPECTED_EFFECTIVE_SETTINGS)
+
+
+def test_checkpoint_identity_computed_from_dir(tmp_path):
+    (tmp_path / "meta.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "bpe_merges.json").write_text("[]",
+                                              encoding="utf-8")
+    (tmp_path / "w.npy").write_bytes(b"weights-1")
+    ident = checkpoint_identity(str(tmp_path))
+    assert ident["weight_files"] == 2
+    (tmp_path / "w.npy").write_bytes(b"weights-2")
+    assert checkpoint_identity(str(tmp_path))[
+        "weights_sha256"] != ident["weights_sha256"]
+    (tmp_path / "bpe_merges.json").unlink()
+    with pytest.raises(ValueError, match="bpe_merges"):
+        checkpoint_identity(str(tmp_path))
 
 
 def test_frozen_launcher_refuses_without_valid_gate(tmp_path):
@@ -234,11 +308,13 @@ def test_frozen_launcher_refuses_without_valid_gate(tmp_path):
     with pytest.raises(SystemExit, match="Banc figé fermé"):
         main(["--checkpoint-dir", str(tmp_path),
               "--out", str(tmp_path / "out.json"),
-              "--dev-gate-report", str(bad)])
+              "--dev-gate-report", str(bad),
+              "--expected-dev-manifest-sha256", "0" * 64])
     with pytest.raises(SystemExit, match="Banc figé fermé"):
         main(["--checkpoint-dir", str(tmp_path),
               "--out", str(tmp_path / "out.json"),
-              "--dev-gate-report", str(tmp_path / "absent.json")])
+              "--dev-gate-report", str(tmp_path / "absent.json"),
+              "--expected-dev-manifest-sha256", "0" * 64])
     with pytest.raises(SystemExit):  # argument désormais requis
         main(["--checkpoint-dir", str(tmp_path),
               "--out", str(tmp_path / "out.json")])
