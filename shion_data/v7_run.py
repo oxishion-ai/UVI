@@ -405,30 +405,67 @@ def plan_training(kept_train_records: int, batch_size: int,
     """Plan d'entraînement : micro-lots, pas d'optimiseur, époques.
 
     ``steps`` compte des MICRO-LOTS de ``batch_size`` enregistrements
-    (sémantique ``shion.train.train``). Sans ``steps_override``, le
-    nombre de micro-lots vise ``epochs`` passages complets sur les
-    enregistrements train GARDÉS (arrondi supérieur). Le trainer
-    échantillonne par époques SANS remise
-    (``completion_epoch_sampling`` : permutation complète à chaque
-    époque) : dès ``epochs_seen >= 1``, chaque enregistrement gardé
-    est vu au moins une fois — couverture unique attendue 100 %, pas
-    l'espérance ``1 - exp(-epochs)`` du tirage avec remise. Les
-    jetons supervisés vus attendus suivent ``epochs_seen``."""
+    au plus (sémantique ``shion.train.train`` en échantillonnage par
+    époques SANS remise) : chaque époque complète exige
+    ``ceil(kept / batch_size)`` micro-lots, lot final partiel inclus
+    (21 exemples, batch 4 : 6 lots dont un de 1, donc 3 époques =
+    18 lots et 63 enregistrements, pas 16 lots / 64 tirages).
+    ``complete_epochs`` compte les passages entiers,
+    ``partial_epoch_fraction`` le début d'époque suivant. En
+    bucketing, le lot partiel (taille ``last_lot_size``) est mélangé
+    parmi les lots pleins : pour une époque partielle, le compte
+    RÉELLEMENT consommé dépend de sa place (21/4, 5 lots : 17 ou 20,
+    revue Ylan PR #9 6416976194). Le plan annonce donc une BORNE
+    ``records_seen_min``/``records_seen_max`` (exacte, min == max,
+    pour des époques complètes) ; ``records_seen`` reste le maximum
+    pour compatibilité et ne doit pas être lu comme un compte réalisé
+    quand ``records_seen_exact`` est faux."""
     if kept_train_records <= 0:
         raise ValueError("aucun enregistrement train gardé")
     if batch_size < 1 or grad_accum < 1:
         raise ValueError("batch_size et grad_accum doivent être >= 1")
+    lots_per_epoch = -(-kept_train_records // batch_size)
+    last_lot_size = kept_train_records - (lots_per_epoch - 1) * batch_size
     if steps_override > 0:
         micro_steps = int(steps_override)
         source = "steps_override"
+        complete_epochs, lots_into_epoch = divmod(micro_steps,
+                                                 lots_per_epoch)
+        lots_into_partial = lots_into_epoch
     else:
         if epochs <= 0:
             raise ValueError("epochs doit être > 0 (ou --steps > 0)")
-        micro_steps = int(math.ceil(
-            epochs * kept_train_records / batch_size))
         source = "epochs"
-    records_seen = micro_steps * batch_size
+        complete_epochs = int(math.floor(epochs))
+        partial_fraction = epochs - complete_epochs
+        partial_records = int(math.ceil(
+            partial_fraction * kept_train_records)) \
+            if partial_fraction > 0 else 0
+        partial_lots = -(-partial_records // batch_size) \
+            if partial_records else 0
+        micro_steps = complete_epochs * lots_per_epoch + partial_lots
+        lots_into_partial = partial_lots
+    # Borne du compte consommé : époques complètes exactes ; époque
+    # partielle = lots pleins, sauf si le lot partiel (last_lot_size)
+    # tombe parmi les lots traversés (bucketing : place aléatoire).
+    if lots_into_partial == 0:
+        partial_min = partial_max = 0
+    elif lots_into_partial >= lots_per_epoch:
+        partial_min = partial_max = kept_train_records
+    else:
+        partial_max = lots_into_partial * batch_size
+        partial_min = ((lots_into_partial - 1) * batch_size
+                       + last_lot_size)
+    records_seen_min = (complete_epochs * kept_train_records
+                        + partial_min)
+    records_seen_max = (complete_epochs * kept_train_records
+                        + partial_max)
+    records_seen = records_seen_max
+    if source == "steps_override":
+        partial_fraction = partial_max / kept_train_records
     epochs_seen = records_seen / kept_train_records
+    unique_records = kept_train_records if complete_epochs >= 1 \
+        else records_seen
     return {
         "source": source,
         "requested_epochs": epochs,
@@ -437,21 +474,29 @@ def plan_training(kept_train_records: int, batch_size: int,
         "grad_accum": grad_accum,
         "effective_batch_records": batch_size * grad_accum,
         "micro_steps": micro_steps,
+        "micro_steps_per_epoch": lots_per_epoch,
+        "last_lot_size": last_lot_size,
         "optimizer_steps": -(-micro_steps // grad_accum),
         "records_seen": records_seen,
+        "records_seen_min": records_seen_min,
+        "records_seen_max": records_seen_max,
+        "records_seen_exact": records_seen_min == records_seen_max,
         "epochs_seen": epochs_seen,
-        "expected_unique_records": kept_train_records
-        * min(1.0, epochs_seen),
-        "expected_unique_fraction": min(1.0, epochs_seen),
+        "epochs_seen_min": records_seen_min / kept_train_records,
+        "epochs_seen_max": records_seen_max / kept_train_records,
+        "complete_epochs": complete_epochs,
+        "partial_epoch_fraction": partial_fraction,
+        "expected_unique_records": unique_records,
+        "expected_unique_fraction": unique_records
+        / kept_train_records,
         "supervised_tokens_per_epoch": supervised_tokens_per_epoch,
         "supervised_tokens_seen_expected": int(round(
             epochs_seen * supervised_tokens_per_epoch)),
-        "padded_positions_max": records_seen * seq_len,
-        "sampling": "epoch sampling without replacement "
-                    "(completion_epoch_sampling, full permutation "
-                    "per epoch), length-bucketed batches",
+        "padded_positions_max": micro_steps * batch_size * seq_len,
+        "sampling": "epoch sampling without replacement (trainer), "
+                    "length-bucketed batches, partial final lot "
+                    "per epoch",
     }
-
 
 def actual_accounting(summary: dict, plan: dict) -> dict:
     """Réconcilie le résumé du trainer avec le plan.

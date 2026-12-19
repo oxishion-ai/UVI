@@ -19,9 +19,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.dirname(HERE)
 sys.path.insert(0, REPO_ROOT)
 
-CONSTRUCT = {"while_count": "%%", "repeat_accumulate": "%",
-             "if_else_label": "~", "loop_filter": "%%",
-             "nested_repeat": "%", "def_with_if": "~"}
+# Structure vérifiée sur l'AST (synthetic_v8_diversity.
+# structural_compliance), jamais par sous-chaîne : un `! "%%"` ou
+# un modulo ne comptent pas comme boucle (Ylan PR #12).
 
 
 def extract_code(text: str) -> str:
@@ -45,8 +45,9 @@ def main(argv=None) -> int:
     from shion_data.eval_guardrails import (load_pinned_eval_filter,
                                             resolve_eval_filter_source)
     from shion_data.synthetic import verify_code
-    from shion_data.synthetic_v8_diversity import DEV_SEED, \
-        generate_dataset
+    from shion_data.synthetic_v8_diversity import (
+        DEV_SEED, REQUIRED_CONSTRUCTS, ast_constructs,
+        generate_dataset, structural_compliance)
 
     ph, oh, _ = load_pinned_eval_filter(
         resolve_eval_filter_source("/absent/tasks_public.jsonl"))
@@ -70,12 +71,23 @@ def main(argv=None) -> int:
             text = backend(prompt, cfg, 1234)
             code = extract_code(text)
             check = verify_code(code, record["expected_output"])
+            structural = structural_compliance(
+                record["category"], code)
+            # Fidélité VM du dev, séparée de la trace et de la
+            # structure : parse + run + VM d'accord + trace exacte.
+            vm_faithful = bool(check["parse"] and check["run"]
+                               and check["vm_agree"]
+                               and check["output_match"])
             rows.append({
                 "id": record["id"], "category": record["category"],
                 "parse": check["parse"], "run": check["run"],
                 "output_match": check["output_match"],
-                "construct_present": CONSTRUCT[record["category"]]
-                in code,
+                "vm_agree": check["vm_agree"],
+                "vm_faithful_dev": vm_faithful,
+                "required_constructs": list(
+                    REQUIRED_CONSTRUCTS[record["category"]]),
+                "constructs_present": ast_constructs(code),
+                "structural_compliance": structural,
                 "response": text})
             print(label, record["id"], check["parse"], check["run"],
                   check["output_match"], flush=True)
@@ -84,12 +96,15 @@ def main(argv=None) -> int:
             "parse": sum(r["parse"] for r in rows),
             "run": sum(r["run"] for r in rows),
             "exact_trace": sum(r["output_match"] for r in rows),
-            "construct_present": sum(
-                r["construct_present"] for r in rows),
+            "vm_faithful_dev": sum(
+                r["vm_faithful_dev"] for r in rows),
+            "structural_compliance": sum(
+                1 for r in rows if r["structural_compliance"]),
             "n": len(rows), "rows": rows}
         print(label, {k: out["results"][label][k] for k in
                       ("parse", "run", "exact_trace",
-                       "construct_present", "n")}, flush=True)
+                       "vm_faithful_dev", "structural_compliance", "n")},
+              flush=True)
     os.makedirs(os.path.dirname(args.out), exist_ok=True)
     with open(args.out, "w", encoding="utf-8") as handle:
         json.dump(out, handle, ensure_ascii=False, indent=2)

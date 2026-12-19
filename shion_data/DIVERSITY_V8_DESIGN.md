@@ -35,3 +35,27 @@
    (40 IDs, harnais corrigé) seulement si le dev progresse.
 4. Aucun merge, `main` intact, Shion désactivé, porte d'Axel
    fermée jusqu'au premier vrai `vm_faithful` positif.
+
+## Correctifs revues Ylan PR #12 (6422458067, 6422481057)
+
+- Sidecar éval canonique : octets SHA-256 épinglés, 200 consignes
+  et exactement 178 traces distinctes, sinon refus.
+- Plan de lots borné : 21 exemples/lot 4/3 époques = 18 lots/63.
+- Séparation train/dev prouvée avant entraînement : IDs préfixés
+  `v8dev-`/`v8div-`, 0 collision d'ID, consigne, code de référence
+  et groupe de variantes (dev 60 mesuré + dev 120 de garde) ;
+  formes dev inédites (compte descendant, soustraction répétée,
+  condition inversée, filtre impair, triple imbrication, fonction
+  à deux seuils) en plus des registres réservés ; tentatives de
+  génération plafonnées par catégorie.
+- Score structurel dev sur l'AST (nœuds, imbrication réelle,
+  fonction définie et appelée), fidélité VM dev restituée
+  séparément des traces et de la structure. Référence v5 remesurée
+  dans ce protocole avant tout entraînement.
+- Lanceur v8 : mesure dev de référence exigée, découpage train/val
+  par groupe, reprise déclarée `phase` (v5 -> v8) / `exact` (même
+  phase, empreinte dataset), BPE et chemins vérifiés avant
+  écriture, écartés à seq_len=256 mesurés avant entraînement.
+- Le run diagnostic lancé le 19 déc. 08:09 UTC, interrompu au pas
+  12 640 avant ces correctifs, est **hors preuve** : aucun chiffre
+  de dev n'en sera tiré.

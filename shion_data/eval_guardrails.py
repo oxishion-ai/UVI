@@ -32,6 +32,13 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PINNED_EVAL_TASKS_SHA256 = (
     "48a9284b9885bd7cf21f6f5c4611f277b2feab8b77f4d04b33ee4c46b0e3140d")
 PINNED_EVAL_TASKS_COUNT = 200
+# Sidecar canonique commité (revue Ylan PR #12, 6422458067) : les
+# octets exacts de data/eval_digests.json et le compte exact de
+# traces distinctes. Un sidecar gardant les 200 consignes mais
+# amputé de ses traces (1/178) passait avant : refusé désormais.
+PINNED_EVAL_DIGESTS_SHA256 = (
+    "7fae1b8894c91f3e7ee535f6aa203f7ef4b459b905698a3475958533756e9103")
+PINNED_EVAL_OUTPUT_COUNT = 178
 DEFAULT_EVAL_DIGESTS = os.path.join(HERE, "data", "eval_digests.json")
 EXPECTED_HARNESS_MODULES = ("eval_v7.harness", "eval_v7.constrained",
                             "eval_v7.generator")
@@ -85,6 +92,11 @@ def load_pinned_eval_filter(source: str) -> Tuple[Set[str], Set[str], int]:
                 if record.get("expected_output_sha256"):
                     output_hashes.add(record["expected_output_sha256"])
     else:
+        if _sha256_file(source) != PINNED_EVAL_DIGESTS_SHA256:
+            raise ValueError(
+                "sidecar d'empreintes non canonique : SHA des octets "
+                "!= %s (%s) ; repli refusé, jamais un filtre amputé"
+                % (PINNED_EVAL_DIGESTS_SHA256, source))
         with open(source, encoding="utf-8") as handle:
             data = json.load(handle)
         if data.get("format") != "shion-eval-digests-v1" or \
@@ -99,13 +111,13 @@ def load_pinned_eval_filter(source: str) -> Tuple[Set[str], Set[str], int]:
         count = data["eval_task_count"]
     if count != PINNED_EVAL_TASKS_COUNT or \
             len(prompt_hashes) != PINNED_EVAL_TASKS_COUNT or \
-            not output_hashes:
+            len(output_hashes) != PINNED_EVAL_OUTPUT_COUNT:
         raise ValueError(
             "filtre éval refusé : %d tâches / %d empreintes de "
             "consigne / %d de trace, attendu le jeu figé de %d tâches "
-            "avec traces" % (count, len(prompt_hashes),
-                             len(output_hashes),
-                             PINNED_EVAL_TASKS_COUNT))
+            "avec %d traces distinctes" % (
+                count, len(prompt_hashes), len(output_hashes),
+                PINNED_EVAL_TASKS_COUNT, PINNED_EVAL_OUTPUT_COUNT))
     return prompt_hashes, output_hashes, count
 
 

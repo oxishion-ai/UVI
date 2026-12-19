@@ -73,3 +73,28 @@ def test_no_module_loaded_invents_nothing(tmp_path, monkeypatch):
     assert not identity["loaded_matches_declared_dir"]
     with pytest.raises(RuntimeError):
         g.assert_harness_matches_declared(str(tmp_path))
+
+
+def test_amputated_sidecar_refused(tmp_path):
+    """Ylan PR #12 : 200 consignes mais 1/178 traces -> refus."""
+    data = json.loads(open(g.DEFAULT_EVAL_DIGESTS,
+                           encoding="utf-8").read())
+    assert len(data["expected_output_sha256"]) == 178
+    data["expected_output_sha256"] = \
+        data["expected_output_sha256"][:1]
+    fake = tmp_path / "eval_digests.json"
+    fake.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(ValueError, match="non canonique"):
+        g.load_pinned_eval_filter(str(fake))
+    prompt, output, n = g.load_pinned_eval_filter(
+        g.DEFAULT_EVAL_DIGESTS)
+    assert (len(prompt), len(output), n) == (200, 178, 200)
+
+
+def test_plan_partial_lots_bounded():
+    """21 exemples, lot 4, 3 époques = 18 lots / 63, pas 16/64."""
+    from shion_data.v7_run import plan_training
+    plan = plan_training(21, 4, 2, 3, 256, 100)
+    assert plan["micro_steps"] == 18
+    assert plan["records_seen_min"] == plan["records_seen_max"] == 63
+    assert plan["records_seen_exact"]
