@@ -25,7 +25,7 @@ type chaîne, déterminisme, aucune valeur inventée).
 
 `shion_data/contract_ablation_panel.py`, manifeste hashes seuls
 `data/contract_ablation_panel_manifest.json`, empreinte ancre
-`a13df799…` : 48 cas, 4 familles × 12 (DEF seuil nommé, DEF
+`fe9e01a4…` : 48 cas, 4 familles × 12 (DEF seuil nommé, DEF
 boucle nommé, état protégé en boucle, diagnostic seuil à
 l'égalité), 24 cas à nom imposé. Disjoint du banc figé
 (empreintes épinglées prompt+trace), du panel v10 et du corpus
@@ -36,7 +36,17 @@ de généralisation. Lanceur distinct
 `contract_ablation_evaluator` (ancre 48 validée avant
 génération, chemin 4×48 prouvé au backend factice, seul le
 prompt varie avec/sans contrat, checkpoints v5/v11 attendus
-vérifiés par identité). Références vérifiées par exécution,
+vérifiés par identité épinglée avant chargement — v5 référence
+baseline, v11 rapport de l'essai unique, distinctes, échange ou
+checkpoint quelconque refusés ; réglages réellement transmis
+enregistrés par appel). Contrôle seuil sémantique dessus/dessous
+(diagnostic : entrée `mesure` variée seuil−1/seuil/seuil+1, reste
+intact ; DEF seuil : appel ajouté au-dessus du seuil) : `==` ou
+`>` au lieu de `>=` échouent, régressions testées. Rapport :
+agrégats appariés par famille, par paire nom-seul (deux membres
+conformes /12) et état protégé avec dénominateur applicable
+(/12), perdus/gagnés brut→contrat par checkpoint. Séparation
+v11 vérifiée avec le même normaliseur des deux côtés. Références vérifiées par exécution,
 jamais entraîné.
 
 **Contrôle nom-seul** : 12 paires (6 seuil + 6 boucle) identiques

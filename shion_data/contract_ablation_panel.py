@@ -38,7 +38,7 @@ _CTX = ("Contexte : dans un atelier de contrôle, un seul programme "
 
 
 def _rec(cat, idx, prompt, code, expected, imposed=False,
-         protected=(), pair=None):
+         protected=(), pair=None, semantic=None):
     check = verify_code(code, expected)
     if not (check["parse"] and check["run"] and check["vm_agree"]
             and check["output_match"]):
@@ -52,7 +52,8 @@ def _rec(cat, idx, prompt, code, expected, imposed=False,
              "content": "```uvi\n" + code + "```"}],
         "expected_output": expected,
         "imposed_name_applicable": imposed,
-        "protected_vars": list(protected), "pair_id": pair}
+        "protected_vars": list(protected), "pair_id": pair,
+        "semantic_check": semantic}
 
 
 def generate_panel(eval_prompt_hashes=(), eval_output_hashes=()):
@@ -79,7 +80,10 @@ def generate_panel(eval_prompt_hashes=(), eval_output_hashes=()):
             records.append(_rec(
                 "def_threshold_named", 2 * i + j, prompt, code,
                 [str(seuil * k), str(seuil - 1 + k)], imposed=True,
-                pair="name-only-threshold-%d" % i))
+                pair="name-only-threshold-%d" % i,
+                semantic={"type": "def_threshold_above",
+                          "call_arg": seuil + 2,
+                          "expected_extra": str((seuil + 2) * k)}))
     for i in range(6):
         step, reps, start = rng.randint(2, 5), rng.randint(3, 8), \
             rng.randint(0, 9)
@@ -123,7 +127,8 @@ def generate_panel(eval_prompt_hashes=(), eval_output_hashes=()):
             "state_loop_protected", i, prompt, code,
             [str(x) for x in range(start, end + 1) if x % mod == 0]
             + [str(base)], protected=("temoin_fixe",)))
-    for seuil in rng.sample(range(12, 91), PER_CATEGORY):
+    for i, seuil in enumerate(
+            rng.sample(range(12, 91), PER_CATEGORY)):
         code = (HEADER + "mesure = %d\n~ mesure >= %d ->\n"
                 "    ! \"atteint : {mesure}\"\n|| ->\n"
                 "    ! \"manque : {mesure}\"\n" % (seuil, seuil))
@@ -140,7 +145,14 @@ def generate_panel(eval_prompt_hashes=(), eval_output_hashes=()):
             % (HEADER, seuil, seuil, seuil, seuil))
         records.append(_rec(
             "diagnostic_threshold", i, prompt, code,
-            ["atteint : %d" % seuil]))
+            ["atteint : %d" % seuil],
+            semantic={"type": "threshold_input_variants",
+                      "var": "mesure",
+                      "values": [seuil - 1, seuil, seuil + 1],
+                      "expected_outputs": [
+                          ["manque : %d" % (seuil - 1)],
+                          ["atteint : %d" % seuil],
+                          ["atteint : %d" % (seuil + 1)]]}))
     prompts = [r["messages"][1]["content"] for r in records]
     codes = [r["messages"][2]["content"] for r in records]
     if len(set(prompts)) != len(prompts) or \
@@ -195,6 +207,14 @@ def panel_manifest(records):
             "imposed_name_applicable":
                 r["imposed_name_applicable"],
             "protected_vars": r["protected_vars"],
+            "semantic_check_type": (
+                r["semantic_check"]["type"]
+                if r.get("semantic_check") else None),
+            "semantic_check_sha256": (
+                hashlib.sha256(json.dumps(
+                    r["semantic_check"], sort_keys=True
+                ).encode()).hexdigest()
+                if r.get("semantic_check") else None),
         } for r in records]}
 
 

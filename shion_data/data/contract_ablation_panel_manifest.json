@@ -24,7 +24,9 @@
         "output_sha256": "3722562d1cd902dcb88b935afcb5e6a26b58ffa843803247fb120e70002c32d0",
         "prompt_normalized_sha256": "c44b6c50102166b833d33261c7daad53e4ac9ed1a5207359b27eece719d68c05",
         "imposed_name_applicable": true,
-        "protected_vars": []
+        "protected_vars": [],
+        "semantic_check_type": "def_threshold_above",
+        "semantic_check_sha256": "ff3860309da192dcfe9d88380f4f4d34d1ccf4a1b24226e285f17d82dd9a1cc8"
       },
       {
         "id": "contractdev-def_threshold_named-0001",
@@ -35,7 +37,9 @@
         "output_sha256": "3722562d1cd902dcb88b935afcb5e6a26b58ffa843803247fb120e70002c32d0",
         "prompt_normalized_sha256": "c44b6c50102166b833d33261c7daad53e4ac9ed1a5207359b27eece719d68c05",
         "imposed_name_applicable": true,
-        "protected_vars": []
+        "protected_vars": [],
+        "semantic_check_type": "def_threshold_above",
+        "semantic_check_sha256": "ff3860309da192dcfe9d88380f4f4d34d1ccf4a1b24226e285f17d82dd9a1cc8"
       },
       {
         "id": "contractdev-def_threshold_named-0002",
@@ -46,7 +50,9 @@
         "output_sha256": "51307ef88e83fc6f4d81f544a497816c8d7a730bf88ca6ca4c68d66914f91868",
         "prompt_normalized_sha256": "c44b6c50102166b833d33261c7daad53e4ac9ed1a5207359b27eece719d68c05",
         "imposed_name_applicable": true,
-        "protected_vars": []
+        "protected_vars": [],
+        "semantic_check_type": "def_threshold_above",
+        "semantic_check_sha256": "731a2d0144add32cf26527f81306a356d36cb98f70626f236587c3049474f8b2"
       },
       {
         "id": "contractdev-def_threshold_named-0003",
@@ -57,7 +63,9 @@
         "output_sha256": "51307ef88e83fc6f4d81f544a497816c8d7a730bf88ca6ca4c68d66914f91868",
         "prompt_normalized_sha256": "c44b6c50102166b833d33261c7daad53e4ac9ed1a5207359b27eece719d68c05",
         "imposed_name_applicable": true,
-        "protected_vars": []
+        "protected_vars": [],
+        "semantic_check_type": "def_threshold_above",
+        "semantic_check_sha256": "731a2d0144add32cf26527f81306a356d36cb98f70626f236587c3049474f8b2"
       },
       {
         "id": "contractdev-def_threshold_named-0004",
@@ -68,7 +76,9 @@
         "output_sha256": "d589017502ec7787fe133275ab9fabb51b4b611c20faa6866b6d7d2ad0ac9599",
         "prompt_normalized_sha256": "c44b6c50102166b833d33261c7daad53e4ac9ed1a5207359b27eece719d68c05",
         "imposed_name_applicable": true,
-        "protected_vars": []
+        "protected_vars": [],
+        "semantic_check_type": "def_threshold_above",
+        "semantic_check_sha256": "f5cc1fa121832e9c1ce4e4d1a87d87985d60952e3143f0e781dc833edb85eec0"
       },
       {
         "id": "contractdev-def_threshold_named-0005",
@@ -79,7 +89,9 @@
         "output_sha256": "d589017502ec7787fe133275ab9fabb51b4b611c20faa6866b6d7d2ad0ac9599",
         "prompt_normalized_sha256": "c44b6c50102166b833d33261c7daad53e4ac9ed1a5207359b27eece719d68c05",
         "imposed_name_applicable": true,
-        "protected_vars": []
+        "protected_vars": [],
+        "semantic_check_type": "def_threshold_above",
+        "semantic_check_sha256": "f5cc1fa121832e9c1ce4e4d1a87d87985d60952e3143f0e781dc833edb85eec0"
       },
       {
         "id": "contractdev-def_threshold_named-0006",
@@ -90,7 +102,9 @@
         "output_sha256": "02ada90d4839f9b69c74d9bcb966bd8c6536f07cf138c636e2179f38ae54deee",
         "prompt_normalized_sha256": "c44b6c50102166b833d33261c7daad53e4ac9ed1a5207359b27eece719d68c05",
         "imposed_name_applicable": true,
-        "protected_vars": []
+        "protected_vars": [],
+        "semantic_check_type": "def_threshold_above",
+        "semantic_check_sha256": "30f63b8c5f0fe38ff211dac1b5ad12accd4534bdba2377fbb128fff1564d2364"
       },
       {
         "id": "contractdev-def_threshold_named-0007",
@@ -101,7 +115,9 @@
         "output_sha256": "02ada90d4839f9b69c74d9bcb966bd8c6536f07cf138c636e2179f38ae54deee",
         "prompt_normalized_sha256": "c44b6c50102166b833d33261c7daad53e4ac9ed1a5207359b27eece719d68c05",
         "imposed_name_applicable": true,
-        "protected_vars": []
+        "protected_vars": [],
+        "semantic_check_type": "def_threshold_above",
+        "semantic_check_sha256": "30f63b8c5f0fe38ff211dac1b5ad12accd4534bdba2377fbb128fff1564d2364"
       },
       {
         "id": "contractdev-def_threshold_named-0008",
@@ -112,7 +128,9 @@
         "output_sha256": "3784683d27696f06ab26f2d7b10d9514489685360f54ef390656b490b4e914f2",
         "prompt_normalized_sha256": "c44b6c50102166b833d33261c7daad53e4ac9ed1a5207359b27eece719d68c05",
         "imposed_name_applicable": true,
-        "protected_vars": []
+        "protected_vars": [],
+        "semantic_check_type": "def_threshold_above",
+        "semantic_check_sha256": "70259e57ae2de46ae000f4b864a26e67391a5f5e0f74b893d78af32a873a736e"
       },
       {
         "id": "contractdev-def_threshold_named-0009",
@@ -123,7 +141,9 @@
         "output_sha256": "3784683d27696f06ab26f2d7b10d9514489685360f54ef390656b490b4e914f2",
         "prompt_normalized_sha256": "c44b6c50102166b833d33261c7daad53e4ac9ed1a5207359b27eece719d68c05",
         "imposed_name_applicable": true,
-        "protected_vars": []
+        "protected_vars": [],
+        "semantic_check_type": "def_threshold_above",
+        "semantic_check_sha256": "70259e57ae2de46ae000f4b864a26e67391a5f5e0f74b893d78af32a873a736e"
       },
       {
         "id": "contractdev-def_threshold_named-0010",
@@ -134,7 +154,9 @@
         "output_sha256": "6c15148dabf02b508561e7acd5781f300e9a65d8d9ba1b634cd4de1bca996934",
         "prompt_normalized_sha256": "c44b6c50102166b833d33261c7daad53e4ac9ed1a5207359b27eece719d68c05",
         "imposed_name_applicable": true,
-        "protected_vars": []
+        "protected_vars": [],
+        "semantic_check_type": "def_threshold_above",
+        "semantic_check_sha256": "a1c377814937607e2e455bbf2b4e11f88332b89aa539a254075ed3e3998cc754"
       },
       {
         "id": "contractdev-def_threshold_named-0011",
@@ -145,7 +167,9 @@
         "output_sha256": "6c15148dabf02b508561e7acd5781f300e9a65d8d9ba1b634cd4de1bca996934",
         "prompt_normalized_sha256": "c44b6c50102166b833d33261c7daad53e4ac9ed1a5207359b27eece719d68c05",
         "imposed_name_applicable": true,
-        "protected_vars": []
+        "protected_vars": [],
+        "semantic_check_type": "def_threshold_above",
+        "semantic_check_sha256": "a1c377814937607e2e455bbf2b4e11f88332b89aa539a254075ed3e3998cc754"
       },
       {
         "id": "contractdev-def_loop_named-0000",
@@ -156,7 +180,9 @@
         "output_sha256": "9246e824773fc95ffe7097ebf344e3aef5d4cd76329e4d39a4fd0e79eb8d75c4",
         "prompt_normalized_sha256": "85ad4d566d9ac86983f06b77587f521cb7d8678247a6a053483ab7235eacb9fc",
         "imposed_name_applicable": true,
-        "protected_vars": []
+        "protected_vars": [],
+        "semantic_check_type": null,
+        "semantic_check_sha256": null
       },
       {
         "id": "contractdev-def_loop_named-0001",
@@ -167,7 +193,9 @@
         "output_sha256": "9246e824773fc95ffe7097ebf344e3aef5d4cd76329e4d39a4fd0e79eb8d75c4",
         "prompt_normalized_sha256": "85ad4d566d9ac86983f06b77587f521cb7d8678247a6a053483ab7235eacb9fc",
         "imposed_name_applicable": true,
-        "protected_vars": []
+        "protected_vars": [],
+        "semantic_check_type": null,
+        "semantic_check_sha256": null
       },
       {
         "id": "contractdev-def_loop_named-0002",
@@ -178,7 +206,9 @@
         "output_sha256": "115175dafa22e3159003105401f27980690a156ea5190aa769e33a7e1394b09e",
         "prompt_normalized_sha256": "85ad4d566d9ac86983f06b77587f521cb7d8678247a6a053483ab7235eacb9fc",
         "imposed_name_applicable": true,
-        "protected_vars": []
+        "protected_vars": [],
+        "semantic_check_type": null,
+        "semantic_check_sha256": null
       },
       {
         "id": "contractdev-def_loop_named-0003",
@@ -189,7 +219,9 @@
         "output_sha256": "115175dafa22e3159003105401f27980690a156ea5190aa769e33a7e1394b09e",
         "prompt_normalized_sha256": "85ad4d566d9ac86983f06b77587f521cb7d8678247a6a053483ab7235eacb9fc",
         "imposed_name_applicable": true,
-        "protected_vars": []
+        "protected_vars": [],
+        "semantic_check_type": null,
+        "semantic_check_sha256": null
       },
       {
         "id": "contractdev-def_loop_named-0004",
@@ -200,7 +232,9 @@
         "output_sha256": "ff79e6583582a4445d69f80c3ecd3034c158754bd33c7c62958c861edf7f2a62",
         "prompt_normalized_sha256": "85ad4d566d9ac86983f06b77587f521cb7d8678247a6a053483ab7235eacb9fc",
         "imposed_name_applicable": true,
-        "protected_vars": []
+        "protected_vars": [],
+        "semantic_check_type": null,
+        "semantic_check_sha256": null
       },
       {
         "id": "contractdev-def_loop_named-0005",
@@ -211,7 +245,9 @@
         "output_sha256": "ff79e6583582a4445d69f80c3ecd3034c158754bd33c7c62958c861edf7f2a62",
         "prompt_normalized_sha256": "85ad4d566d9ac86983f06b77587f521cb7d8678247a6a053483ab7235eacb9fc",
         "imposed_name_applicable": true,
-        "protected_vars": []
+        "protected_vars": [],
+        "semantic_check_type": null,
+        "semantic_check_sha256": null
       },
       {
         "id": "contractdev-def_loop_named-0006",
@@ -222,7 +258,9 @@
         "output_sha256": "096e6b61808171c6520e470f43963f465a33de5fd00695c3cfe574a0e3579eca",
         "prompt_normalized_sha256": "85ad4d566d9ac86983f06b77587f521cb7d8678247a6a053483ab7235eacb9fc",
         "imposed_name_applicable": true,
-        "protected_vars": []
+        "protected_vars": [],
+        "semantic_check_type": null,
+        "semantic_check_sha256": null
       },
       {
         "id": "contractdev-def_loop_named-0007",
@@ -233,7 +271,9 @@
         "output_sha256": "096e6b61808171c6520e470f43963f465a33de5fd00695c3cfe574a0e3579eca",
         "prompt_normalized_sha256": "85ad4d566d9ac86983f06b77587f521cb7d8678247a6a053483ab7235eacb9fc",
         "imposed_name_applicable": true,
-        "protected_vars": []
+        "protected_vars": [],
+        "semantic_check_type": null,
+        "semantic_check_sha256": null
       },
       {
         "id": "contractdev-def_loop_named-0008",
@@ -244,7 +284,9 @@
         "output_sha256": "c28e42d96b947502d9ff5405e01a869aeeff5aec51e2bca638f1b3bf1fe4cf30",
         "prompt_normalized_sha256": "85ad4d566d9ac86983f06b77587f521cb7d8678247a6a053483ab7235eacb9fc",
         "imposed_name_applicable": true,
-        "protected_vars": []
+        "protected_vars": [],
+        "semantic_check_type": null,
+        "semantic_check_sha256": null
       },
       {
         "id": "contractdev-def_loop_named-0009",
@@ -255,7 +297,9 @@
         "output_sha256": "c28e42d96b947502d9ff5405e01a869aeeff5aec51e2bca638f1b3bf1fe4cf30",
         "prompt_normalized_sha256": "85ad4d566d9ac86983f06b77587f521cb7d8678247a6a053483ab7235eacb9fc",
         "imposed_name_applicable": true,
-        "protected_vars": []
+        "protected_vars": [],
+        "semantic_check_type": null,
+        "semantic_check_sha256": null
       },
       {
         "id": "contractdev-def_loop_named-0010",
@@ -266,7 +310,9 @@
         "output_sha256": "c28e42d96b947502d9ff5405e01a869aeeff5aec51e2bca638f1b3bf1fe4cf30",
         "prompt_normalized_sha256": "85ad4d566d9ac86983f06b77587f521cb7d8678247a6a053483ab7235eacb9fc",
         "imposed_name_applicable": true,
-        "protected_vars": []
+        "protected_vars": [],
+        "semantic_check_type": null,
+        "semantic_check_sha256": null
       },
       {
         "id": "contractdev-def_loop_named-0011",
@@ -277,7 +323,9 @@
         "output_sha256": "c28e42d96b947502d9ff5405e01a869aeeff5aec51e2bca638f1b3bf1fe4cf30",
         "prompt_normalized_sha256": "85ad4d566d9ac86983f06b77587f521cb7d8678247a6a053483ab7235eacb9fc",
         "imposed_name_applicable": true,
-        "protected_vars": []
+        "protected_vars": [],
+        "semantic_check_type": null,
+        "semantic_check_sha256": null
       },
       {
         "id": "contractdev-state_loop_protected-0000",
@@ -290,7 +338,9 @@
         "imposed_name_applicable": false,
         "protected_vars": [
           "temoin_fixe"
-        ]
+        ],
+        "semantic_check_type": null,
+        "semantic_check_sha256": null
       },
       {
         "id": "contractdev-state_loop_protected-0001",
@@ -303,7 +353,9 @@
         "imposed_name_applicable": false,
         "protected_vars": [
           "temoin_fixe"
-        ]
+        ],
+        "semantic_check_type": null,
+        "semantic_check_sha256": null
       },
       {
         "id": "contractdev-state_loop_protected-0002",
@@ -316,7 +368,9 @@
         "imposed_name_applicable": false,
         "protected_vars": [
           "temoin_fixe"
-        ]
+        ],
+        "semantic_check_type": null,
+        "semantic_check_sha256": null
       },
       {
         "id": "contractdev-state_loop_protected-0003",
@@ -329,7 +383,9 @@
         "imposed_name_applicable": false,
         "protected_vars": [
           "temoin_fixe"
-        ]
+        ],
+        "semantic_check_type": null,
+        "semantic_check_sha256": null
       },
       {
         "id": "contractdev-state_loop_protected-0004",
@@ -342,7 +398,9 @@
         "imposed_name_applicable": false,
         "protected_vars": [
           "temoin_fixe"
-        ]
+        ],
+        "semantic_check_type": null,
+        "semantic_check_sha256": null
       },
       {
         "id": "contractdev-state_loop_protected-0005",
@@ -355,7 +413,9 @@
         "imposed_name_applicable": false,
         "protected_vars": [
           "temoin_fixe"
-        ]
+        ],
+        "semantic_check_type": null,
+        "semantic_check_sha256": null
       },
       {
         "id": "contractdev-state_loop_protected-0006",
@@ -368,7 +428,9 @@
         "imposed_name_applicable": false,
         "protected_vars": [
           "temoin_fixe"
-        ]
+        ],
+        "semantic_check_type": null,
+        "semantic_check_sha256": null
       },
       {
         "id": "contractdev-state_loop_protected-0007",
@@ -381,7 +443,9 @@
         "imposed_name_applicable": false,
         "protected_vars": [
           "temoin_fixe"
-        ]
+        ],
+        "semantic_check_type": null,
+        "semantic_check_sha256": null
       },
       {
         "id": "contractdev-state_loop_protected-0008",
@@ -394,7 +458,9 @@
         "imposed_name_applicable": false,
         "protected_vars": [
           "temoin_fixe"
-        ]
+        ],
+        "semantic_check_type": null,
+        "semantic_check_sha256": null
       },
       {
         "id": "contractdev-state_loop_protected-0009",
@@ -407,7 +473,9 @@
         "imposed_name_applicable": false,
         "protected_vars": [
           "temoin_fixe"
-        ]
+        ],
+        "semantic_check_type": null,
+        "semantic_check_sha256": null
       },
       {
         "id": "contractdev-state_loop_protected-0010",
@@ -420,7 +488,9 @@
         "imposed_name_applicable": false,
         "protected_vars": [
           "temoin_fixe"
-        ]
+        ],
+        "semantic_check_type": null,
+        "semantic_check_sha256": null
       },
       {
         "id": "contractdev-state_loop_protected-0011",
@@ -433,10 +503,12 @@
         "imposed_name_applicable": false,
         "protected_vars": [
           "temoin_fixe"
-        ]
+        ],
+        "semantic_check_type": null,
+        "semantic_check_sha256": null
       },
       {
-        "id": "contractdev-diagnostic_threshold-0011",
+        "id": "contractdev-diagnostic_threshold-0000",
         "category": "diagnostic_threshold",
         "pair_id": null,
         "prompt_sha256": "2e93842e1a239edcedf0b9b41ce1f2c9e20320d41d43fc1c9c6d3831e9973448",
@@ -444,10 +516,12 @@
         "output_sha256": "b0391a2e160eea0c6e699074fa997b43835618f6b5b7b91a79f8d1c3234815dd",
         "prompt_normalized_sha256": "20453f06509853d537e8ebb3bd23dc07194a041b5fda22d837ff5c64c640da8f",
         "imposed_name_applicable": false,
-        "protected_vars": []
+        "protected_vars": [],
+        "semantic_check_type": "threshold_input_variants",
+        "semantic_check_sha256": "e5aa699491df920d06ef3467c23515d232c62de9d26e7cba02b86aaf464f023e"
       },
       {
-        "id": "contractdev-diagnostic_threshold-0011",
+        "id": "contractdev-diagnostic_threshold-0001",
         "category": "diagnostic_threshold",
         "pair_id": null,
         "prompt_sha256": "5206f4b4bbb44009ee9182fb07a082acb6597211ade0431ee66e723093097f12",
@@ -455,10 +529,12 @@
         "output_sha256": "9fd7c69e7af774e17be5abae0478847be2917abd6f3feafebcae8aba8a1269cb",
         "prompt_normalized_sha256": "20453f06509853d537e8ebb3bd23dc07194a041b5fda22d837ff5c64c640da8f",
         "imposed_name_applicable": false,
-        "protected_vars": []
+        "protected_vars": [],
+        "semantic_check_type": "threshold_input_variants",
+        "semantic_check_sha256": "5d8472b4ed26fd702393d5316c5cf20a2262608744a7555d735e46bc7cf0f9c2"
       },
       {
-        "id": "contractdev-diagnostic_threshold-0011",
+        "id": "contractdev-diagnostic_threshold-0002",
         "category": "diagnostic_threshold",
         "pair_id": null,
         "prompt_sha256": "ad9c36bcef7f0f74dfa4513a267c9eafeb911e0474bbbfee70648babc6ba246d",
@@ -466,10 +542,12 @@
         "output_sha256": "60072f11522ef3590116ebd4477bfac8ae70245e18f1fb0887f5aad12f3c6615",
         "prompt_normalized_sha256": "20453f06509853d537e8ebb3bd23dc07194a041b5fda22d837ff5c64c640da8f",
         "imposed_name_applicable": false,
-        "protected_vars": []
+        "protected_vars": [],
+        "semantic_check_type": "threshold_input_variants",
+        "semantic_check_sha256": "98d718cdbd72b02bd67e62b8c1a76dd5299adb814394b86012d0209b37388557"
       },
       {
-        "id": "contractdev-diagnostic_threshold-0011",
+        "id": "contractdev-diagnostic_threshold-0003",
         "category": "diagnostic_threshold",
         "pair_id": null,
         "prompt_sha256": "e76b692f7bed461931dc5d14e424421feda57710fcd79385dba1ca6b6c494c30",
@@ -477,10 +555,12 @@
         "output_sha256": "f48d14f39a6ba9d3526426481835daa18ea75c7fca6968ee23ef7a0d35aea5fb",
         "prompt_normalized_sha256": "20453f06509853d537e8ebb3bd23dc07194a041b5fda22d837ff5c64c640da8f",
         "imposed_name_applicable": false,
-        "protected_vars": []
+        "protected_vars": [],
+        "semantic_check_type": "threshold_input_variants",
+        "semantic_check_sha256": "1035f3192f6dd903144b125321aa9345672773e34f2fd8bc40d7dcd784dc2e50"
       },
       {
-        "id": "contractdev-diagnostic_threshold-0011",
+        "id": "contractdev-diagnostic_threshold-0004",
         "category": "diagnostic_threshold",
         "pair_id": null,
         "prompt_sha256": "e6e38a4dbf35d6b88f66baab37277c2ee07bc123423a76129e6d95ea5853c7ba",
@@ -488,10 +568,12 @@
         "output_sha256": "1d8a710864a50ae29a2c8728de3b3e2c945e4fc729faa9d34fe97444b6a85319",
         "prompt_normalized_sha256": "20453f06509853d537e8ebb3bd23dc07194a041b5fda22d837ff5c64c640da8f",
         "imposed_name_applicable": false,
-        "protected_vars": []
+        "protected_vars": [],
+        "semantic_check_type": "threshold_input_variants",
+        "semantic_check_sha256": "0317d15fd87991ab3db7ec71acb403946b33aee0936620fc40fd01736a86bfa2"
       },
       {
-        "id": "contractdev-diagnostic_threshold-0011",
+        "id": "contractdev-diagnostic_threshold-0005",
         "category": "diagnostic_threshold",
         "pair_id": null,
         "prompt_sha256": "04cb7fb27f53d6350a63eceb53b9324f508dc61d571c5d5964aba210d1c96174",
@@ -499,10 +581,12 @@
         "output_sha256": "b707dc69d1863f7e82979d3d0584c14d2ed52a1eebe7e8f64da4df1468de15f1",
         "prompt_normalized_sha256": "20453f06509853d537e8ebb3bd23dc07194a041b5fda22d837ff5c64c640da8f",
         "imposed_name_applicable": false,
-        "protected_vars": []
+        "protected_vars": [],
+        "semantic_check_type": "threshold_input_variants",
+        "semantic_check_sha256": "6482490c552512580947c47358367b3fafd02e103c61cb36b54ffcbeb242a5fe"
       },
       {
-        "id": "contractdev-diagnostic_threshold-0011",
+        "id": "contractdev-diagnostic_threshold-0006",
         "category": "diagnostic_threshold",
         "pair_id": null,
         "prompt_sha256": "e8f535d91c3c7dc3ddf8ef7c441e5f3a9667cb275e0461ce8e0ff974fd75cd90",
@@ -510,10 +594,12 @@
         "output_sha256": "9c82b035d83e1e91f311d8ac28103a0133a29c1ad827f62c8f4a287aec604f28",
         "prompt_normalized_sha256": "20453f06509853d537e8ebb3bd23dc07194a041b5fda22d837ff5c64c640da8f",
         "imposed_name_applicable": false,
-        "protected_vars": []
+        "protected_vars": [],
+        "semantic_check_type": "threshold_input_variants",
+        "semantic_check_sha256": "8d0bbe0b21cbf367c6b0cecb3987087e913d95617da0a6afe7627c06567cba90"
       },
       {
-        "id": "contractdev-diagnostic_threshold-0011",
+        "id": "contractdev-diagnostic_threshold-0007",
         "category": "diagnostic_threshold",
         "pair_id": null,
         "prompt_sha256": "f20271244448a8267e65fda06ad92e1de54d08d42e1d64639765facb8a6c021f",
@@ -521,10 +607,12 @@
         "output_sha256": "5040e2fb3feab1f7b3ddc719ba07c543b32b3418ce740a156d4033e0b0f0acbc",
         "prompt_normalized_sha256": "20453f06509853d537e8ebb3bd23dc07194a041b5fda22d837ff5c64c640da8f",
         "imposed_name_applicable": false,
-        "protected_vars": []
+        "protected_vars": [],
+        "semantic_check_type": "threshold_input_variants",
+        "semantic_check_sha256": "f68843b7c220bfb4871d395779169414f834a3a1fc948744070e38174528de53"
       },
       {
-        "id": "contractdev-diagnostic_threshold-0011",
+        "id": "contractdev-diagnostic_threshold-0008",
         "category": "diagnostic_threshold",
         "pair_id": null,
         "prompt_sha256": "f88e7566d3b23594312cee66d7889f84c71d43f47b4d3c9c02947bb722d99828",
@@ -532,10 +620,12 @@
         "output_sha256": "7ba3cf7beec9ef11a7259d03557eac606baec7b06af8e5225d93cf3fb2f712a4",
         "prompt_normalized_sha256": "20453f06509853d537e8ebb3bd23dc07194a041b5fda22d837ff5c64c640da8f",
         "imposed_name_applicable": false,
-        "protected_vars": []
+        "protected_vars": [],
+        "semantic_check_type": "threshold_input_variants",
+        "semantic_check_sha256": "52e0afa459ef67ba0bb8ab8fc7333bcf61ead97fed641b02aef80eea407c60a2"
       },
       {
-        "id": "contractdev-diagnostic_threshold-0011",
+        "id": "contractdev-diagnostic_threshold-0009",
         "category": "diagnostic_threshold",
         "pair_id": null,
         "prompt_sha256": "2503e0ce37431d697479e341f6c50c407bf7bea8f431ed2da874d7ca1feafa3e",
@@ -543,10 +633,12 @@
         "output_sha256": "d7cd7e9db4691b04cdb3517a7b0ac5d8cdc60d701453fbceb19fb132e632ddd9",
         "prompt_normalized_sha256": "20453f06509853d537e8ebb3bd23dc07194a041b5fda22d837ff5c64c640da8f",
         "imposed_name_applicable": false,
-        "protected_vars": []
+        "protected_vars": [],
+        "semantic_check_type": "threshold_input_variants",
+        "semantic_check_sha256": "f6a2700e8db674744465029d3401d84a69cfa8fe064fcb718bf9b5172ff5e473"
       },
       {
-        "id": "contractdev-diagnostic_threshold-0011",
+        "id": "contractdev-diagnostic_threshold-0010",
         "category": "diagnostic_threshold",
         "pair_id": null,
         "prompt_sha256": "0d0ab6f36695cf4d0cd75d428b798479a92609633bcc176371ad6a2b747369c3",
@@ -554,7 +646,9 @@
         "output_sha256": "72233bbe6c80b74baa2ea82d38e9ed5f5e1a6ce46c131e636d18d252ec34873f",
         "prompt_normalized_sha256": "20453f06509853d537e8ebb3bd23dc07194a041b5fda22d837ff5c64c640da8f",
         "imposed_name_applicable": false,
-        "protected_vars": []
+        "protected_vars": [],
+        "semantic_check_type": "threshold_input_variants",
+        "semantic_check_sha256": "9aab94c58f07cd81090992887305df0e9c3bd4d1ec6dbdf97ea0c994fcadc597"
       },
       {
         "id": "contractdev-diagnostic_threshold-0011",
@@ -565,9 +659,11 @@
         "output_sha256": "fa1eeff5dd1525c0e4fd37b9a0e1697bafb24d11c52c65ac20dee452b2081725",
         "prompt_normalized_sha256": "20453f06509853d537e8ebb3bd23dc07194a041b5fda22d837ff5c64c640da8f",
         "imposed_name_applicable": false,
-        "protected_vars": []
+        "protected_vars": [],
+        "semantic_check_type": "threshold_input_variants",
+        "semantic_check_sha256": "00a06c3eb5b6f5dd0ea2a0962750d2089b5f24da7b3dd5c53d9657d01e04768c"
       }
     ]
   },
-  "manifest_sha256": "a13df79999714b8ffbed251814f5ea5249c3f334f3a76d24f97eb6f38e94c57f"
+  "manifest_sha256": "fe9e01a418df204d40f84b38311620c14c75950e58ba64586963dc3f328db490"
 }
