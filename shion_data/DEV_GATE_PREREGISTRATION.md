@@ -1,0 +1,81 @@
+# Porte dev stricte — préenregistrement (avant tout autre run)
+
+Suite à la revue Ylan 6423671788 (PR #13) : l'ancienne porte v9
+(structural strictement supérieur, parse/run non inférieurs)
+pouvait laisser passer un recul de fidélité VM si la structure
+montait. Elle est remplacée, pour tout lot ultérieur, par la porte
+ci-dessous, **figée le 2026-12-19 avant tout entraînement du
+prochain lot**. Modifier un seuil après avoir vu le dev « après »
+invalide la porte : nouveau préenregistrement requis, annoncé à
+Ylan avant le run. Aucun ajustement sur les 40 IDs figés, aucune
+nouvelle ouverture du figé sans porte passée. Décision d'Axel :
+attendre le rejeu v8 de Ylan avant tout arbitrage de porte de
+fusion ; ceci ne prépare aucun merge.
+
+## Seuils (dev distinct, familles jamais entraînées, n ≥ 60,
+décodage identique à la baseline, lignes par cas obligatoires)
+
+Tous simultanément (`shion_data/dev_gate.py:strict_dev_gate`) :
+
+1. **Intersection** VM fidèle + structure imposée, comptée sur le
+   même cas : strictement supérieure à la baseline **et ≥ 4 cas**
+   (v9 dev : 3/60).
+2. **Fidélité VM** dev au moins égale à la baseline.
+3. **Structure** AST au moins égale à la baseline — aucun échange
+   structure ↔ fidélité dans un sens ni dans l'autre.
+4. **Nom imposé** copié en DEF et CALL sur **tous** les cas à
+   fonction, n ≥ 10 (v9 dev : 10/10 à conserver).
+5. **Exécution non dégradée** : parse et run au moins égaux à la
+   baseline, à réglages identiques (v9 dev : 60/58 à conserver
+   si v9 est la baseline du prochain lot).
+
+Entrée invalide = refus fail-closed : compteurs agrégés sans
+lignes par cas, champ manquant, n baseline ≠ n après.
+
+Le prochain lot ne démarre que si Ylan valide cette conception ;
+le banc figé ne s'ouvre que si la porte passe intégralement.
+
+Contrôle rétrospectif (à titre de calibration, pas de réécriture
+de l'histoire) : appliquée aux lignes dev v5 → v9, la porte
+échoue sur `intersection_at_least_min` (3 < 4) — v9 n'aurait pas
+ouvert le figé sous cette règle. C'est le comportement voulu.
+
+## Diagnostic du trou de transfert dev → figé (agrégat uniquement)
+
+Aucune sortie, aucun corrigé, aucun poids. Dev v9 parfait en
+structure (60/60, nom imposé 10/10) contre figé structural 3/19,
+intersection 0/40. Analyse familles/registres/longueurs :
+
+- **Familles disjointes en nature** : dev = 6 familles à
+  construction unique (while_count, repeat_accumulate,
+  if_else_label, loop_filter, nested_repeat, def_with_if,
+  10 cas chacune). Figé = composed_instructions,
+  state_conservation, ordered_traces, diagnostics,
+  write_fix_complete — familles absentes du dev, dont
+  diagnostics (réparer un programme fautif) et conservation
+  d'état multi-entrées, jamais exercées en dev.
+- **Longueur de consigne** : médiane dev ≈ 130 caractères
+  (87–259) contre médiane figée ≈ 354 (276–527). Le dev ne teste
+  pas les consignes longues/composées où le figé échoue :
+  26 sorties fausses sur programmes qui s'exécutent.
+- **Registres** : dev formel/récit réservés, mais gabarits courts
+  à une seule construction ; la variété de registre ne compense
+  pas l'absence de composition.
+- **Où sont les positifs dev** : fidélité VM 3/60, uniquement
+  def_with_if (3/10) ; les 5 autres familles 0/10 malgré
+  structure 10/10 partout. Structure acquise ≠ trace exacte :
+  le goulot restant est la copie exacte des valeurs/bornes dans
+  des consignes composées, pas la forme.
+- **Structure figée par catégorie** (brut v9) : composed 2/3,
+  diagnostics 1/2, ordered_traces 0/6, state 0/4,
+  write_fix 0/4 requis respectés. Les constructions manquent
+  surtout là où elles sont noyées dans une tâche composée ou
+  d'état — précisément ce que le dev à construction unique ne
+  mesure pas.
+
+Conséquence pour le prochain lot (à valider par Ylan) : dev
+distinct élargi aux formes composées/état/diagnostic **sans**
+reprendre les familles du figé, consignes longues, et porte
+ci-dessus ; entraînement seulement après validation de la
+conception. CPU uniquement, synthétique vérifié, corpus
+historique jamais lu, éval jamais entraînée.
