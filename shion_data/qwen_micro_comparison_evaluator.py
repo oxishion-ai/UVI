@@ -2,11 +2,14 @@
 
 Ylan 6426116848 : prouver le lanceur et ses contrôles de nom,
 signature, structure et appel hors exemples, sans lancer ni
-télécharger de modèle. ``--fake-backend`` est le seul mode
-exécutable ici ; le mode réel refuse fail-closed tant que
-l'amendement (artefact Qwen épinglé par SHA-256, version
-llama.cpp, RAM disponible) n'est pas relu. Aucune génération
-réelle, aucun entraînement, banc figé fermé.
+télécharger de modèle. Ylan 7874170020/7874181765 : préparer
+les entrées réelles séparées (Micro v5 ici, Qwen via
+``llama-server`` CPU sur port local côté revue), verrouiller
+la provenance des rapports et les implications des métriques,
+et refuser les rapports factices à l'agrégation. Les entrées
+réelles exigent une confirmation explicite et leurs prévols ;
+aucun chargement, aucune inférence ni aucun téléchargement
+n'est fait par la présente préparation. Banc figé fermé.
 
 Contrôles séparés, jamais fusionnés dans le rapport :
 - nom imposé : fonction définie ET appelée sous le nom exact ;
@@ -50,10 +53,19 @@ entre machines.
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
+import hashlib
 import json
 import os
 import re
+import secrets
+import socket
+import subprocess
 import sys
+import time
+from urllib.error import URLError
+from urllib.request import (HTTPRedirectHandler, ProxyHandler,
+                            Request, build_opener)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.dirname(HERE)
@@ -71,6 +83,101 @@ SETTINGS_KEYS = {
                          "seed", "context_tokens", "threads",
                          "per_case_timeout_seconds"),
 }
+
+
+PRODUCER = "shion_data.qwen_micro_comparison_evaluator"
+REPORT_SCHEMA_VERSION = 1
+EXPECTED_MICRO_CHECKPOINT = os.path.expanduser(
+    "~/workspace/runs/track-b-v5-micro")
+EXPECTED_MICRO_IDENTITY = {
+    "weights_sha256":
+        "5fe06082fd2107b574331c9852d2b12c73890f2c3e9463ce17ae7a119478865f",
+    "tokenizer_sha256":
+        "0232448a2f5d06ea7b1978e548ba763d2cf5d6ac3dbe573c50e763c9352faf60",
+    "weight_files": 116,
+}
+QWEN_ARTIFACT = {
+    "source": "https://huggingface.co/Qwen/"
+              "Qwen2.5-Coder-7B-Instruct-GGUF",
+    "filename": "qwen2.5-coder-7b-instruct-q4_k_m.gguf",
+    "byte_size": 4683073536,
+    "sha256": "509287f78cb4d4cf6b3843734733b914b2c158e43"
+              "e22a7f4bf5e963800894d3c",
+}
+LLAMA_CPP_BUILD = "b13525"
+LLAMA_CPP_COMMIT = "a902b6a89"
+QWEN_ALIAS = "qwen2.5-coder-7b-instruct-q4_k_m"
+_HEX64 = re.compile(r"^[0-9a-f]{64}$")
+
+
+def _canonical_sha256(value):
+    return hashlib.sha256(json.dumps(
+        value, sort_keys=True, ensure_ascii=False,
+        separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
+def _file_sha256(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def scorer_sha256():
+    """Empreinte du scorer + du générateur de lot réellement lus."""
+    entries = []
+    for name in ("qwen_micro_comparison_evaluator.py",
+                 "qwen_micro_comparison_panel.py",
+                 "synthetic.py", "synthetic_v8_diversity.py",
+                 "dev_evaluator.py"):
+        entries.append("%s:%s" % (name, _file_sha256(
+            os.path.join(HERE, name))))
+    return hashlib.sha256("\n".join(entries).encode()).hexdigest()
+
+
+def protocol_sha256():
+    # Même formule que panel_manifest() : le manifeste figé et
+    # le rapport doivent porter exactement la même empreinte.
+    from shion_data.qwen_micro_comparison_panel import PROTOCOL
+    return hashlib.sha256(json.dumps(
+        PROTOCOL, sort_keys=True, ensure_ascii=False
+    ).encode()).hexdigest()
+
+
+def expected_provenance(label, fake_backend=False, port=None):
+    """Provenance exacte attendue pour un rapport séparé.
+
+    Ce n'est pas une signature cryptographique : c'est un verrou
+    de cohérence. Un rapport factice, un autre checkpoint, un
+    autre artefact/runtime ou un scorer différent est refusé.
+    Le port Qwen est le seul champ variable admis (port local
+    éphémère ou explicite), validé séparément.
+    """
+    if label not in BACKENDS:
+        raise ValueError("backend inconnu: %r" % (label,))
+    if fake_backend:
+        return {"mode": "fake", "backend": label,
+                "environment": "local_fake"}
+    if label == "micro_v5":
+        return {
+            "mode": "real", "backend": label,
+            "environment": "piko",
+            "runtime": "shion_engine_cpu",
+            "checkpoint_identity": dict(EXPECTED_MICRO_IDENTITY),
+        }
+    return {
+        "mode": "real", "backend": label,
+        "environment": "review",
+        "runtime": "llama-server",
+        "device": "cpu", "gpu_layers": 0,
+        "host": "127.0.0.1", "port": port,
+        "endpoint": "/v1/chat/completions",
+        "model_alias": QWEN_ALIAS,
+        "artifact": dict(QWEN_ARTIFACT),
+        "llama_cpp_build": LLAMA_CPP_BUILD,
+        "llama_cpp_commit": LLAMA_CPP_COMMIT,
+    }
 
 
 def load_panel():
@@ -101,21 +208,31 @@ def backend_settings(label):
     return {k: PROTOCOL[label][k] for k in SETTINGS_KEYS[label]}
 
 
-def format_prompt(label, record):
-    """Micro : consigne seule. Qwen : SYSTEM_PROMPT + consigne.
+def backend_request(label, record):
+    """Requête par cas, sans scaffold ni few-shot.
 
-    Le gabarit de chat réel de Qwen sera appliqué par le runtime
-    épinglé dans l'amendement ; ici on prouve seulement que les
-    deux backends reçoivent le contexte déclaré au protocole,
-    sans scaffold ni few-shot.
+    Micro reçoit uniquement le message utilisateur (format
+    historique). Qwen reçoit deux messages distincts, système
+    puis utilisateur, que ``llama-server`` passe au gabarit de
+    chat du modèle ; ils ne sont jamais concaténés ici.
     """
     from shion_data.synthetic import SYSTEM_PROMPT
     instruction = record["messages"][1]["content"]
     if label == "micro_v5":
-        return instruction
-    if label == "qwen2_5_coder_7b":
-        return SYSTEM_PROMPT + "\n\n" + instruction
-    raise ValueError("backend inconnu: %r" % (label,))
+        messages = [{"role": "user", "content": instruction}]
+    elif label == "qwen2_5_coder_7b":
+        messages = [{"role": "system", "content": SYSTEM_PROMPT},
+                    {"role": "user", "content": instruction}]
+    else:
+        raise ValueError("backend inconnu: %r" % (label,))
+    return {"id": record["id"], "category": record["category"],
+            "messages": messages}
+
+
+def format_prompt(label, record):
+    """Vue texte historique (tests/lecture), pas le transport Qwen."""
+    request = backend_request(label, record)
+    return "\n\n".join(m["content"] for m in request["messages"])
 
 
 def imposed_signature(record):
@@ -348,85 +465,266 @@ def paired_aggregate(before_rows, after_rows):
                                  for b in before_rows})}}
 
 
-def run_backend(records, label, backend):
+_ROW_KEYS = frozenset(("id", "category", "infra_failure") + _KEYS)
+_REPORT_KEYS = frozenset((
+    "schema_version", "produced_by", "fake_backend", "label",
+    "manifest_sha256", "protocol_sha256", "scorer_sha256",
+    "settings", "generations", "rows", "aggregate", "journal",
+    "provenance", "report_sha256"))
+_JOURNAL_KEYS = frozenset((
+    "id", "category", "attempt", "status", "settings_sha256"))
+
+
+def validate_row_implications(row):
+    """Implications/équivalences exactes des métriques d'une ligne.
+
+    Ylan 7874170020 : une ligne déclarée conforme malgré
+    parse/run faux ne doit plus passer. Les scores conjoints
+    sont recalculés, pas seulement bornés par implication.
+    """
+    def fail(message):
+        raise ValueError("ligne %s: %s (fail-closed)"
+                         % (row.get("id"), message))
+
+    if row["run"] and not row["parse"]:
+        fail("run vrai sans parse")
+    for key in ("structural_compliance",
+                "structural_scoped_imposed",
+                "imposed_name_compliance",
+                "signature_compliance", "semantic_check_passed",
+                "vm_faithful_dev"):
+        if row[key] and not row["parse"]:
+            fail("%s vrai sans parse" % key)
+    if row["semantic_check_passed"] and not row["run"]:
+        fail("appel hors exemples vrai sans exécution")
+    if row["vm_faithful_dev"] and not (
+            row["run"] and row["semantic_check_passed"]):
+        fail("fidélité VM sans run/appel hors exemples")
+    if row["structural_scoped_imposed"] and not \
+            row["structural_compliance"]:
+        fail("structure scopée vraie sans structure globale")
+    if row["structural_scoped_imposed"] and not \
+            row["imposed_name_compliance"]:
+        fail("structure scopée vraie sans nom imposé")
+    if row["triple_intersection"] != bool(
+            row["vm_faithful_dev"]
+            and row["structural_compliance"]
+            and row["imposed_name_compliance"]):
+        fail("triple_intersection incohérent avec ses critères")
+    if row["full_compliance"] != bool(
+            row["vm_faithful_dev"]
+            and row["structural_scoped_imposed"]
+            and row["imposed_name_compliance"]
+            and row["signature_compliance"]):
+        fail("full_compliance incohérent avec ses critères")
+    if row["infra_failure"] and any(row[k] for k in _KEYS):
+        fail("panne d'infrastructure avec métrique vraie")
+
+
+def _validate_provenance(label, provenance, fake_backend):
+    if not isinstance(provenance, dict):
+        raise ValueError("rapport %s: provenance absente" % label)
+    port = provenance.get("port")
+    if label == "qwen2_5_coder_7b" and not fake_backend:
+        if type(port) is not int or not 1 <= port <= 65535:
+            raise ValueError(
+                "rapport %s: port local invalide" % label)
+    expected = expected_provenance(
+        label, fake_backend=fake_backend, port=port)
+    if provenance != expected:
+        raise ValueError(
+            "rapport %s: provenance divergente ou factice "
+            "(fail-closed)" % label)
+
+
+def _seal_report(report):
+    sealed = dict(report)
+    sealed.pop("report_sha256", None)
+    sealed["report_sha256"] = _canonical_sha256(sealed)
+    return sealed
+
+
+def run_backend(records, label, backend, *, manifest_sha256,
+                provenance, fake_backend=False):
     """Une exécution séparée : 24 générations, un seul backend.
 
-    Permet Micro chez Piko et Qwen dans l'environnement de
-    revue sans transférer de poids privés : même manifeste,
-    même scorer, réglages déclarés. Une exception backend est
-    une panne d'infrastructure du cas (``infra_failure``),
-    distinguée d'un échec de génération, sans relance.
+    ``backend(request, settings) -> text`` reçoit l'ID, la
+    catégorie et les messages distincts du cas. Le journal
+    publié ne contient que ID/catégorie/tentative/statut et
+    l'empreinte des réglages : aucun prompt ni texte de sortie.
+    Une exception est une panne d'infrastructure du cas, sans
+    relance. La provenance doit déjà être celle attendue :
+    un backend factice ne peut pas produire un rapport réel.
     """
     if label not in BACKENDS:
         raise ValueError("backend inconnu: %r" % (label,))
     if len(records) != 24:
         raise ValueError("panel != 24 cas (fail-closed)")
+    if not isinstance(manifest_sha256, str) or \
+            not _HEX64.match(manifest_sha256):
+        raise ValueError("manifeste: empreinte invalide")
+    if type(fake_backend) is not bool:
+        raise ValueError("fake_backend doit être booléen strict")
+    _validate_provenance(label, provenance, fake_backend)
     settings = backend_settings(label)
-    rows = []
+    settings_sha = _canonical_sha256(settings)
+    rows, journal = [], []
     for record in records:
-        prompt = format_prompt(label, record)
+        request = backend_request(label, record)
         infra = False
         try:
-            text = backend(prompt, dict(settings))
+            text = backend(request, dict(settings))
+            if not isinstance(text, str):
+                raise TypeError("réponse backend non textuelle")
         except Exception:
             text, infra = "", True
         row = score(record, text)
         row["infra_failure"] = infra
+        validate_row_implications(row)
         rows.append(row)
-    return {"label": label, "rows": rows,
-            "aggregate": aggregate(rows),
-            "generations": len(rows), "settings": settings}
+        journal.append({
+            "id": record["id"], "category": record["category"],
+            "attempt": 1,
+            "status": "infra_failure" if infra else "completed",
+            "settings_sha256": settings_sha})
+    return _seal_report({
+        "schema_version": REPORT_SCHEMA_VERSION,
+        "produced_by": PRODUCER,
+        "fake_backend": fake_backend,
+        "label": label,
+        "manifest_sha256": manifest_sha256,
+        "protocol_sha256": protocol_sha256(),
+        "scorer_sha256": scorer_sha256(),
+        "settings": settings,
+        "generations": len(rows),
+        "rows": rows,
+        "aggregate": aggregate(rows),
+        "journal": journal,
+        "provenance": provenance,
+    })
 
 
-_ROW_KEYS = frozenset(("id", "category", "infra_failure") + _KEYS)
+def _validate_aggregate(label, rows, value):
+    expected = aggregate(rows)
+    if value != expected:
+        raise ValueError(
+            "rapport %s: agrégat incohérent avec les lignes "
+            "(fail-closed)" % label)
+    # Égalité JSON ne suffit pas : True == 1 en Python.
+    def check_ints(node):
+        if isinstance(node, dict):
+            return all(check_ints(v) for v in node.values())
+        return type(node) is int
+    if not check_ints(value):
+        raise ValueError(
+            "rapport %s: agrégat non entier strict" % label)
+
+
+def validate_separate_report(records, manifest_sha, report):
+    """Valide un rapport réel séparé avant agrégation.
+
+    Refuse notamment : rapport factice, producteur/schéma/
+    protocole/scorer divergents, provenance divergente,
+    empreinte de rapport incohérente, journal incomplet ou
+    contenant du texte, agrégat retouché, métriques non
+    booléennes strictes et implications incohérentes.
+    """
+    if not isinstance(report, dict) or set(report) != _REPORT_KEYS:
+        raise ValueError("rapport séparé: schéma exact requis "
+                         "(fail-closed)")
+    label = report.get("label")
+    if label not in BACKENDS:
+        raise ValueError("rapport séparé: label inconnu %r"
+                         % (label,))
+    if report["schema_version"] != REPORT_SCHEMA_VERSION or \
+            type(report["schema_version"]) is not int:
+        raise ValueError("rapport %s: schéma divergent" % label)
+    if report["produced_by"] != PRODUCER:
+        raise ValueError("rapport %s: producteur divergent" % label)
+    if report["fake_backend"] is not False:
+        raise ValueError(
+            "rapport %s: rapport factice refusé à l'agrégation"
+            % label)
+    if report["manifest_sha256"] != manifest_sha:
+        raise ValueError("rapport %s: manifeste divergent "
+                         "(fail-closed)" % label)
+    if report["protocol_sha256"] != protocol_sha256():
+        raise ValueError("rapport %s: protocole divergent" % label)
+    if report["scorer_sha256"] != scorer_sha256():
+        raise ValueError("rapport %s: scorer divergent" % label)
+    if report["generations"] != 24 or \
+            type(report["generations"]) is not int:
+        raise ValueError("rapport %s: générations != 24" % label)
+    if report["settings"] != backend_settings(label):
+        raise ValueError("rapport %s: réglages divergents" % label)
+    _validate_provenance(label, report["provenance"], False)
+    rows = report["rows"]
+    if not isinstance(rows, list) or \
+            [r.get("id") if isinstance(r, dict) else None
+             for r in rows] != [r["id"] for r in records]:
+        raise ValueError("rapport %s: IDs non appariés" % label)
+    for row, record in zip(rows, records):
+        if set(row) != _ROW_KEYS or \
+                row["category"] != record["category"] or \
+                any(type(row[k]) is not bool
+                    for k in _KEYS + ("infra_failure",)):
+            raise ValueError(
+                "rapport %s: ligne %s non conforme "
+                "(métriques booléennes seules, aucun texte brut)"
+                % (label, row.get("id")))
+        validate_row_implications(row)
+    _validate_aggregate(label, rows, report["aggregate"])
+    settings_sha = _canonical_sha256(report["settings"])
+    journal = report["journal"]
+    if not isinstance(journal, list) or len(journal) != 24:
+        raise ValueError("rapport %s: journal != 24 entrées"
+                         % label)
+    for entry, record, row in zip(journal, records, rows):
+        expected_status = ("infra_failure" if row["infra_failure"]
+                           else "completed")
+        if not isinstance(entry, dict) or \
+                set(entry) != _JOURNAL_KEYS or \
+                entry["id"] != record["id"] or \
+                entry["category"] != record["category"] or \
+                entry["attempt"] != 1 or \
+                type(entry["attempt"]) is not int or \
+                entry["status"] != expected_status or \
+                entry["settings_sha256"] != settings_sha:
+            raise ValueError(
+                "rapport %s: journal %s non conforme "
+                "(ID/statut/réglages seulement, aucun texte)"
+                % (label, record["id"]))
+    unsigned = dict(report)
+    claimed = unsigned.pop("report_sha256")
+    if not isinstance(claimed, str) or not _HEX64.match(claimed) \
+            or claimed != _canonical_sha256(unsigned):
+        raise ValueError(
+            "rapport %s: empreinte de rapport incohérente "
+            "(fail-closed)" % label)
+    return label
 
 
 def merge_separate_reports(records, manifest_sha, reports):
-    """Agrège deux rapports séparés, fail-closed.
-
-    Chaque rapport : label attendu exactement une fois,
-    manifeste identique, 24 lignes par ID dans l'ordre du lot,
-    réglages déclarés exacts, métriques booléennes strictes,
-    aucun champ de texte brut. Un ``infra_failure`` rend le
-    comparatif non comparable (signalé, pas masqué en échec
-    de génération).
-    """
+    """Agrège deux rapports réels séparés, fail-closed."""
     if len(records) != 24:
         raise ValueError("panel != 24 cas (fail-closed)")
-    if sorted(r.get("label") for r in reports) != \
-            sorted(BACKENDS):
+    if not isinstance(reports, (list, tuple)) or \
+            sorted(r.get("label") if isinstance(r, dict) else None
+                   for r in reports) != sorted(BACKENDS):
         raise ValueError("rapports séparés: labels attendus "
                          "exactement %s" % (BACKENDS,))
     results = {}
     for report in reports:
-        label = report["label"]
-        if report.get("manifest_sha256") != manifest_sha:
-            raise ValueError("rapport %s: manifeste divergent "
-                             "(fail-closed)" % label)
-        if report.get("generations") != 24:
-            raise ValueError("rapport %s: générations != 24"
-                             % label)
-        if report.get("settings") != backend_settings(label):
-            raise ValueError("rapport %s: réglages divergents"
-                             % label)
-        rows = report.get("rows") or []
-        if [r.get("id") for r in rows] != \
-                [r["id"] for r in records]:
-            raise ValueError("rapport %s: IDs non appariés"
-                             % label)
-        for row, record in zip(rows, records):
-            if set(row) != _ROW_KEYS or \
-                    row["category"] != record["category"] or \
-                    any(type(row[k]) is not bool
-                        for k in _KEYS + ("infra_failure",)):
-                raise ValueError(
-                    "rapport %s: ligne %s non conforme "
-                    "(métriques booléennes seules, aucun texte "
-                    "brut)" % (label, row.get("id")))
-        results[label] = {"rows": rows,
-                          "aggregate": aggregate(rows),
-                          "generations": 24,
-                          "settings": report["settings"]}
+        label = validate_separate_report(
+            records, manifest_sha, report)
+        results[label] = {
+            "rows": report["rows"],
+            "aggregate": report["aggregate"],
+            "generations": 24,
+            "settings": report["settings"],
+            "journal": report["journal"],
+            "provenance": report["provenance"],
+            "report_sha256": report["report_sha256"]}
     results["paired_micro_to_qwen"] = paired_aggregate(
         results["micro_v5"]["rows"],
         results["qwen2_5_coder_7b"]["rows"])
@@ -434,19 +732,28 @@ def merge_separate_reports(records, manifest_sha, reports):
         r["infra_failure"]
         for label in BACKENDS
         for r in results[label]["rows"])
+    results["manifest_sha256"] = manifest_sha
+    results["protocol_sha256"] = protocol_sha256()
+    results["scorer_sha256"] = scorer_sha256()
     return results
 
 
-def run_comparison(records, backends):
-    """24 générations par backend, même ordre, aucun réessai.
+def run_comparison(records, backends, *, manifest_sha256):
+    """Preuve factice 24+24 uniquement, jamais agrégeable.
 
-    ``backends`` : {label: callable(prompt, settings) -> text}.
+    Les exécutions réelles sont séparées : ``run_backend``
+    avec provenance réelle, puis ``merge_separate_reports``.
     """
     if set(backends) != set(BACKENDS):
         raise ValueError("backends attendus exactement: %s"
                          % (BACKENDS,))
-    results = {label: run_backend(records, label, backends[label])
-               for label in BACKENDS}
+    results = {
+        label: run_backend(
+            records, label, backends[label],
+            manifest_sha256=manifest_sha256,
+            provenance=expected_provenance(label, fake_backend=True),
+            fake_backend=True)
+        for label in BACKENDS}
     for label in BACKENDS:
         results[label].pop("label")
     results["paired_micro_to_qwen"] = paired_aggregate(
@@ -456,54 +763,396 @@ def run_comparison(records, backends):
         r["infra_failure"]
         for label in BACKENDS
         for r in results[label]["rows"])
+    results["fake_backend"] = True
     return results
 
 
+
+def preflight_micro(checkpoint=EXPECTED_MICRO_CHECKPOINT,
+                    identity_fn=None):
+    """Identité Micro exacte, avant tout chargement du modèle."""
+    if identity_fn is None:
+        from shion_data.dev_gate import checkpoint_identity
+        identity_fn = checkpoint_identity
+    identity = identity_fn(checkpoint)
+    if identity != EXPECTED_MICRO_IDENTITY:
+        raise SystemExit(
+            "qwen_micro: identité Micro réelle != épinglée "
+            "(fail-closed, avant chargement)")
+    return expected_provenance("micro_v5")
+
+
+def real_micro_backend(checkpoint=EXPECTED_MICRO_CHECKPOINT,
+                       identity_fn=None, engine_factory=None,
+                       backend_factory=None):
+    """Entrée réelle Micro, préparée mais non exécutée ici.
+
+    L'identité est vérifiée avant la construction du moteur.
+    Les fabriques injectables permettent de tester le chemin
+    complet sans charger les poids.
+    """
+    provenance = preflight_micro(checkpoint, identity_fn)
+    if engine_factory is None:
+        def engine_factory(path):
+            from shion.config import config_from_meta
+            from shion.engine import ShionEngine
+            from shion.memory import load_meta
+            return ShionEngine(
+                path, config_from_meta(load_meta(path)),
+                max_resident_layers=8)
+    if backend_factory is None:
+        from shion_data.decoding import engine_backend
+        backend_factory = engine_backend
+    engine = engine_factory(checkpoint)
+    backend = backend_factory(engine)
+    expected_settings = backend_settings("micro_v5")
+    transmitted = []
+
+    def call(request, settings):
+        if settings != expected_settings:
+            raise ValueError("Micro: réglages != manifeste")
+        messages = request.get("messages") or []
+        if len(messages) != 1 or \
+                messages[0].get("role") != "user" or \
+                not isinstance(messages[0].get("content"), str):
+            raise ValueError(
+                "Micro: un seul message utilisateur attendu")
+        from shion_data.decoding import DecodingSettings
+        cfg = DecodingSettings(
+            temperature=settings["temperature"],
+            top_p=settings["top_p"],
+            repetition_penalty=settings["repetition_penalty"],
+            frequency_penalty=settings["frequency_penalty"],
+            no_repeat_ngram_size=settings["no_repeat_ngram_size"],
+            max_new_tokens=settings["max_new_tokens"])
+        transmitted.append({
+            "id": request["id"], "roles": ["user"],
+            "settings_sha256": _canonical_sha256(settings)})
+        return backend(messages[0]["content"], cfg,
+                       settings["seed"])
+
+    call.provenance = provenance
+    call.transmitted = transmitted
+    return call
+
+
+def _mem_available_bytes(reader=None):
+    if reader is not None:
+        return reader()
+    try:
+        with open("/proc/meminfo", encoding="utf-8") as handle:
+            for line in handle:
+                if line.startswith("MemAvailable:"):
+                    return int(line.split()[1]) * 1024
+    except (OSError, ValueError, IndexError):
+        return None
+    return None
+
+
+def preflight_qwen(gguf_path, llama_server_path,
+                   version_runner=None, mem_reader=None,
+                   hash_fn=None):
+    """Prévol Qwen sans charger les poids ni télécharger.
+
+    Vérifie nom/taille/SHA/magic du GGUF épinglé, version
+    ``llama-server`` b13525/commit a902b6a89 et RAM disponible
+    >= 6,0 Gio (swap exclu). ``--version`` ne charge pas le
+    modèle.
+    """
+    if not gguf_path or not os.path.isfile(gguf_path):
+        raise SystemExit("qwen_micro: GGUF absent (fail-closed)")
+    if os.path.basename(gguf_path) != QWEN_ARTIFACT["filename"]:
+        raise SystemExit("qwen_micro: nom GGUF != épinglé")
+    if os.path.getsize(gguf_path) != QWEN_ARTIFACT["byte_size"]:
+        raise SystemExit("qwen_micro: taille GGUF != épinglée")
+    with open(gguf_path, "rb") as handle:
+        if handle.read(4) != b"GGUF":
+            raise SystemExit("qwen_micro: signature GGUF absente")
+    digest = (hash_fn or _file_sha256)(gguf_path)
+    if digest != QWEN_ARTIFACT["sha256"]:
+        raise SystemExit("qwen_micro: SHA-256 GGUF != épinglé")
+    if not llama_server_path or \
+            not os.path.isfile(llama_server_path) or \
+            not os.access(llama_server_path, os.X_OK):
+        raise SystemExit(
+            "qwen_micro: llama-server exécutable absent")
+    if version_runner is None:
+        def version_runner(path):
+            done = subprocess.run(
+                [path, "--version"], capture_output=True,
+                text=True, timeout=30, check=False)
+            return (done.stdout or "") + (done.stderr or "")
+    version = version_runner(llama_server_path)
+    if not re.search(r"(?<!\d)13525(?!\d)", version) or \
+            LLAMA_CPP_COMMIT not in version:
+        raise SystemExit(
+            "qwen_micro: version llama-server != b13525/"
+            "a902b6a89 (fail-closed, avant chargement)")
+    available = _mem_available_bytes(mem_reader)
+    if available is None or available < int(6.0 * (1 << 30)):
+        raise SystemExit(
+            "qwen_micro: RAM disponible < 6,0 Gio "
+            "(fail-closed, avant chargement)")
+    return {"mem_available_bytes": available,
+            "llama_server_version": version.strip()}
+
+
+class _NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def _llama_request_json(port, endpoint, payload, api_key,
+                        timeout):
+    if type(port) is not int or not 1 <= port <= 65535 or \
+            endpoint not in ("/v1/models",
+                             "/v1/chat/completions"):
+        raise ValueError("destination llama-server locale invalide")
+    opener = build_opener(ProxyHandler({}), _NoRedirect())
+    body = None if payload is None else json.dumps(
+        payload, ensure_ascii=False).encode("utf-8")
+    request = Request(
+        "http://127.0.0.1:%d%s" % (port, endpoint), data=body,
+        headers={"Content-Type": "application/json",
+                 "Authorization": "Bearer " + api_key})
+    with opener.open(request, timeout=timeout) as response:
+        data = response.read(2_000_001)
+    if len(data) > 2_000_000:
+        raise ValueError("réponse llama-server trop grande")
+    return json.loads(data.decode("utf-8"))
+
+
+@contextmanager
+def llama_server_backend(gguf_path, llama_server_path, port=0,
+                         version_runner=None, mem_reader=None,
+                         hash_fn=None, popen=None, request_json=None,
+                         sleep=None, monotonic=None):
+    """Backend Qwen réel préparé : llama-server CPU local.
+
+    Ne doit être ouvert qu'après revue/feu vert. Le prévol
+    précède le démarrage ; le serveur écoute uniquement sur
+    127.0.0.1, GPU désactivé, messages système/utilisateur
+    distincts, réglages du manifeste transmis à chaque cas.
+    Le journal en mémoire ne garde que ID/rôles/empreinte des
+    réglages, jamais le texte des prompts ou des sorties.
+    """
+    preflight_qwen(gguf_path, llama_server_path,
+                   version_runner=version_runner,
+                   mem_reader=mem_reader, hash_fn=hash_fn)
+    if type(port) is not int or not 0 <= port <= 65535:
+        raise ValueError("port local invalide: %r" % (port,))
+    if port == 0:
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+    settings = backend_settings("qwen2_5_coder_7b")
+    api_key = secrets.token_urlsafe(32)
+    command = [
+        llama_server_path, "--model", gguf_path,
+        "--host", "127.0.0.1", "--port", str(port),
+        "--alias", QWEN_ALIAS,
+        "--ctx-size", str(settings["context_tokens"]),
+        "--threads", str(settings["threads"]),
+        "--n-gpu-layers", "0", "--offline", "--jinja",
+        "--api-key", api_key]
+    env = {k: v for k, v in os.environ.items()
+           if not k.startswith("LLAMA_ARG_")}
+    child = (popen or subprocess.Popen)(
+        command, env=env, stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL)
+    request = request_json or _llama_request_json
+    sleep = sleep or time.sleep
+    monotonic = monotonic or time.monotonic
+    transmitted = []
+    try:
+        deadline = monotonic() + 180
+        while True:
+            if child.poll() is not None or monotonic() >= deadline:
+                raise RuntimeError(
+                    "llama-server local impossible à démarrer")
+            try:
+                index = request(port, "/v1/models", None, api_key,
+                                timeout=5)
+            except (URLError, OSError, ValueError):
+                sleep(0.25)
+            else:
+                ids = [row.get("id") for row in
+                       index.get("data", [])
+                       if isinstance(row, dict)]
+                if ids != [QWEN_ALIAS]:
+                    raise RuntimeError(
+                        "llama-server n'annonce pas l'alias épinglé")
+                break
+
+        def call(case_request, transmitted_settings):
+            if transmitted_settings != settings:
+                raise ValueError("Qwen: réglages != manifeste")
+            messages = case_request.get("messages") or []
+            if [m.get("role") for m in messages] != \
+                    ["system", "user"] or any(
+                        not isinstance(m.get("content"), str)
+                        for m in messages):
+                raise ValueError(
+                    "Qwen: messages système/utilisateur "
+                    "distincts requis")
+            if child.poll() is not None:
+                raise RuntimeError("llama-server arrêté")
+            payload = {
+                "model": QWEN_ALIAS,
+                "messages": messages,
+                "temperature": settings["temperature"],
+                "top_p": settings["top_p"],
+                "top_k": settings["top_k"],
+                "repeat_penalty": settings["repeat_penalty"],
+                "max_tokens": settings["max_new_tokens"],
+                "seed": settings["seed"],
+                "stream": False,
+            }
+            transmitted.append({
+                "id": case_request["id"],
+                "roles": ["system", "user"],
+                "settings_sha256": _canonical_sha256(settings)})
+            reply = request(
+                port, "/v1/chat/completions", payload, api_key,
+                timeout=settings["per_case_timeout_seconds"])
+            try:
+                content = reply["choices"][0]["message"]["content"]
+            except (KeyError, IndexError, TypeError):
+                raise ValueError(
+                    "réponse llama-server sans contenu textuel")
+            if not isinstance(content, str):
+                raise ValueError(
+                    "réponse llama-server sans contenu textuel")
+            return content
+
+        call.provenance = expected_provenance(
+            "qwen2_5_coder_7b", port=port)
+        call.transmitted = transmitted
+        call.command = command
+        yield call
+    finally:
+        if child.poll() is None:
+            child.terminate()
+            try:
+                child.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.wait()
+
+
+def _write_json(path, value):
+    if not path:
+        raise SystemExit("qwen_micro: --out requis")
+    directory = os.path.dirname(os.path.abspath(path))
+    os.makedirs(directory, exist_ok=True)
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(value, handle, ensure_ascii=False, indent=2)
+
+
 def main(argv=None):
-    parser = argparse.ArgumentParser(
-        prog="shion_data.qwen_micro_comparison_evaluator")
-    parser.add_argument("--fake-backend", action="store_true",
-                        help="prouve le chemin 24+24 sans modèle")
+    parser = argparse.ArgumentParser(prog=PRODUCER)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--fake-backend", action="store_true",
+                      help="prouve le chemin 24+24 sans modèle")
+    mode.add_argument("--run-micro", action="store_true",
+                      help="entrée réelle Micro séparée (24 cas)")
+    mode.add_argument("--run-qwen", action="store_true",
+                      help="entrée réelle Qwen séparée (24 cas)")
+    mode.add_argument("--merge", nargs=2,
+                      metavar=("MICRO_REPORT", "QWEN_REPORT"),
+                      help="agrège deux rapports réels séparés")
+    parser.add_argument("--confirm-real-generation",
+                        action="store_true",
+                        help="confirmation explicite requise avant "
+                             "tout chargement/génération réelle")
+    parser.add_argument("--checkpoint",
+                        default=EXPECTED_MICRO_CHECKPOINT)
+    parser.add_argument("--gguf")
+    parser.add_argument("--llama-server")
+    parser.add_argument("--port", type=int, default=0,
+                        help="port local llama-server (0=éphémère)")
     parser.add_argument("--out")
     args = parser.parse_args(argv)
     records, anchor = load_panel()  # ancre avant toute génération
-    if not args.fake_backend:
+    manifest_sha = anchor["manifest_sha256"]
+
+    if args.merge:
+        reports = []
+        for path in args.merge:
+            with open(path, encoding="utf-8") as handle:
+                reports.append(json.load(handle))
+        merged = merge_separate_reports(
+            records, manifest_sha, reports)
+        _write_json(args.out, merged)
+        for label in BACKENDS:
+            print(label, merged[label]["aggregate"])
+        print("comparable", merged["comparable"])
+        return 0
+
+    if args.fake_backend:
+        seen = {label: [] for label in BACKENDS}
+
+        def make_fake(label):
+            def fake(request, settings):
+                seen[label].append((request, settings))
+                return "```uvi\n@UVI\n@SYNTAX INDENT\n! 0\n```"
+            return fake
+
+        results = run_comparison(
+            records,
+            {label: make_fake(label) for label in BACKENDS},
+            manifest_sha256=manifest_sha)
+        for label in BACKENDS:
+            requests = [r for r, _ in seen[label]]
+            settings = {json.dumps(s, sort_keys=True)
+                        for _, s in seen[label]}
+            if len(requests) != 24 or len(settings) != 1 or \
+                    [r["id"] for r in requests] != \
+                    [r["id"] for r in records]:
+                raise SystemExit(
+                    "qwen_micro: chemin factice %s non conforme"
+                    % label)
+        report = {"manifest_sha256": manifest_sha,
+                  "protocol_sha256": protocol_sha256(),
+                  "scorer_sha256": scorer_sha256(),
+                  "fake_backend": True,
+                  "generations_per_backend": 24,
+                  "total_generations": 48,
+                  "results": results,
+                  "produced_by": PRODUCER}
+        if args.out:
+            _write_json(args.out, report)
+        for label in BACKENDS:
+            print(label, results[label]["aggregate"])
+        return 0
+
+    # Entrées réelles préparées : aucun chargement sans
+    # confirmation explicite, puis prévols fail-closed.
+    if not args.confirm_real_generation:
         raise SystemExit(
-            "qwen_micro: mode réel refusé (fail-closed) — "
-            "amendement non relu : artefact Qwen épinglé par "
-            "SHA-256, version llama.cpp et RAM >= 6,0 Gio "
-            "disponible à vérifier avant tout chargement ; "
-            "aucun modèle lancé ni téléchargé ici")
-    seen = {label: [] for label in BACKENDS}
-
-    def make_fake(label):
-        def fake(prompt, settings):
-            seen[label].append((prompt, settings))
-            return "```uvi\n@UVI\n@SYNTAX INDENT\n! 0\n```"
-        return fake
-
-    results = run_comparison(
-        records, {label: make_fake(label) for label in BACKENDS})
-    for label in BACKENDS:
-        prompts = [p for p, _ in seen[label]]
-        settings = {json.dumps(s, sort_keys=True)
-                    for _, s in seen[label]}
-        if len(prompts) != 24 or len(settings) != 1:
-            raise SystemExit("qwen_micro: chemin factice %s "
-                             "non conforme 24+réglages uniformes"
-                             % label)
-    report = {"manifest_sha256": anchor["manifest_sha256"],
-              "fake_backend": True,
-              "generations_per_backend": 24,
-              "total_generations": 48,
-              "results": results,
-              "produced_by":
-                  "shion_data.qwen_micro_comparison_evaluator"}
-    if args.out:
-        with open(args.out, "w", encoding="utf-8") as handle:
-            json.dump(report, handle, ensure_ascii=False, indent=2)
-    for label in BACKENDS:
-        print(label, results[label]["aggregate"])
+            "qwen_micro: génération réelle non confirmée "
+            "(fail-closed, aucun modèle chargé)")
+    if not args.out:
+        raise SystemExit("qwen_micro: --out requis")
+    if args.run_micro:
+        backend = real_micro_backend(args.checkpoint)
+        report = run_backend(
+            records, "micro_v5", backend,
+            manifest_sha256=manifest_sha,
+            provenance=backend.provenance)
+    else:
+        if not args.gguf or not args.llama_server:
+            raise SystemExit(
+                "qwen_micro: --gguf et --llama-server requis")
+        with llama_server_backend(
+                args.gguf, args.llama_server,
+                port=args.port) as backend:
+            report = run_backend(
+                records, "qwen2_5_coder_7b", backend,
+                manifest_sha256=manifest_sha,
+                provenance=backend.provenance)
+    _write_json(args.out, report)
+    print(report["label"], report["aggregate"])
     return 0
 
 

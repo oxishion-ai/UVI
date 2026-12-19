@@ -97,11 +97,29 @@ PROTOCOL = {
     "qwen2_5_coder_7b": {
         "role": "experimental reference only; not a UVI runtime "
                 "dependency",
-        "artifact": "Qwen2.5-Coder-7B-Instruct GGUF Q4_K_M; exact "
-                    "source, filename, byte size and SHA-256 must "
-                    "be pinned in an amendment before generation",
-        "runtime": "llama.cpp CPU; exact binary/version and "
-                   "command line recorded before generation",
+        # Préparation publique vérifiée côté revue, sans
+        # chargement ni inférence (Ylan 7874181765).
+        "artifact": {
+            "source": "https://huggingface.co/Qwen/"
+                      "Qwen2.5-Coder-7B-Instruct-GGUF",
+            "filename": "qwen2.5-coder-7b-instruct-q4_k_m.gguf",
+            "byte_size": 4683073536,
+            "sha256": "509287f78cb4d4cf6b3843734733b914b2c158e43"
+                      "e22a7f4bf5e963800894d3c",
+        },
+        "runtime": {
+            "name": "llama-server",
+            "llama_cpp_build": "b13525",
+            "llama_cpp_commit": "a902b6a89",
+            "device": "cpu", "gpu_layers": 0,
+            "host": "127.0.0.1", "port": "local ephemeral or "
+                                          "explicit local port",
+            "endpoint": "/v1/chat/completions",
+            "messages": "distinct system and user messages; "
+                        "manifest settings transmitted per case",
+            "journal": "per case ID and status only; no prompt "
+                       "or output text published",
+        },
         "temperature": 0.0, "top_p": 1.0, "top_k": 1,
         "repeat_penalty": 1.0, "max_new_tokens": 192,
         "seed": 1234, "context_tokens": 2048, "threads": 4,
@@ -141,6 +159,17 @@ PROTOCOL = {
     "reporting": "paired aggregates by family and lost/gained; "
                  "no prompts, references, weights or raw outputs "
                  "published",
+    "report_provenance": {
+        "schema_version": 1,
+        "produced_by": "shion_data.qwen_micro_comparison_evaluator",
+        "fake_backend_reports_refused_by_aggregator": True,
+        "locked_fields": ["manifest_sha256", "protocol_sha256",
+                          "scorer_sha256", "settings",
+                          "backend identity", "journal by case ID",
+                          "report_sha256"],
+        "metric_implications_validated": True,
+        "aggregate_recomputed_from_rows": True,
+    },
 }
 
 

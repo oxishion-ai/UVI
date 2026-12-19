@@ -78,6 +78,20 @@ def test_manifest_anchor_and_protocol_frozen():
     topo = PROTOCOL["execution_topology"]
     assert topo["separate_executions"] is True
     assert topo["speed_comparison_between_machines"] is False
+    # Préparation publique Ylan 7874181765, sans chargement.
+    artifact = PROTOCOL["qwen2_5_coder_7b"]["artifact"]
+    assert artifact["filename"] == \
+        "qwen2.5-coder-7b-instruct-q4_k_m.gguf"
+    assert artifact["byte_size"] == 4683073536
+    assert artifact["sha256"].startswith("509287f78cb4d4cf")
+    runtime = PROTOCOL["qwen2_5_coder_7b"]["runtime"]
+    assert runtime["name"] == "llama-server"
+    assert runtime["llama_cpp_build"] == "b13525"
+    assert runtime["llama_cpp_commit"] == "a902b6a89"
+    assert runtime["host"] == "127.0.0.1"
+    assert runtime["gpu_layers"] == 0
+    assert PROTOCOL["report_provenance"][
+        "fake_backend_reports_refused_by_aggregator"] is True
 
 
 def test_disjoint_v10_and_contract_normalized():

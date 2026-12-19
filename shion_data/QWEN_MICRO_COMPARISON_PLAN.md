@@ -25,22 +25,24 @@ réutilisé comme score comparable.
 - Micro v5 : checkpoint local présent, identité épinglée
   `5fe06082…`, tokenizer `0232448a…`.
 
-Conclusion de disponibilité : le comparatif **n'est pas lançable
-en l'état**. Il faut d'abord, dans un amendement relu avant
-génération : identifier l'artefact exact déjà évalué par Axi
-(ou approuver explicitement l'obtention gratuite de l'artefact
-officiel), épingler source/nom/taille/SHA-256/licence, installer
-ou fournir llama.cpp avec version épinglée, et retrouver au
-moins 6,0 Gio de RAM réellement disponible avant chargement.
-Aucun téléchargement n'a été fait pour cette fiche.
+Conclusion de disponibilité locale : le comparatif **n'est pas
+lançable ici en l'état** (poids/runtime absents, RAM locale
+insuffisante au contrôle). Côté revue, Ylan a préparé sans
+charger de modèle le GGUF officiel
+`qwen2.5-coder-7b-instruct-q4_k_m.gguf` (4 683 073 536 octets,
+SHA-256 `509287f78cb4d4cf…800894d3c`) et llama.cpp CPU
+build `b13525`, commit `a902b6a89`, avec environ 8,9 Gio
+disponibles au contrôle. Aucun téléchargement ni chargement
+n'a été fait dans l'environnement Piko.
 
 ## Lot dev distinct figé avant génération
 
 `shion_data/qwen_micro_comparison_panel.py`, manifeste hashes
 seuls `data/qwen_micro_comparison_panel_manifest.json`, ancre
-`98afe88c…` (actualisée avant toute génération, Ylan
-6426155594 ; l'ancienne ancre `a7b0801f…` décrivait l'ancien
-score à trois critères) :
+`6c7cbf49…` (actualisée avant toute génération, Ylan
+6426155594 puis 7874170020/7874181765 ; les anciennes ancres
+décrivaient le score à trois critères puis le protocole sans
+artefact/runtime épinglés) :
 
 - 24 cas, 4 familles × 6 : DEF+WHILE nommé, DEF+imbrication
   nommé, DEF+boucle+condition nommé, diagnostic DEF nommé.
@@ -71,11 +73,14 @@ score à trois critères) :
 - Micro v5 : identité checkpoint/tokenizer épinglée ci-dessus,
   T=0,2, top_p=0,9, pénalité de répétition 1,0, fréquence 0,
   ngram 0, 160 tokens max, graine 1234.
-- Qwen2.5-Coder-7B-Instruct GGUF Q4_K_M, llama.cpp CPU :
-  T=0, top_p=1, top_k=1, pénalité de répétition 1,0,
-  192 tokens max, graine 1234, contexte 2 048, 4 threads,
-  timeout 180 s par cas. Version du binaire et ligne de
-  commande exacte enregistrées avant génération.
+- Qwen2.5-Coder-7B-Instruct GGUF Q4_K_M épinglé ci-dessus,
+  `llama-server` CPU b13525/a902b6a89 sur `127.0.0.1`, port
+  local éphémère ou explicite, GPU désactivé : T=0, top_p=1,
+  top_k=1, pénalité de répétition 1,0, 192 tokens max,
+  graine 1234, contexte 2 048, 4 threads, timeout 180 s par
+  cas. Messages système et utilisateur distincts transmis à
+  `/v1/chat/completions`, réglages du manifeste à chaque cas,
+  journal par ID/statut seulement, aucun texte publié.
 - Budget mural total : 90 minutes maximum. Un timeout compte
   comme échec du cas, sans relance. Si un prévol échoue, arrêt
   sans score partiel comparable.
@@ -106,12 +111,17 @@ Exécutions séparées sans transférer de poids privés : Micro
 chez Piko, Qwen dans l'environnement de revue, même
 manifeste/scorer/réglages déclarés, rapports par ID sans
 texte brut pour agrégation (`run_backend` +
-`merge_separate_reports`, fail-closed). Prévol des deux
-environnements avant démarrage ; panne d'infrastructure
-distinguée d'un échec de génération (`infra_failure`, rend le
-comparatif non comparable) ; pas de comparaison de vitesse
-entre machines. Lanceurs réels et prévol des deux
-environnements restent à prouver avant génération.
+`merge_separate_reports`, fail-closed). L'agrégateur refuse
+les rapports factices et verrouille schéma, producteur,
+manifeste, protocole, scorer, réglages, provenance backend,
+journal par ID, agrégat recalculé, implications des
+métriques (dont `full_compliance` malgré parse/run faux) et
+empreinte du rapport. Panne d'infrastructure distinguée d'un
+échec de génération (`infra_failure`, rend le comparatif non
+comparable) ; pas de comparaison de vitesse entre machines.
+Les entrées réelles séparées sont préparées et exigent une
+confirmation explicite plus leurs prévols ; aucune génération
+n'a eu lieu.
 
 Lecture : ce comparatif dit seulement si une base code externe
 quantifiée, avec le contexte UVI déclaré, dépasse la baseline
@@ -129,6 +139,14 @@ artefact Qwen épinglé par SHA-256 (Ylan a retrouvé le GGUF
 officiel Q4_K_M, 4 683 073 536 octets, même empreinte que
 l'essai historique ; aucun téléchargement fait ici), version
 llama.cpp, RAM disponible ≥ 6,0 Gio au prévol.
+
+Entrées réelles préparées (Ylan 7874170020/7874181765),
+testées sans modèle : `--run-micro` vérifie l'identité v5
+exacte avant construction du moteur ; `--run-qwen` vérifie
+nom/taille/SHA/magic du GGUF, version `llama-server` et RAM
+avant démarrage local. `--merge` agrège les deux rapports
+réels séparés. Sans `--confirm-real-generation`, les entrées
+réelles refusent avant tout chargement.
 
 Contrôles séparés dans le scoring, testés hors exemples :
 nom imposé défini+appelé, signature exacte (paramètres et
