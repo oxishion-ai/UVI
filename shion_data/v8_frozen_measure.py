@@ -30,7 +30,23 @@ def main(argv=None) -> int:
     parser.add_argument("--out", required=True)
     parser.add_argument("--label", default="v8",
                         help="étiquette du lot (protocole/affichage)")
+    parser.add_argument("--dev-gate-report", required=True,
+                        help="rapport de porte dev préenregistrée "
+                             "(manifeste + lignes appariées + "
+                             "identités) ; sans porte passée "
+                             "recalculée, le banc figé reste fermé "
+                             "(Ylan 6424057408)")
     args = parser.parse_args(argv)
+    # Porte câblée de bout en bout, avant tout accès au banc :
+    # refus par défaut sans rapport valide et passé.
+    sys.path.insert(0, REPO_ROOT)
+    from shion_data.dev_gate import (load_gate_report,
+                                     require_frozen_opening)
+    try:
+        gate = require_frozen_opening(load_gate_report(
+            os.path.expanduser(args.dev_gate_report)))
+    except (ValueError, OSError) as exc:
+        raise SystemExit("Banc figé fermé : %s" % exc)
     checkpoint_dir = os.path.expanduser(args.checkpoint_dir)
     harness_dir = os.path.expanduser(args.harness_dir)
     eval_tasks = os.path.join(harness_dir, "eval_v7",
@@ -99,6 +115,7 @@ def main(argv=None) -> int:
                        "IDs, corrected harness 1f7957a, T=0.2 "
                        "reference decoding, raw/repair separate",
            "bench_corrected_commit": BENCH_CORRECTED_COMMIT,
+           "dev_gate": gate,
            "harness_identity": identity,
            "checkpoint_dir": checkpoint_dir,
            "raw": aggregate(raw_results),

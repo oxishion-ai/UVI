@@ -79,3 +79,24 @@ reprendre les familles du figé, consignes longues, et porte
 ci-dessus ; entraînement seulement après validation de la
 conception. CPU uniquement, synthétique vérifié, corpus
 historique jamais lu, éval jamais entraînée.
+
+## Addendum v2 — fail-closed (revue Ylan 6424057408, 2026-12-19)
+
+La v1 passait avec 60 IDs différents baseline/candidat, 60 copies
+de la même ligne, `"false"` comme booléen VM, et 10 cas de nom
+imposé retirés du dénominateur (`None`) ; aucun lanceur ne
+l'appelait. La v2 (`dev-gate-v2-2026-12-19`, seuils inchangés)
+exige avant tout seuil : manifeste dev figé (IDs uniques,
+famille, empreintes SHA-256 consigne/code, applicabilité
+structure/nom par cas, plan d'échantillonnage figé) ; panneau
+exactement apparié des deux côtés, aucun doublon ; booléens
+stricts (`type(x) is bool`), `None` seulement si non applicable
+au manifeste ; implications parse -> run -> fidélité ;
+identités de rapports identiques (réglages, graine, versions,
+empreinte du manifeste, version de préenregistrement).
+Intersection rapportée par famille. Le lanceur figé
+(`v8_frozen_measure --dev-gate-report`, requis) recalcule la
+porte via `require_frozen_opening` avant tout accès au banc :
+refus par défaut sans rapport valide et passé, aucun booléen
+précalculé n'est cru. Aucun entraînement avant validation Ylan
+de cette v2 ; aucun choix à partir des 40 cas déjà consultés.
