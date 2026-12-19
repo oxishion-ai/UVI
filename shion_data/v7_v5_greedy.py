@@ -85,6 +85,11 @@ def main(argv=None) -> int:
     sys.path.insert(0, harness_dir)
     sys.path.insert(0, REPO_ROOT)
     from eval_v7.harness import read_jsonl, score_response
+    from shion_data.eval_guardrails import (
+        assert_harness_matches_declared, load_pinned_eval_filter)
+    harness_identity = assert_harness_matches_declared(
+        harness_dir, BENCH_CORRECTED_COMMIT)
+    load_pinned_eval_filter(eval_tasks)
     from shion.config import config_from_meta
     from shion.engine import ShionEngine
     from shion.memory import load_meta
@@ -133,16 +138,7 @@ def main(argv=None) -> int:
                     "33/18/0 structural 4/19 and v5-T0.2 historical "
                     "36/32/0 structural 5/19",
         "bench_corrected_commit": BENCH_CORRECTED_COMMIT,
-        "harness_provenance": {
-            "dir": harness_dir,
-            "commit_claimed": BENCH_CORRECTED_COMMIT,
-            "module_files_sha256": {
-                name: _sha256(os.path.join(harness_dir, "eval_v7",
-                                           name))
-                for name in ("harness.py", "constrained.py")},
-            "note": "provenance liée aux fichiers réellement "
-                    "importés depuis harness_dir",
-        },
+        "harness_provenance": harness_identity,
         "checkpoint_dir": checkpoint_dir,
         "ids": ids,
         "settings": GREEDY_SETTINGS,

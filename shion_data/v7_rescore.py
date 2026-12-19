@@ -149,6 +149,11 @@ def main(argv=None) -> int:
     sys.path.insert(0, harness_dir)
     sys.path.insert(0, REPO_ROOT)
     from eval_v7.harness import read_jsonl, score_response
+    from shion_data.eval_guardrails import (
+        assert_harness_matches_declared, load_pinned_eval_filter)
+    harness_identity = assert_harness_matches_declared(
+        harness_dir, BENCH_STRUCTURAL_COMMIT)
+    load_pinned_eval_filter(eval_tasks)
 
     tasks = {t["id"]: t for t in read_jsonl(eval_tasks)}
     answers = {a["id"]: a for a in read_jsonl(
@@ -177,16 +182,7 @@ def main(argv=None) -> int:
         return digest.hexdigest()
 
     out = {
-        "harness_provenance": {
-            "dir": harness_dir,
-            "commit_claimed": BENCH_STRUCTURAL_COMMIT,
-            "module_files_sha256": {
-                name: _sha(os.path.join(harness_dir, "eval_v7", name))
-                for name in ("harness.py", "constrained.py")},
-            "note": "provenance liée aux fichiers réellement "
-                    "importés depuis harness_dir, pas seulement "
-                    "au commit revendiqué",
-        },
+        "harness_provenance": harness_identity,
         "protocol": "Ylan issue #1 7853782208: same 40 historical "
                     "IDs first, raw/repair separate, structural via "
                     "corrected bench 1f7957a, aggregate discrepancies "

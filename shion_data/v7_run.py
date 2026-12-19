@@ -1177,9 +1177,15 @@ def main(argv=None) -> int:
         parser.error("--out contient déjà un checkpoint : %s "
                      "(--allow-existing-out pour écraser)" % args.out)
     eval_tasks_present = os.path.isfile(args.eval_tasks)
-    if eval_tasks_present:
-        # Toujours épinglé, même avec --skip-eval (notation seule).
-        assert_pinned_eval_tasks(args.eval_tasks)
+    # Filtre de disjonction TOUJOURS épinglé (revue Ylan PR #12) :
+    # fichier public figé s'il existe, sinon empreintes commitées ;
+    # --skip-eval ne désactive que la notation, jamais le filtre.
+    from shion_data.eval_guardrails import resolve_eval_filter_source
+    eval_filter_source = resolve_eval_filter_source(args.eval_tasks)
+    if not os.path.isfile(eval_filter_source):
+        parser.error("source d'empreintes d'éval introuvable : %s "
+                     "(filtre de disjonction impossible)"
+                     % eval_filter_source)
     resume_mode = resolve_resume_mode(args, resume)
     if not args.skip_eval:
         if not eval_tasks_present:
@@ -1237,10 +1243,9 @@ def main(argv=None) -> int:
     # Le rejeu v5 est généré d'abord ; la v6 exclut ensuite ses
     # empreintes consigne/code, pour un pool sans doublon.
     t0 = time.time()
-    prompt_hashes, output_hashes, n_eval = set(), set(), 0
-    if eval_tasks_present:
-        prompt_hashes, output_hashes, n_eval = load_eval_digests(
-            args.eval_tasks)
+    from shion_data.eval_guardrails import load_pinned_eval_filter
+    prompt_hashes, output_hashes, n_eval = load_pinned_eval_filter(
+        eval_filter_source)
     modules = {"v5": (synthetic_v5, args.v5_count,
                       args.v5_dataset_seed),
                "v6": (synthetic_v6, args.v6_count,
@@ -1495,6 +1500,10 @@ def main(argv=None) -> int:
     if not args.skip_eval:
         sys.path.insert(0, args.eval_harness_dir)
         from eval_v7.harness import read_jsonl, score_response
+        from shion_data.eval_guardrails import (
+            assert_harness_matches_declared)
+        harness_identity = assert_harness_matches_declared(
+            args.eval_harness_dir, BENCH_COMMIT)
 
         tasks = read_jsonl(args.eval_tasks)
         subset = stratified_eval_subset(tasks, args.eval_per_category)
@@ -1540,6 +1549,7 @@ def main(argv=None) -> int:
             "taxonomy": failure_taxonomy(details),
             "details": details}
         eval_report["bench_commit"] = BENCH_COMMIT
+        eval_report["harness_identity"] = harness_identity
         structural_keys = sorted({
             key for _task, result in raw_results + system_results
             for key in result if "structural" in key})

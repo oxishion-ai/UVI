@@ -68,6 +68,11 @@ def main(argv=None) -> int:
     sys.path.insert(0, harness_dir)
     sys.path.insert(0, REPO_ROOT)
     from eval_v7.harness import read_jsonl, score_response
+    from shion_data.eval_guardrails import (
+        assert_harness_matches_declared, load_pinned_eval_filter)
+    harness_identity = assert_harness_matches_declared(
+        harness_dir, BENCH_STRUCTURAL_COMMIT)
+    load_pinned_eval_filter(eval_tasks)
     from shion.config import config_from_meta
     from shion.engine import ShionEngine
     from shion.memory import load_meta
@@ -88,6 +93,7 @@ def main(argv=None) -> int:
                     "separate, structural via bench b6be874, "
                     "aggregate discrepancies, outputs by ID",
         "bench_structural_commit": BENCH_STRUCTURAL_COMMIT,
+        "harness_provenance": harness_identity,
         "checkpoint_dir": checkpoint_dir,
         "ids": ids,
         "settings": {},
