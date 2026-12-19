@@ -12,7 +12,13 @@ Contrôles séparés, jamais fusionnés dans le rapport :
 - nom imposé : fonction définie ET appelée sous le nom exact ;
 - signature : ce même DEF, paramètres exacts et dans l'ordre,
   une seule définition ;
-- structure : constructions AST imposées par la famille ;
+- structure : constructions AST imposées par la famille,
+  mesurées séparément sur tout le programme ;
+- structure scopée : les mêmes constructions, mais dans le
+  corps de la fonction imposée elle-même (hors corps d'une
+  fonction auxiliaire imbriquée) — une boucle dans une
+  auxiliaire ne valide pas la fonction imposée (Ylan
+  6426139000) ;
 - appel hors exemples : un appel supplémentaire, avec des
   arguments absents des appels affichés, ajouté après le
   programme sur la fonction réellement définie (le nom imposé
@@ -20,7 +26,11 @@ Contrôles séparés, jamais fusionnés dans le rapport :
 - fidélité VM dev : parse + exécution interpréteur/VM + trace
   nominale exacte + appel hors exemples conforme. Une sortie
   mémorisée sur les valeurs nominales ne passe donc pas.
-Critère principal inchangé : VM + structure + nom exact, même cas.
+Score conjoint (triple) resserré avant inférence : VM +
+structure scopée à la fonction imposée + nom exact +
+signature exacte, même cas. Un paramètre renommé ou une
+boucle reléguée dans une auxiliaire ne le conserve donc pas ;
+les métriques séparées restent rapportées telles quelles.
 """
 from __future__ import annotations
 
@@ -130,6 +140,76 @@ def _candidate_defs(code):
     return defs
 
 
+def _imposed_scoped_constructs(code, imposed, calls):
+    """Constructions dans le corps de la fonction imposée.
+
+    Le corps d'une fonction auxiliaire (imbriquée ou non) ne
+    compte pas : seule la fonction imposée, définie exactement
+    une fois, est parcourue, sans descendre dans un DEF
+    imbriqué. ``function`` exige en plus un appel au nom imposé.
+    """
+    found = {"loop": False, "for_loop": False,
+             "while_loop": False, "nested_loops": False,
+             "condition": False, "condition_in_loop": False,
+             "condition_in_function": False, "function": False}
+    try:
+        import uvi_engine as engine
+        nodes = engine.UVIParser(engine.UVILexer()).parse_program(
+            code.splitlines())
+    except Exception:
+        return found
+    bodies = []
+
+    def collect(children):
+        for node in children or []:
+            if isinstance(node, engine.DefNode):
+                if node.name == imposed:
+                    bodies.append(node.body)
+                # Ne pas descendre : un DEF auxiliaire, même
+                # imbriqué dans la fonction imposée, est hors
+                # périmètre scopé.
+                continue
+            for field in ("then_block", "else_block", "body"):
+                sub = getattr(node, field, None)
+                if isinstance(sub, list):
+                    collect(sub)
+
+    collect(nodes)
+    if len(bodies) != 1:
+        return found
+
+    def visit(children, loop_depth):
+        for node in children or []:
+            if type(node).__name__ == "UnknownNode":
+                found["unknown"] = True
+                continue
+            if isinstance(node, engine.DefNode):
+                continue
+            depth = loop_depth
+            if isinstance(node, (engine.ForNode, engine.WhileNode)):
+                found["loop"] = True
+                found["for_loop" if isinstance(node, engine.ForNode)
+                      else "while_loop"] = True
+                if loop_depth:
+                    found["nested_loops"] = True
+                depth = loop_depth + 1
+            elif isinstance(node, engine.IfNode):
+                found["condition"] = True
+                found["condition_in_function"] = True
+                if loop_depth:
+                    found["condition_in_loop"] = True
+            for field in ("then_block", "else_block", "body"):
+                sub = getattr(node, field, None)
+                if isinstance(sub, list):
+                    visit(sub, depth)
+
+    visit(bodies[0], 0)
+    if found.pop("unknown", False):
+        return {k: False for k in found}
+    found["function"] = imposed in calls
+    return found
+
+
 def _extra_call_check(record, code, defs, calls):
     """Appel hors exemples sur la fonction réellement définie."""
     from shion_data.synthetic import verify_code
@@ -177,6 +257,11 @@ def score(record, text):
     signature_ok = bool(defs.get(imposed) == [params])
     structural = all(constructs.get(n)
                      for n in REQUIRED[record["category"]])
+    scoped = _imposed_scoped_constructs(
+        code, imposed, constructs["function_calls"]) \
+        if check["parse"] else {}
+    structural_scoped = all(scoped.get(n)
+                            for n in REQUIRED[record["category"]])
     semantic_ok = _extra_call_check(
         record, code, defs, constructs["function_calls"]) \
         if check["parse"] else False
@@ -188,15 +273,18 @@ def score(record, text):
             "run": bool(check["run"]),
             "vm_faithful_dev": vm,
             "structural_compliance": bool(structural),
+            "structural_scoped_imposed": bool(structural_scoped),
             "imposed_name_compliance": imposed_ok,
             "signature_compliance": signature_ok,
             "semantic_check_passed": bool(semantic_ok),
             "triple_intersection": bool(
-                vm and structural and imposed_ok)}
+                vm and structural_scoped and imposed_ok
+                and signature_ok)}
 
 
 _KEYS = ("parse", "run", "vm_faithful_dev",
-         "structural_compliance", "imposed_name_compliance",
+         "structural_compliance", "structural_scoped_imposed",
+         "imposed_name_compliance",
          "signature_compliance", "semantic_check_passed",
          "triple_intersection")
 

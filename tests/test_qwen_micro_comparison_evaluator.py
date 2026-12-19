@@ -55,6 +55,7 @@ def test_reference_passes_all_controls_24():
         assert row["parse"] and row["run"]
         assert row["vm_faithful_dev"]
         assert row["structural_compliance"]
+        assert row["structural_scoped_imposed"]
         assert row["imposed_name_compliance"]
         assert row["signature_compliance"]
         assert row["semantic_check_passed"]
@@ -76,7 +77,7 @@ def test_renamed_coherent_function_fails_name_and_signature_only():
     assert row["vm_faithful_dev"]
 
 
-def test_wrong_parameter_name_fails_signature_only():
+def test_wrong_parameter_name_fails_signature_and_joint():
     record = _records()[0]
     _name, params = imposed_signature(record)
     candidate = re.sub(r"\b%s\b" % re.escape(params[0]),
@@ -85,8 +86,45 @@ def test_wrong_parameter_name_fails_signature_only():
     assert row["imposed_name_compliance"]
     assert not row["signature_compliance"]
     assert row["structural_compliance"]
+    assert row["structural_scoped_imposed"]
     assert row["semantic_check_passed"]
     assert row["vm_faithful_dev"]
+    # Ylan 6426139000 : le paramètre renommé ne conserve pas
+    # le score conjoint, malgré VM/nom/structure séparés vrais.
+    assert not row["triple_intersection"]
+
+
+def test_loop_in_auxiliary_fails_scoped_structure_and_joint():
+    record = _records()[0]
+    name, params = imposed_signature(record)
+    calls = "\n".join(
+        line for line in _reference(record).splitlines()
+        if line.startswith(("CALL ", "! ")))
+    args = ", ".join(params)
+    candidate = (
+        "```uvi\n@UVI\n@SYNTAX INDENT\n"
+        "DEF Auxiliaire(%s) ->\n"
+        "    total = %s\n"
+        "    %%%% total < %s ->\n"
+        "        total = total + %s\n"
+        "    _retour = total\n"
+        "DEF %s(%s) ->\n"
+        "    CALL Auxiliaire(%s) -> _retour\n"
+        "%s\n```"
+        % (args, params[0], params[2], params[1],
+           name, args, args, calls))
+    row = score(record, candidate)
+    # Logique, nom, signature et appel hors exemples corrects,
+    # structure présente quelque part dans le programme...
+    assert row["parse"] and row["run"]
+    assert row["vm_faithful_dev"]
+    assert row["imposed_name_compliance"]
+    assert row["signature_compliance"]
+    assert row["structural_compliance"]
+    # ...mais la boucle est dans l'auxiliaire, pas dans la
+    # fonction imposée : scopée et conjoint faux.
+    assert not row["structural_scoped_imposed"]
+    assert not row["triple_intersection"]
 
 
 def test_missing_structure_fails_structure_despite_correct_logic():
