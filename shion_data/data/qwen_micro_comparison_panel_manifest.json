@@ -1,0 +1,388 @@
+{
+  "manifest": {
+    "version": "qwen-micro-comparison-dev-2026-12-19",
+    "seed": 20261243,
+    "count": 24,
+    "by_category": {
+      "def_while_named": 6,
+      "def_nested_named": 6,
+      "def_condition_loop_named": 6,
+      "diagnostic_def_named": 6
+    },
+    "imposed_name_cases": 24,
+    "distinct_prompts": 24,
+    "normalized_prompt_templates": 4,
+    "primary_metric": "vm_faithful_dev AND structural_compliance AND imposed_name_compliance (same case)",
+    "protocol_sha256": "e7ddc1d0a348187e55cc408cd8a8f1256857a26cd6a323fb6ba968bcecc7aa0e",
+    "scope": "lot dev distinct figé avant génération; mesure ciblée, pas de généralisation; ancien 3/12 non comparable",
+    "cases": [
+      {
+        "id": "qwenmicro-def_while_named-0000",
+        "category": "def_while_named",
+        "prompt_sha256": "55610869315551a0611dcfc145faf4eb2e4f3e83a5605c4d995062330cbf3f9d",
+        "code_sha256": "f3fc7656695350d4d36f1ec7b284ddfda28d1f20aa7aa8c47530b5f2fb85462b",
+        "output_sha256": "c375e99e204120f81215c5fd5ce58fe5e28ac47ecc8386abdcb7b53210c74b48",
+        "prompt_normalized_sha256": "4af4b2826b94866a1efda36a93ac07ea844846929db8a9e904beca8f418061e8",
+        "required_constructs": [
+          "function",
+          "while_loop"
+        ],
+        "imposed_name_applicable": true,
+        "semantic_check_type": "extra_call",
+        "semantic_check_sha256": "8899168f8a72ff4f562910526420bf25e8896585ac8d27555676559b40d43b80"
+      },
+      {
+        "id": "qwenmicro-def_while_named-0001",
+        "category": "def_while_named",
+        "prompt_sha256": "199e414e2278a332bb7e3fe9358f46d2819ed8fa0d8e9ccc342f19994cc0efa2",
+        "code_sha256": "6571c97be9a58021cf3039985dfaa297415705f7296dd4cad6807a5b8b60cbf2",
+        "output_sha256": "8d33fce7ed500178d2629bb9af30b3dfc1a313e37a6d068565df21ec745d519b",
+        "prompt_normalized_sha256": "4af4b2826b94866a1efda36a93ac07ea844846929db8a9e904beca8f418061e8",
+        "required_constructs": [
+          "function",
+          "while_loop"
+        ],
+        "imposed_name_applicable": true,
+        "semantic_check_type": "extra_call",
+        "semantic_check_sha256": "13b45c205e8e3ca6b6924d6f05b695abe9923aba955dab71f500ddba774b173e"
+      },
+      {
+        "id": "qwenmicro-def_while_named-0002",
+        "category": "def_while_named",
+        "prompt_sha256": "f25077887865b7ea67104f6b8205451455c34312e6c28b1c05d451f707f2cdb0",
+        "code_sha256": "70818243c37d321665100219536b70c10d5ace56c50eeb17deb6d24d948637f5",
+        "output_sha256": "f661dbe912dd36c6b869c94cc93aa6466949c10d8aad9d4f307ac491080e16dc",
+        "prompt_normalized_sha256": "4af4b2826b94866a1efda36a93ac07ea844846929db8a9e904beca8f418061e8",
+        "required_constructs": [
+          "function",
+          "while_loop"
+        ],
+        "imposed_name_applicable": true,
+        "semantic_check_type": "extra_call",
+        "semantic_check_sha256": "eaf16e4eb7dbe503383a57e852598763e85a67629f61d7096fb4a7b282aaa8d4"
+      },
+      {
+        "id": "qwenmicro-def_while_named-0003",
+        "category": "def_while_named",
+        "prompt_sha256": "44f347c33f5205374341bedefd67f8cc6b716bf16ccbc01c0d7d2095c171895e",
+        "code_sha256": "2e8e230530c834bfaa31fab9b0bc24c9602960a4f37164f3a2ecb0bbc69e4d53",
+        "output_sha256": "d17503da2396a61c937b797f497a91f8f052fd421d6beb666b55621c181219bd",
+        "prompt_normalized_sha256": "4af4b2826b94866a1efda36a93ac07ea844846929db8a9e904beca8f418061e8",
+        "required_constructs": [
+          "function",
+          "while_loop"
+        ],
+        "imposed_name_applicable": true,
+        "semantic_check_type": "extra_call",
+        "semantic_check_sha256": "30b5813f692df6b9b45de9db6de05f86b818811830d68f373c86a829f2497733"
+      },
+      {
+        "id": "qwenmicro-def_while_named-0004",
+        "category": "def_while_named",
+        "prompt_sha256": "3df1e3aa382cbc3316faa81ffb665e6c579107cd79480d5a9e814ce1d0070631",
+        "code_sha256": "d3a8b51bd5d7609e4c0b67d156d7cf1007ae4cf850fba30df75bf8e9d4901f68",
+        "output_sha256": "a02e49045c6faede7278983d31d056a233121b7ca9f2940c759b0aa05fa9ef97",
+        "prompt_normalized_sha256": "4af4b2826b94866a1efda36a93ac07ea844846929db8a9e904beca8f418061e8",
+        "required_constructs": [
+          "function",
+          "while_loop"
+        ],
+        "imposed_name_applicable": true,
+        "semantic_check_type": "extra_call",
+        "semantic_check_sha256": "f7f6fd809d7065b7daddf147f443493de3e6f094c66ba2354254b0afb2fad42f"
+      },
+      {
+        "id": "qwenmicro-def_while_named-0005",
+        "category": "def_while_named",
+        "prompt_sha256": "2f94a29a534a616999be25679ecaf71ec846496b1063d17e361cc09344ac2aa8",
+        "code_sha256": "174deca8c11ea98e07aad4e18a189c95dc897578b9bd9b5c67d423fa2c38647e",
+        "output_sha256": "e9e60657545289d8c90a9d76792bf965f7052ed4dea9c177b0180c34ed1f058d",
+        "prompt_normalized_sha256": "4af4b2826b94866a1efda36a93ac07ea844846929db8a9e904beca8f418061e8",
+        "required_constructs": [
+          "function",
+          "while_loop"
+        ],
+        "imposed_name_applicable": true,
+        "semantic_check_type": "extra_call",
+        "semantic_check_sha256": "cecffbaa1ad776d611cded50a7d8acc6bb4af28a8b0778c992d5615be071220f"
+      },
+      {
+        "id": "qwenmicro-def_nested_named-0000",
+        "category": "def_nested_named",
+        "prompt_sha256": "d02549f1645fcb6d304da393906baad77739214eb29b641115a7afdda28db0d4",
+        "code_sha256": "e451e4aa0e420ca0825c8f89f5bbeed60c459b159a506594b3e800278f2bf441",
+        "output_sha256": "c5d9541b0291d7c5db4463730560b78d0f7032b9ac0bd6ebb6e17f510df4f10a",
+        "prompt_normalized_sha256": "5e248c0b6019347e1e7997c3866af66efbc90d73e23e2d689f2f30f3be064670",
+        "required_constructs": [
+          "function",
+          "nested_loops"
+        ],
+        "imposed_name_applicable": true,
+        "semantic_check_type": "extra_call",
+        "semantic_check_sha256": "aa28fbf246635e11454b7a1574dfeebd4db2c6ef63e37fe6d62daed681ab79b2"
+      },
+      {
+        "id": "qwenmicro-def_nested_named-0001",
+        "category": "def_nested_named",
+        "prompt_sha256": "9247add93a0ec8ebeabd8bd20779a5d4fee76fdceba2ba572daac2c8e47cd497",
+        "code_sha256": "831ac4738699253b6cc74f4b1c7716e3e013b46895e761127a8f52cc7e0ca29c",
+        "output_sha256": "146d997027a7a3c94a2139944a288964d2c2d8bdc5e71a8a1fb8e4c4b4b277a8",
+        "prompt_normalized_sha256": "5e248c0b6019347e1e7997c3866af66efbc90d73e23e2d689f2f30f3be064670",
+        "required_constructs": [
+          "function",
+          "nested_loops"
+        ],
+        "imposed_name_applicable": true,
+        "semantic_check_type": "extra_call",
+        "semantic_check_sha256": "d2b14777299dc0e1ea26f00f44949bc9d5d0f4b2ca9f8c565a365e02985434f8"
+      },
+      {
+        "id": "qwenmicro-def_nested_named-0002",
+        "category": "def_nested_named",
+        "prompt_sha256": "9f236e437a7b7ede71cdd869f8ef5f48c0906d9ea17af331e053e99585e02c7a",
+        "code_sha256": "0906cb5007b16f9388645f76270326bef0afe868335393782e717cfc3cb220b9",
+        "output_sha256": "eceb335b3ca5d3572525a9430361e981abc566226b28340acfeab595a93d0a88",
+        "prompt_normalized_sha256": "5e248c0b6019347e1e7997c3866af66efbc90d73e23e2d689f2f30f3be064670",
+        "required_constructs": [
+          "function",
+          "nested_loops"
+        ],
+        "imposed_name_applicable": true,
+        "semantic_check_type": "extra_call",
+        "semantic_check_sha256": "37d5cf60d8445e189d41e9ec75b2ee979055ff1aecffeeafed8a02d588463065"
+      },
+      {
+        "id": "qwenmicro-def_nested_named-0003",
+        "category": "def_nested_named",
+        "prompt_sha256": "b554957764708e5c6565ce4c32f349ae714bdd51d06538ca7e29438476d947d8",
+        "code_sha256": "d990a29862799d05ed3f0a78ef4d9259da50d876fb8470fdb3218e68edc6bbed",
+        "output_sha256": "20a99469c753f64c089a517bfa6f6d578253a8299c238e38c6014d20ce17fc59",
+        "prompt_normalized_sha256": "5e248c0b6019347e1e7997c3866af66efbc90d73e23e2d689f2f30f3be064670",
+        "required_constructs": [
+          "function",
+          "nested_loops"
+        ],
+        "imposed_name_applicable": true,
+        "semantic_check_type": "extra_call",
+        "semantic_check_sha256": "8c6028544b67e8da450322c7b414777c229f7cdfa3f2e516bab055b33ad054e6"
+      },
+      {
+        "id": "qwenmicro-def_nested_named-0004",
+        "category": "def_nested_named",
+        "prompt_sha256": "7c63315fb1310b21ed9cf415967b91450fdee52d189cb0cced93c465fa393e8d",
+        "code_sha256": "5b5de5eb8fdda8baa96e90fe268bdba9fca2662b1360814ada3feafadb3362e5",
+        "output_sha256": "947bb3c10849c29b73f1b1336361bd51468227f40b94df3d682edc359f7690b3",
+        "prompt_normalized_sha256": "5e248c0b6019347e1e7997c3866af66efbc90d73e23e2d689f2f30f3be064670",
+        "required_constructs": [
+          "function",
+          "nested_loops"
+        ],
+        "imposed_name_applicable": true,
+        "semantic_check_type": "extra_call",
+        "semantic_check_sha256": "6af62b7161cc042b78383bef93d40ba5bbf1b4ab02c71e8f2d5431d5ebaa9a94"
+      },
+      {
+        "id": "qwenmicro-def_nested_named-0005",
+        "category": "def_nested_named",
+        "prompt_sha256": "6b25db90a723e77f117801ae120890ae54ca2b808c9b296c94b55e2256259172",
+        "code_sha256": "07c011ee5c318da7431d1f777a0e4af74ab7d7c8d2ab65d25075b47d6793bd24",
+        "output_sha256": "ce8136992f879c4afb8de89eaad896d0cb00fdb8a4529cb42b53655666af1127",
+        "prompt_normalized_sha256": "5e248c0b6019347e1e7997c3866af66efbc90d73e23e2d689f2f30f3be064670",
+        "required_constructs": [
+          "function",
+          "nested_loops"
+        ],
+        "imposed_name_applicable": true,
+        "semantic_check_type": "extra_call",
+        "semantic_check_sha256": "e842c9d6ae2bbdd0da1ba977468bbda0ab30c3f39aa086bcae0e7d2124e6bcd2"
+      },
+      {
+        "id": "qwenmicro-def_condition_loop_named-0000",
+        "category": "def_condition_loop_named",
+        "prompt_sha256": "9b8e84538933d258c8968cd8223970414ac421d55c315be72b8383957c158770",
+        "code_sha256": "f283db0cf1e4c96bb75f4b6ce017723d8761e280ef6eed50f1ec2af838ee3932",
+        "output_sha256": "5cbaa4f41b8221ea765d0f884290273dfec56131d7fa909a077abd8e75be946c",
+        "prompt_normalized_sha256": "b2129937972974545a05596e6d6a22b092f27c7c5061ce6dc1ee8d854390e023",
+        "required_constructs": [
+          "function",
+          "loop",
+          "condition_in_function"
+        ],
+        "imposed_name_applicable": true,
+        "semantic_check_type": "extra_call",
+        "semantic_check_sha256": "dcfc8f1c6234347f8f7b1ba88046d99b786fce3645a724f3e4403915dba30f79"
+      },
+      {
+        "id": "qwenmicro-def_condition_loop_named-0001",
+        "category": "def_condition_loop_named",
+        "prompt_sha256": "7d53da61213ecf6c3108da7734b1aa81ae495cd2c7ef05cfbc2fd42cae784a9c",
+        "code_sha256": "c155abdc4a9b6c3d1b6af7c44d5add073dd9617e9a8fc74b192b6f2fe00a2dcc",
+        "output_sha256": "2f0f75e390ee34d17fec82aefbda6453d4b84dc4086878bbd171c168a4dcec33",
+        "prompt_normalized_sha256": "b2129937972974545a05596e6d6a22b092f27c7c5061ce6dc1ee8d854390e023",
+        "required_constructs": [
+          "function",
+          "loop",
+          "condition_in_function"
+        ],
+        "imposed_name_applicable": true,
+        "semantic_check_type": "extra_call",
+        "semantic_check_sha256": "0df2a8dda5a77b7c7263417bcdcfd0bf12ba3c83ba9ff191ced0701297f7b954"
+      },
+      {
+        "id": "qwenmicro-def_condition_loop_named-0002",
+        "category": "def_condition_loop_named",
+        "prompt_sha256": "afc8f3026a525aa54483d069a2b03fd8d60adc358c3e4cf4eb59cda19a65d380",
+        "code_sha256": "54471f8684b635f5ccc85c72f30bd102493bd84acd5e7f8e020dbf52090d239a",
+        "output_sha256": "ca36dd0bb5fe80d1af1174e003d5fa3323f0ddf5e992467461b9882ecd89171a",
+        "prompt_normalized_sha256": "b2129937972974545a05596e6d6a22b092f27c7c5061ce6dc1ee8d854390e023",
+        "required_constructs": [
+          "function",
+          "loop",
+          "condition_in_function"
+        ],
+        "imposed_name_applicable": true,
+        "semantic_check_type": "extra_call",
+        "semantic_check_sha256": "23dba0aef80a4b66ad335a37f56cb655f3fc45b597a9b685271d39f97ee05278"
+      },
+      {
+        "id": "qwenmicro-def_condition_loop_named-0003",
+        "category": "def_condition_loop_named",
+        "prompt_sha256": "e7dfe99b05ed637012a88075a4db163e0c46c120d8d320488e701f0f60ce1381",
+        "code_sha256": "22322bf797aafd6b85a7cbfeca2d7b08561de9c936e6c67187b67dcf9fe86224",
+        "output_sha256": "c6faa26e6bd7b0c7560eef9b127e658eefe1072712da47ff48c7afa8fc45168b",
+        "prompt_normalized_sha256": "b2129937972974545a05596e6d6a22b092f27c7c5061ce6dc1ee8d854390e023",
+        "required_constructs": [
+          "function",
+          "loop",
+          "condition_in_function"
+        ],
+        "imposed_name_applicable": true,
+        "semantic_check_type": "extra_call",
+        "semantic_check_sha256": "860cf1e3cdf327dbeda73a69186dbd016b2bd2a0cfb3e3125f8901fa816dfad0"
+      },
+      {
+        "id": "qwenmicro-def_condition_loop_named-0004",
+        "category": "def_condition_loop_named",
+        "prompt_sha256": "3edd1881b8843fd82d7b84cf0a4c2213c7a52f8504b1a5582ff38c20e770bdf6",
+        "code_sha256": "4fc9625a329758b6ec3a8aa54f46d27fe4c3639d8dd93701b323384c175fb403",
+        "output_sha256": "44cbfdf39e65731ae62b3314b48c8082e77662c89461822bf1a802cec02534bd",
+        "prompt_normalized_sha256": "b2129937972974545a05596e6d6a22b092f27c7c5061ce6dc1ee8d854390e023",
+        "required_constructs": [
+          "function",
+          "loop",
+          "condition_in_function"
+        ],
+        "imposed_name_applicable": true,
+        "semantic_check_type": "extra_call",
+        "semantic_check_sha256": "f26831797be9cd0a56736e35b1362aecfc050c18a386179cbb1ebc37df48cb4c"
+      },
+      {
+        "id": "qwenmicro-def_condition_loop_named-0005",
+        "category": "def_condition_loop_named",
+        "prompt_sha256": "e059aa6f321825740120b1de060c323aa075e6cba0393b083737706b517f1998",
+        "code_sha256": "2fe3488bdec16625614dba6452768dfab6c84b25f3d5e8c10ad21814801ac59d",
+        "output_sha256": "f4290242a7c2aded2b3a4476d6c29ddb3fd898afe4f2c9250e9129c8196bae1e",
+        "prompt_normalized_sha256": "b2129937972974545a05596e6d6a22b092f27c7c5061ce6dc1ee8d854390e023",
+        "required_constructs": [
+          "function",
+          "loop",
+          "condition_in_function"
+        ],
+        "imposed_name_applicable": true,
+        "semantic_check_type": "extra_call",
+        "semantic_check_sha256": "7a958ac3bf9d104bdfec34bb94cf1fd2a2065ccb0e0abfc4dd57ab76522e0f3a"
+      },
+      {
+        "id": "qwenmicro-diagnostic_def_named-0000",
+        "category": "diagnostic_def_named",
+        "prompt_sha256": "ae7e657805497e9c4251820abed1fe20e67ced6065a606a72fc75071dfd5fe09",
+        "code_sha256": "9a01ae357af6c583ac0d053d74ab8696d9cbaff9337298f41e8d38f627e6e77c",
+        "output_sha256": "2f0de722c305d5f821c455bcee08b33211687d56c3329bda1ea5ab5011380fc1",
+        "prompt_normalized_sha256": "5bb67bf5d0d56a3c6f43e43f659d61025086de658324eb712b63fceba39b49ca",
+        "required_constructs": [
+          "function",
+          "condition_in_function"
+        ],
+        "imposed_name_applicable": true,
+        "semantic_check_type": "extra_call",
+        "semantic_check_sha256": "91ba48c629506f92e1dfe354e38804ea46e05ec96621e9832235555abf86a7c7"
+      },
+      {
+        "id": "qwenmicro-diagnostic_def_named-0001",
+        "category": "diagnostic_def_named",
+        "prompt_sha256": "7bdb5c77d2e82243654e06ce494908c62bae2252966c7934d7a0ef0b0f8675b9",
+        "code_sha256": "008c5b0c2e9c39bd60d3f0ea55409c0aca9135c45b7e6b77d10b6d6362407662",
+        "output_sha256": "c5cf9dd62adfaf316080fbc8814de840df6e3981b3fc52000ceef91311faa698",
+        "prompt_normalized_sha256": "5bb67bf5d0d56a3c6f43e43f659d61025086de658324eb712b63fceba39b49ca",
+        "required_constructs": [
+          "function",
+          "condition_in_function"
+        ],
+        "imposed_name_applicable": true,
+        "semantic_check_type": "extra_call",
+        "semantic_check_sha256": "e11197c210dc5b8f1982cd95f3233382f8c0e1746ff876b5041903ce5f999f33"
+      },
+      {
+        "id": "qwenmicro-diagnostic_def_named-0002",
+        "category": "diagnostic_def_named",
+        "prompt_sha256": "cf9bf2716ff05363dace430745b2a0683569895256613a34f2e6e84d3b356735",
+        "code_sha256": "1ae25ceeddde9c22a7687f20df7cff003f4e82a7533f7d42b65c1c30694f6256",
+        "output_sha256": "9afd0def7292fb3b61410f88ea6d21f869bee98362d5f70c603203f19c494854",
+        "prompt_normalized_sha256": "5bb67bf5d0d56a3c6f43e43f659d61025086de658324eb712b63fceba39b49ca",
+        "required_constructs": [
+          "function",
+          "condition_in_function"
+        ],
+        "imposed_name_applicable": true,
+        "semantic_check_type": "extra_call",
+        "semantic_check_sha256": "208e0df17504917313c142f8cd2ba691ead2ce33ea88297d9b6a7fdf7b59d46b"
+      },
+      {
+        "id": "qwenmicro-diagnostic_def_named-0003",
+        "category": "diagnostic_def_named",
+        "prompt_sha256": "6b29bbe627d6e9b33aeac583db19e2421c9ae824104981a2292a2484f7e44c1b",
+        "code_sha256": "1a3e271cf63f16c7efa7e5f2e86cb8f746d8290e251b8f16665c81d307eb68a6",
+        "output_sha256": "c0440c69954a9873ae70a28e9ed6c2387aeccab333bdaf7ec1f10583c3adab54",
+        "prompt_normalized_sha256": "5bb67bf5d0d56a3c6f43e43f659d61025086de658324eb712b63fceba39b49ca",
+        "required_constructs": [
+          "function",
+          "condition_in_function"
+        ],
+        "imposed_name_applicable": true,
+        "semantic_check_type": "extra_call",
+        "semantic_check_sha256": "8ee695be653b2756616a267d6d122248cc9ca45bbd877b9278c18a15e2d722c1"
+      },
+      {
+        "id": "qwenmicro-diagnostic_def_named-0004",
+        "category": "diagnostic_def_named",
+        "prompt_sha256": "239603dc66a911f04fefee5007a79ca94a8f15d21c4259ab0bcdd824274fcdb7",
+        "code_sha256": "f71e7442fcda80392abfc2ad9b75b74812a1d05728ec48040160de5dfb5e0bfe",
+        "output_sha256": "2628c8258d1b07e2d0422673338b89b6b0695840d1dd7e0706285b6e8f93696c",
+        "prompt_normalized_sha256": "5bb67bf5d0d56a3c6f43e43f659d61025086de658324eb712b63fceba39b49ca",
+        "required_constructs": [
+          "function",
+          "condition_in_function"
+        ],
+        "imposed_name_applicable": true,
+        "semantic_check_type": "extra_call",
+        "semantic_check_sha256": "1fe3717d728acc6b7b3bca0d0c7eabc8119302584477178c2671cd3016e1648f"
+      },
+      {
+        "id": "qwenmicro-diagnostic_def_named-0005",
+        "category": "diagnostic_def_named",
+        "prompt_sha256": "c9c50dba7c4c1a283108704404847efb2dd901fc3fb5a492d5aade4ef76ba669",
+        "code_sha256": "44963454f728a7d6f66c17e01c0b2781dfec3343e70c0a0d0247e6c4bb99a94f",
+        "output_sha256": "334d24bb4c1669f1e704ddd77adc6c97311e0c8d1e9824cb1588a57d3f46066e",
+        "prompt_normalized_sha256": "5bb67bf5d0d56a3c6f43e43f659d61025086de658324eb712b63fceba39b49ca",
+        "required_constructs": [
+          "function",
+          "condition_in_function"
+        ],
+        "imposed_name_applicable": true,
+        "semantic_check_type": "extra_call",
+        "semantic_check_sha256": "a1311504173f72c3ed8454b0f6c31be1e731fa0400f0ec358647eb499c562509"
+      }
+    ]
+  },
+  "manifest_sha256": "a7b0801fe648a9083734b74def88ef95cc1c60130d66f0ea3b848934099bffa8"
+}
