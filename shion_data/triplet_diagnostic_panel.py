@@ -93,7 +93,8 @@ PROTOCOL = {
     },
     "micro": "hors protocole (diagnostic 7B d'abord) ; aucun "
              "run Micro décidé ici",
-    "primary_criteria": ["parse", "component_diagnostic"],
+    "primary_criteria": ["parse", "component_diagnostic",
+                         "provided_parts_preserved"],
     "component_diagnostics": {
         "assignment_form": "assignation(s) intermédiaire(s) "
                            "dans le corps de la DEF imposée "
@@ -107,9 +108,22 @@ PROTOCOL = {
                      "supérieur, destination affichée ; "
                      "aucun appel en expression",
     },
+    "provided_parts_preserved": "contrainte d'isolation "
+        "(Ylan 6426774743) : les instructions fournies hors "
+        "trous du squelette doivent être préservées telles "
+        "quelles (signatures AST, mise en forme tolérée) "
+        "dans leur portée et leur ordre, les nœuds "
+        "supplémentaires ne vivant que dans les trous ; "
+        "une réécriture (ex. commutation des opérandes "
+        "d'une assignation fournie sur retour_only) est "
+        "classée provided_parts_rewritten, non conforme, "
+        "et conditionne component_diagnostic et "
+        "full_compliance ; aucun effet de composition ne "
+        "s'infère de cas non conformes",
     "separate_diagnostics": ["stop_reason", "tokens",
                              "parser_errors",
-                             "extraction_only"],
+                             "extraction_only",
+                             "provided_parts_rewritten"],
     "secondary_metrics": ["run", "vm_faithful_dev",
                           "imposed_name_compliance",
                           "signature_compliance",
@@ -120,7 +134,8 @@ PROTOCOL = {
                        "imposed_name_compliance AND "
                        "signature_compliance AND "
                        "assignment_form AND retour_form AND "
-                       "call_form AND no forbidden construct "
+                       "call_form AND provided_parts_preserved "
+                       "AND no forbidden construct "
                        "(boucle/condition/DEF supplémentaire/"
                        "UnknownNode), même cas, toutes "
                        "familles ; deux sorties littérales "
@@ -131,7 +146,9 @@ PROTOCOL = {
         "testé ; composants isolés réussis et combiné échoué "
         "sur le même calcul/arité = indice de composition, "
         "composant isolé échoué = composant à travailler ; "
-        "pas de généralisation à partir de 12 cas",
+        "cas provided_parts_rewritten exclus de toute "
+        "lecture de composition ; pas de généralisation à "
+        "partir de 12 cas",
     "exclusions": [
         "les 24 cas du comparatif et les 6 du diagnostic 3+3 "
         "ne sont ni recyclés ni réutilisés comme "
@@ -400,6 +417,117 @@ def manifest_sha256(manifest):
     ).encode()).hexdigest()
 
 
+def _norm_expr(expr):
+    """Expression canonique tolérant la mise en forme :
+    espaces retirés, ordre des opérandes et parenthèses
+    conservés (une commutation reste une réécriture)."""
+    return "".join(str(expr).split())
+
+
+def _node_signature(node, engine):
+    if isinstance(node, engine.AssignNode):
+        return ("assign", node.var, _norm_expr(node.expr),
+                bool(node.is_call))
+    if isinstance(node, engine.CallNode):
+        return ("call", node.name,
+                tuple(_norm_expr(a) for a in node.args),
+                node.dest)
+    if isinstance(node, engine.PrintNode):
+        return ("print", _norm_expr(node.expr))
+    if isinstance(node, engine.DefNode):
+        return ("def", node.name, tuple(node.params))
+    return (type(node).__name__,)
+
+
+def _provided_parts(record, engine):
+    """Parties fournies hors trous, lues du squelette.
+
+    Retourne (en-tête DEF, préfixe/suffixe fournis du corps,
+    préfixe/suffixe fournis du niveau supérieur) en
+    signatures AST ; le trou de chaque portée est l'écart
+    entre préfixe et suffixe (portée sans trou : préfixe =
+    tout, suffixe vide, égalité exacte exigée)."""
+    lines = record["skeleton"].splitlines()
+    kept, body_hole, top_hole = [], None, None
+    body_before = top_before = 0
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("DEF "):
+            kept.append(line)
+            continue
+        if stripped.startswith("..."):
+            if line[:1] in (" ", "\t"):
+                body_hole = body_before
+            else:
+                top_hole = top_before
+            continue
+        if not stripped or stripped.startswith("@"):
+            kept.append(line)
+            continue
+        if line[:1] in (" ", "\t"):
+            body_before += 1
+        else:
+            top_before += 1
+        kept.append(line)
+    placeholder = body_before == 0 and body_hole is not None
+    if placeholder:
+        # Corps entièrement en trou (combiné) : le parseur
+        # exige un corps ; instruction factice retirée
+        # ensuite des parties fournies.
+        at = next(i for i, line in enumerate(kept)
+                  if line.strip().startswith("DEF "))
+        kept.insert(at + 1, "    _retour = 0")
+    nodes = engine.UVIParser(engine.UVILexer()).parse_program(kept)
+    defs = [n for n in nodes if isinstance(n, engine.DefNode)]
+    if len(defs) != 1:
+        raise ValueError("squelette sans DEF unique: %s"
+                         % record["id"])
+    body = [_node_signature(n, engine) for n in defs[0].body]
+    if placeholder:
+        body = body[1:]
+    top = [_node_signature(n, engine) for n in nodes
+           if not isinstance(n, engine.DefNode)]
+
+    def split(seq, hole):
+        if hole is None:
+            return seq, [], False
+        return seq[:hole], seq[hole:], True
+
+    return (_node_signature(defs[0], engine),
+            split(body, body_hole), split(top, top_hole))
+
+
+def _scope_preserved(candidate, prefix, suffix, has_hole):
+    """Préfixe/suffixe fournis intacts, dans l'ordre ; les
+    nœuds supplémentaires ne vivent que dans le trou.
+    Portée sans trou : égalité exacte."""
+    if not has_hole:
+        return candidate == prefix
+    if len(candidate) < len(prefix) + len(suffix):
+        return False
+    if candidate[:len(prefix)] != prefix:
+        return False
+    if suffix and candidate[len(candidate) - len(suffix):] \
+            != suffix:
+        return False
+    return True
+
+
+def _provided_parts_preserved(record, nodes, engine):
+    header, body_parts, top_parts = _provided_parts(
+        record, engine)
+    defs = [n for n in nodes if isinstance(n, engine.DefNode)]
+    if len(defs) != 1:
+        return False
+    if _node_signature(defs[0], engine) != header:
+        return False
+    body = [_node_signature(n, engine) for n in defs[0].body]
+    top = [_node_signature(n, engine) for n in nodes
+           if not isinstance(n, engine.DefNode)]
+    return bool(_scope_preserved(body, *body_parts)
+                and _scope_preserved(top, *top_parts))
+
+
 def score_triplet(record, text):
     """Scorer du lot triplet, contrat fixé avant test à blanc
     (Ylan 6426697054). Aucune génération ici.
@@ -412,6 +540,12 @@ def score_triplet(record, text):
     - call_form : au moins deux CALL imposés au niveau
       supérieur avec destination affichée, aucun appel en
       expression ;
+    - provided_parts_preserved : contrainte d'isolation
+      (Ylan 6426774743) — instructions fournies hors trous
+      préservées en signatures AST (mise en forme tolérée,
+      commutation d'opérandes = réécriture classée
+      provided_parts_rewritten) ; conditionne
+      component_diagnostic et full_compliance ;
     - full_compliance : règle explicite du protocole, toutes
       familles ; deux sorties littérales sans assignation et
       les constructions interdites (boucle/condition/DEF
@@ -520,6 +654,10 @@ def score_triplet(record, text):
     vm = bool(check["parse"] and check["run"]
               and check["vm_agree"] and check["output_match"]
               and semantic_ok)
+    preserved = bool(
+        check["parse"]
+        and _provided_parts_preserved(record, nodes, engine))
+    rewritten = bool(check["parse"] and not preserved)
     component = {
         "assignment_only": assignment_form,
         "retour_only": retour_form,
@@ -528,10 +666,14 @@ def score_triplet(record, text):
                                  and retour_form
                                  and call_form),
     }[record["category"]]
+    # Une réécriture des parties fournies n'est pas un
+    # succès du composant isolé, même valeurs justes.
+    component = bool(component and preserved)
     full = bool(check["parse"] and check["run"] and vm
                 and name_ok and signature_ok
                 and assignment_form and retour_form
-                and call_form and not forbidden)
+                and call_form and preserved
+                and not forbidden)
     return {
         "id": record["id"], "category": record["category"],
         "group_id": record["group_id"],
@@ -542,6 +684,8 @@ def score_triplet(record, text):
         "retour_form": retour_form,
         "call_form": call_form,
         "component_diagnostic": bool(component),
+        "provided_parts_preserved": preserved,
+        "provided_parts_rewritten": rewritten,
         "imposed_name_compliance": name_ok,
         "signature_compliance": signature_ok,
         "semantic_check_passed": semantic_ok,

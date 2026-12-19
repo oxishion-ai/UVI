@@ -175,6 +175,8 @@ def test_fake_schedule_references_and_scorer_negatives():
             record, record["messages"][2]["content"])
         assert row["parse"] and row["run"]
         assert row["component_diagnostic"]
+        assert row["provided_parts_preserved"]
+        assert not row["provided_parts_rewritten"]
         assert row["full_compliance"]
         assert not row["forbidden_constructs_present"]
 
@@ -224,4 +226,53 @@ def test_fake_schedule_references_and_scorer_negatives():
             call, "aire = %s(%s)" % (name, args))
     row = score_triplet(combined, expr)
     assert not row["call_form"]
+    assert not row["full_compliance"]
+
+
+def test_provided_parts_rewrite_rejected_each_isolated_arm():
+    # Ylan 6426774743 : réécrire une partie fournie hors
+    # trou (valeurs pourtant justes, formes pourtant
+    # vraies) n'est pas un succès du composant isolé.
+    from shion_data.triplet_diagnostic_panel import score_triplet
+    records, _ = _panel()
+    rewrites = {
+        # _retour fourni réécrit, assignations du trou justes.
+        "assignment_only": ("_retour = surface",
+                            "_retour = surface + 0"),
+        # Repro Ylan : commutation des opérandes de
+        # l'assignation fournie, seul _retour à compléter.
+        "retour_only": ("surface = largeur * hauteur",
+                        "surface = hauteur * largeur"),
+        # Assignation fournie commutée, CALL du trou justes.
+        "call_only": ("surface = largeur * hauteur",
+                      "surface = hauteur * largeur"),
+    }
+    for category, (old, new) in rewrites.items():
+        record = next(r for r in records
+                      if r["category"] == category)
+        row = score_triplet(
+            record, record["messages"][2]["content"]
+            .replace(old, new))
+        assert row["parse"] and row["run"]
+        assert row["vm_faithful_dev"]
+        assert row["assignment_form"] and row["retour_form"]
+        assert row["call_form"]
+        assert not row["provided_parts_preserved"]
+        assert row["provided_parts_rewritten"]
+        assert not row["component_diagnostic"]
+        assert not row["full_compliance"]
+    # Mise en forme seule : préservé (AST, pas texte brut).
+    record = next(r for r in records
+                  if r["category"] == "retour_only")
+    row = score_triplet(
+        record, record["messages"][2]["content"].replace(
+            "surface = largeur * hauteur",
+            "surface=largeur*hauteur"))
+    assert row["provided_parts_preserved"]
+    assert row["component_diagnostic"] and row["full_compliance"]
+    # Nœud supplémentaire hors trou : non conforme aussi.
+    row = score_triplet(
+        record, record["messages"][2]["content"][:-3]
+        + "! aire\n```")
+    assert not row["provided_parts_preserved"]
     assert not row["full_compliance"]

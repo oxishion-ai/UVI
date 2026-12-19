@@ -33,7 +33,7 @@ vs aucun rappel, ordre alterné figé au manifeste), soit
 uniquement, même décodage épinglé (greedy, plafond
 192 tokens), aucune reprise ni réparation. Micro hors
 protocole. Manifeste hashes seuls commité, ancre
-`e079ce062a545bba0990b873db96d6dc9d9e61ef3cd14cf0de722629d0b979ce`
+`5d6e48d2ee00085742529104ea6e420d77cdd490d2efd748199ae2093076fc4d`
 figée avant génération. Séparation en signatures
 normalisées prompt et code contre les lots précédents.
 
@@ -49,9 +49,21 @@ normalisées prompt et code contre les lots précédents.
 - `call_form` : au moins deux `CALL` imposés au niveau
   supérieur avec destination affichée, aucun appel en
   expression ;
+- `provided_parts_preserved` (Ylan 6426774743) :
+  contrainte d'isolation notée — instructions fournies
+  hors trous préservées en signatures AST (mise en forme
+  tolérée, ordre et portée conservés, nœuds
+  supplémentaires seulement dans les trous) ; une
+  réécriture (ex. commutation des opérandes d'une
+  assignation fournie sur `retour_only`) est classée
+  `provided_parts_rewritten`, non conforme, et conditionne
+  `component_diagnostic` et `full_compliance` même si les
+  valeurs sont justes ; aucun effet de composition ne
+  s'infère de cas non conformes ;
 - `full_compliance` (toutes familles) : parse + run +
   fidélité VM appel hors exemples inclus + nom exact +
-  signature exacte + les trois formes + aucune construction
+  signature exacte + les trois formes +
+  `provided_parts_preserved` + aucune construction
   interdite (boucle/condition/DEF supplémentaire/
   UnknownNode). Deux sorties littérales sans assignation
   échouent même si les valeurs sont justes.
@@ -59,7 +71,13 @@ normalisées prompt et code contre les lots précédents.
 Test à blanc seulement : 24 paires planifiées avec
 références, négatifs assignation au niveau supérieur,
 sorties littérales, construction interdite, affichage au
-lieu de `_retour`, appel en expression. Aucune inférence
+lieu de `_retour`, appel en expression, et réécriture des
+parties fournies sur chacun des trois bras isolés
+(`assignment_only`/`retour_only`/`call_only`, dont la
+commutation d'opérandes sur `retour_only`). Ancre
+régénérée après ce correctif de protocole/scorer, avant
+toute génération : seul `protocol_sha256` change dans le
+manifeste, cas et calendrier inchangés. Aucune inférence
 ni entraînement avant revue Ylan de ce plan corrigé.
 Lecture : composants isolés réussis et combiné échoué sur
 le même calcul/arité = indice de composition ; composant

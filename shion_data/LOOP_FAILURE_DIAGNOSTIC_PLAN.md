@@ -64,3 +64,27 @@ ce plan aligné et la preuve du lanceur à blanc.
 - Plan triplet : rappels sans aucun `%`, non affectés par
   ce correctif ; son scorer reste à fixer selon la revue
   de lecture 6426697054 avant tout test à blanc triplet.
+
+## Lanceur à blanc (Ylan 6426774743, pas d'inférence)
+
+Feu vert pour préparer un lanceur à blanc de bout en bout,
+pas pour l'inférence : le `run_backend` existant reste
+celui de l'ancien panel 24 et ne transporte pas le
+calendrier apparié du nouveau lot. Module distinct
+`shion_data/loop_failure_diagnostic_dry_run.py` (aucun mode
+réel) : il transporte le calendrier apparié du manifeste
+vers un backend factice uniquement et produit un journal
+factice des 12 requêtes ordonnées par manifeste, avec
+empreinte SHA-256 du prompt réellement transmis (système
+distinct, rappel du bras seulement), raison d'arrêt et
+jetons factices, sans aucun score réel (scorer jamais
+appelé, réponse factice portant un score refusée).
+Fail-closed : manifeste/calendrier incohérent refusé avant
+tout appel factice ; sortie distincte
+(`loop_failure_diagnostic_dry_run_fake_journal.json`),
+écriture exclusive refusée si le fichier existe — l'ancien
+rapport scellé n'est jamais écrasé. Tests factices
+uniquement. Aucun lancement réel ni entraînement avant
+nouveau feu vert Ylan ; figé fermé, Shion désactivé. Ancre
+manifeste inchangée par ce lot :
+`a1265e7fc1d5b34b03719e64fb394d6051bd113ab56fcefb325c1fa11a16911a`.

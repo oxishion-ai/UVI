@@ -183,7 +183,7 @@
         "prompt_sha256": "0f667037b5ded80c0c11e2d802dad4b6ea9b33c3642e8481e95514de7c562b38"
       }
     ],
-    "protocol_sha256": "d0160936f2cedc2cdfa7c4be8de2d52ccbf848d53bb5cc1ae4ebb5dd20f1adee",
+    "protocol_sha256": "abd5d497379257906f81fa00ad7de57d3114f02c9f242762ac3e661e6187887b",
     "scope": "lot diagnostic distinct figé avant génération ; cas du comparatif et du 3+3 non recyclés ; mesure ciblée, pas de généralisation",
     "cases": [
       {
@@ -404,5 +404,5 @@
       }
     ]
   },
-  "manifest_sha256": "e079ce062a545bba0990b873db96d6dc9d9e61ef3cd14cf0de722629d0b979ce"
+  "manifest_sha256": "5d6e48d2ee00085742529104ea6e420d77cdd490d2efd748199ae2093076fc4d"
 }
