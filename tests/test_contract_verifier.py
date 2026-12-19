@@ -97,3 +97,89 @@ def test_replay_aggregates_only():
     assert out["by_first_gap"]["imposed_name_mismatch"] == 1
     assert out["by_first_gap"]["ok"] == 1
     assert "AjusterJauge" not in str(out)
+
+
+# --- Régressions Ylan 6426016364 : verdict global trompeur ---
+
+PROMPT_STOCK = "État fourni : `stock` vaut 42. Affiche `stock`."
+
+
+def test_stock_absent_is_gap_not_ok():
+    verdict = verify_contract(PROMPT_STOCK, HEADER + "! 42\n",
+                              ["42"])
+    assert verdict["first_gap"] == "state_init_mismatch"
+    assert verdict["status"] == "gap" and not verdict["ok"]
+
+
+def test_stock_wrong_initial_value_is_gap():
+    verdict = verify_contract(
+        PROMPT_STOCK, HEADER + "stock = 13\n! stock\n", ["13"])
+    assert verdict["first_gap"] == "state_init_mismatch"
+    assert not verdict["ok"]
+
+
+def test_stock_init_only_inside_function_is_gap():
+    code = (HEADER + "DEF Lire() ->\n    stock = 42\n"
+            "    _retour = stock\nCALL Lire() -> r\n! r\n")
+    verdict = verify_contract(PROMPT_STOCK, code, ["42"])
+    assert verdict["first_gap"] == "state_init_mismatch"
+
+
+def test_signature_param_mismatch():
+    prompt = ("Définis exactement `DEF Utiliser(n)` qui renvoie "
+              "n. Appelle `Utiliser` avec 2 et affiche.")
+    code = (HEADER + "DEF Utiliser(m) ->\n    _retour = m\n"
+            "CALL Utiliser(2) -> r\n! r\n")
+    verdict = verify_contract(prompt, code, ["2"])
+    assert verdict["first_gap"] == "signature_mismatch"
+    assert not verdict["ok"]
+
+
+def test_protected_write_in_loop_rejected():
+    prompt = ("État fourni : `temoin_fixe` vaut 7 et ne doit "
+              "pas changer. Affiche `temoin_fixe`.")
+    code = (HEADER + "% 2 ->\n    temoin_fixe = 7\n"
+            "! temoin_fixe\n")
+    verdict = verify_contract(prompt, code, ["7"])
+    assert verdict["first_gap"] == "protected_state_modified"
+    assert not verdict["ok"]
+
+
+def test_no_expected_trace_is_unverifiable_not_ok():
+    code = (HEADER + "DEF CalibrerJauge(n) ->\n"
+            "    _retour = n + 1\n"
+            "CALL CalibrerJauge(2) -> r\n! r\n")
+    verdict = verify_contract(PROMPT_DEF, code)
+    assert verdict["status"] == "unverifiable"
+    assert verdict["first_gap"] == "unverifiable"
+    assert not verdict["ok"]
+    assert "respecté" not in verdict["explanation"]
+
+
+def test_non_literal_init_is_unverifiable():
+    verdict = verify_contract(
+        PROMPT_STOCK,
+        HEADER + "base = 40\nstock = base + 2\n! stock\n",
+        ["42"])
+    assert verdict["status"] == "unverifiable"
+    assert not verdict["ok"]
+
+
+def test_execution_engine_not_called_on_static_gap(monkeypatch):
+    import shion_data.synthetic as synthetic
+
+    def boom(*args, **kwargs):
+        raise AssertionError("moteur d'exécution appelé")
+
+    monkeypatch.setattr(synthetic, "verify_code", boom)
+    verdict = verify_contract(PROMPT_STOCK, HEADER + "! 42\n",
+                              ["42"])
+    assert verdict["first_gap"] == "state_init_mismatch"
+    bad = verify_contract(PROMPT_DEF, HEADER + "DEF (\n", ["3"])
+    assert bad["first_gap"] == "parse_error"
+
+
+def test_verified_status_only_when_trace_checked():
+    code = (HEADER + "stock = 42\n! stock\n")
+    verdict = verify_contract(PROMPT_STOCK, code, ["42"])
+    assert verdict["status"] == "verified" and verdict["ok"]

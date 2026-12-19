@@ -6,15 +6,22 @@ uniquement, après génération, à expliquer le premier écart du
 script produit. Aucune réécriture, aucune réparation, aucune
 nouvelle tentative : un verdict et une catégorie d'écart.
 
-Ordre des étapes (premier écart rapporté) :
-1. parse ;
-2. cohérence DEF/CALL (appel sans définition, définition
-   jamais appelée) ;
-3. nom imposé (fonction cohérente mais autre nom) ;
-4. état typé (texte numérique ``"42"`` != entier ``42``) ;
-5. état protégé (écritures AST comptées : modifié puis
-   restauré reste une violation, la trace finale ne suffit pas) ;
-6. exécution VM ;
+Verdict à trois états (Ylan 6426016364) : ``verified`` (tout
+contrôle applicable a réussi, trace attendue comprise), ``gap``
+(premier écart), ``unverifiable`` (un contrôle applicable n'a pas
+pu être tranché : trace attendue absente, initialisation non
+littérale). ``ok`` ne vaut que pour ``verified`` : sans trace
+attendue on n'affirme jamais « Contrat respecté ».
+
+Ordre des étapes (premier écart rapporté), statique d'abord :
+1. parse (parseur seul, aucune exécution) ;
+2. cohérence DEF/CALL ;
+3. nom imposé et signature exacte (paramètres) ;
+4. état protégé : exactement une écriture, non répétable
+   (hors boucle et hors corps de fonction) ;
+5. initialisations explicites : présence au niveau supérieur
+   (portée), type et valeur exacts (``"42"`` != ``42``) ;
+6. exécution VM — seulement si le statique passe ;
 7. trace (muette / longueur / ordre / valeur), si attendue.
 """
 from __future__ import annotations
@@ -25,8 +32,9 @@ from collections import Counter
 from shion_data.instruction_scaffold import extract_scaffold
 
 CATEGORIES = (
-    "ok", "parse_error", "def_call_incoherent",
-    "imposed_name_mismatch", "typed_state_mismatch",
+    "ok", "unverifiable", "parse_error", "def_call_incoherent",
+    "imposed_name_mismatch", "signature_mismatch",
+    "state_init_mismatch", "typed_state_mismatch",
     "protected_state_modified", "execution_error",
     "trace_silent", "trace_length", "trace_order",
     "trace_value",
@@ -34,33 +42,50 @@ CATEGORIES = (
 
 
 def _ast_facts(code):
-    """Faits AST : définitions, appels, écritures par variable."""
+    """Faits AST statiques, sans aucune exécution.
+
+    Lève l'exception du parseur si le script ne parse pas.
+    Chaque écriture porte son contexte : niveau supérieur ou
+    non (portée), répétable ou non (boucle / corps de fonction).
+    """
     import uvi_engine as engine
     nodes = engine.UVIParser(engine.UVILexer()).parse_program(
         code.splitlines())
-    facts = {"defs": [], "calls": [], "writes": Counter(),
-             "first_assign_expr": {}, "unknown": False}
+    facts = {"defs": {}, "calls": [], "writes": Counter(),
+             "write_sites": {}, "unknown": False}
 
-    def visit(children):
+    def visit(children, top_level, repeatable):
         for node in children or []:
             if type(node).__name__ == "UnknownNode":
                 facts["unknown"] = True
             elif isinstance(node, engine.DefNode):
-                if node.name not in facts["defs"]:
-                    facts["defs"].append(node.name)
+                facts["defs"].setdefault(
+                    node.name, list(node.params or []))
+                visit(node.body, False, True)
+                continue
             elif isinstance(node, engine.CallNode):
                 if node.name not in facts["calls"]:
                     facts["calls"].append(node.name)
             elif isinstance(node, engine.AssignNode):
                 facts["writes"][node.var] += 1
-                facts["first_assign_expr"].setdefault(
-                    node.var, (node.expr or "").strip())
+                facts["write_sites"].setdefault(node.var, []).append(
+                    {"expr": (node.expr or "").strip(),
+                     "top_level": top_level,
+                     "repeatable": repeatable})
+            elif isinstance(node, (engine.ForNode,
+                                   engine.WhileNode)):
+                visit(node.body, False, True)
+                continue
+            elif isinstance(node, engine.IfNode):
+                visit(node.then_block, False, repeatable)
+                visit(node.else_block, False, repeatable)
+                continue
             for field in ("then_block", "else_block", "body"):
                 sub = getattr(node, field, None)
                 if isinstance(sub, list):
-                    visit(sub)
+                    visit(sub, False, repeatable)
 
-    visit(nodes)
+    visit(nodes, True, False)
     return facts
 
 
@@ -73,35 +98,47 @@ def _literal_kind(expr):
     return None
 
 
+def _literal_value(expr):
+    """Valeur d'un littéral entier/chaîne, sinon None."""
+    kind = _literal_kind(expr)
+    if kind == "entier":
+        return str(int(expr))
+    if kind == "chaîne":
+        return expr[1:-1]
+    return None
+
+
 def _verdict(category, explanation, checks):
-    return {"ok": category == "ok", "first_gap": category,
+    status = ("verified" if category == "ok"
+              else "unverifiable" if category == "unverifiable"
+              else "gap")
+    return {"ok": status == "verified", "status": status,
+            "first_gap": category,
             "explanation": explanation, "checks": checks,
             "rewritten": False}
 
 
 def verify_contract(prompt, code, expected_output=None):
     """Explique le premier écart de ``code`` au contrat de la
-    consigne. Ne modifie jamais ``code``."""
-    from shion_data.synthetic import verify_code
+    consigne. Ne modifie jamais ``code``. Contrôles statiques
+    d'abord : le moteur d'exécution n'est appelé que s'ils
+    passent (Ylan 6426016364)."""
     contract = extract_scaffold(prompt)
     checks = {}
-    probe = verify_code(
-        code, expected_output if expected_output is not None
-        else [])
-    checks["parse"] = bool(probe["parse"])
-    if not probe["parse"]:
-        return _verdict(
-            "parse_error",
-            "Le script ne parse pas : %s" % probe.get("error", ""),
-            checks)
-    facts = _ast_facts(code)
-    if facts["unknown"]:
+    unverifiable = []
+    # 1. Parse seul, aucune exécution.
+    try:
+        facts = _ast_facts(code)
+    except Exception as exc:
         checks["parse"] = False
         return _verdict("parse_error",
+                        "Le script ne parse pas : %s" % exc,
+                        checks)
+    checks["parse"] = not facts["unknown"]
+    if facts["unknown"]:
+        return _verdict("parse_error",
                         "Nœud inconnu dans l'AST.", checks)
-    # 2. Cohérence DEF/CALL, avant le nom imposé : appeler une
-    # fonction non définie est l'écart premier, même si le nom
-    # imposé est par ailleurs défini.
+    # 2. Cohérence DEF/CALL, avant le nom imposé.
     unknown_calls = [c for c in facts["calls"]
                      if c not in facts["defs"]]
     uncalled_defs = [d for d in facts["defs"]
@@ -118,8 +155,9 @@ def verify_contract(prompt, code, expected_output=None):
             "def_call_incoherent",
             "Fonction définie mais jamais appelée : %s."
             % ", ".join(uncalled_defs), checks)
-    # 3. Nom imposé : une fonction cohérente sous un autre nom
-    # reste un écart de copie, pas un succès.
+    # 3. Nom imposé + signature exacte (paramètres et portée :
+    # la définition doit exister sous ce nom, avec ces
+    # paramètres, et être appelée).
     for imposed in contract["defs"]:
         name = imposed["name"]
         ok = name in facts["defs"] and name in facts["calls"]
@@ -133,35 +171,83 @@ def verify_contract(prompt, code, expected_output=None):
                                 ", ".join(facts["defs"]) or "aucune",
                                 ", ".join(facts["calls"]) or "aucune"),
                 checks)
-    # 4. État typé : le texte numérique n'est pas l'entier.
-    for state in contract["state"]:
-        expr = facts["first_assign_expr"].get(state["name"])
-        if expr is None:
-            continue
-        kind = _literal_kind(expr)
-        ok = kind is None or kind == state["type"]
-        checks["typed_state:%s" % state["name"]] = bool(ok)
+        params = facts["defs"][name]
+        sig_ok = params == list(imposed["params"])
+        checks["signature:%s" % name] = bool(sig_ok)
+        if not sig_ok:
+            return _verdict(
+                "signature_mismatch",
+                "Signature de %s : paramètres %s alors que la "
+                "consigne impose %s."
+                % (name, params, list(imposed["params"])), checks)
+    # 4. État protégé (avant l'initialisation :
+    # une écriture protégée répétable est l'écart premier) : exactement une écriture AST, et non
+    # répétable. Une unique affectation dans une boucle de
+    # deux tours écrit deux fois à l'exécution : rejet
+    # prudent (Ylan 6426016364), de même dans un corps de
+    # fonction. Modifié puis restauré = violation.
+    for name in contract["protected"]:
+        sites = facts["write_sites"].get(name, [])
+        repeatable = any(w["repeatable"] for w in sites)
+        ok = len(sites) == 1 and not repeatable
+        checks["protected:%s" % name] = bool(ok)
         if not ok:
+            why = ("écriture répétable (boucle ou fonction) : "
+                   "plusieurs écritures à l'exécution possibles"
+                   if repeatable and len(sites) == 1 else
+                   "%d écritures (1 attendue, l'initiale)"
+                   % len(sites))
+            return _verdict(
+                "protected_state_modified",
+                "%s : %s ; modification même restaurée "
+                "interdite." % (name, why), checks)
+    # 5. Initialisations explicites : présence au niveau
+    # supérieur, type et valeur exacts. Absente ou fausse =
+    # écart ; non littérale = non vérifiable, jamais un succès.
+    for state in contract["state"]:
+        name = state["name"]
+        sites = facts["write_sites"].get(name, [])
+        top = [w for w in sites if w["top_level"]]
+        key = "state_init:%s" % name
+        if not top:
+            checks[key] = False
+            return _verdict(
+                "state_init_mismatch",
+                "%s jamais initialisée au niveau supérieur alors "
+                "que la consigne exige %s = %s (type %s)."
+                % (name, name, state["value"], state["type"]),
+                checks)
+        expr = top[0]["expr"]
+        kind = _literal_kind(expr)
+        if kind is None:
+            checks[key] = "unverifiable"
+            unverifiable.append(
+                "%s initialisée par l'expression non littérale "
+                "%s : valeur/type non vérifiables statiquement"
+                % (name, expr))
+            continue
+        if kind != state["type"]:
+            checks[key] = False
             return _verdict(
                 "typed_state_mismatch",
                 "%s initialisée par %s (type %s) alors que la "
                 "consigne exige %s = %s (type %s) : un texte "
                 "numérique n'est pas un entier."
-                % (state["name"], expr, kind, state["name"],
-                   state["value"], state["type"]), checks)
-    # 5. État protégé : écritures comptées dans l'AST, blocs
-    # imbriqués compris. Modifié puis restauré = violation,
-    # même si la trace finale est correcte.
-    for name in contract["protected"]:
-        writes = facts["writes"].get(name, 0)
-        checks["protected:%s" % name] = writes == 1
-        if writes != 1:
+                % (name, expr, kind, name, state["value"],
+                   state["type"]), checks)
+        if _literal_value(expr) != str(state["value"]):
+            checks[key] = False
             return _verdict(
-                "protected_state_modified",
-                "%s écrite %d fois (1 attendue, l'initiale) : "
-                "modification même restaurée interdite."
-                % (name, writes), checks)
-    # 6. Exécution VM.
+                "state_init_mismatch",
+                "%s initialisée à %s alors que la consigne "
+                "exige %s = %s."
+                % (name, expr, name, state["value"]), checks)
+        checks[key] = True
+    # 6. Exécution VM, seulement après le statique.
+    from shion_data.synthetic import verify_code
+    probe = verify_code(
+        code, expected_output if expected_output is not None
+        else [])
     checks["run"] = bool(probe["run"])
     checks["vm_agree"] = bool(probe["vm_agree"])
     if not (probe["run"] and probe["vm_agree"]):
@@ -169,8 +255,14 @@ def verify_contract(prompt, code, expected_output=None):
             "execution_error",
             "Échec d'exécution : %s" % probe.get("error", ""),
             checks)
-    # 7. Trace, premier écart.
-    if expected_output is not None:
+    # 7. Trace : sans attendue, non vérifiable — jamais
+    # « Contrat respecté » sur une trace quelconque.
+    if expected_output is None:
+        checks["trace"] = "unverifiable"
+        unverifiable.append(
+            "aucune trace attendue fournie : la trace produite "
+            "n'est pas vérifiée")
+    else:
         expected = [str(x) for x in expected_output]
         actual = list(probe.get("actual_output") or [])
         checks["trace"] = actual == expected
@@ -188,7 +280,12 @@ def verify_contract(prompt, code, expected_output=None):
             return _verdict(
                 category,
                 "Premier écart de trace : %s." % why, checks)
-    return _verdict("ok", "Contrat respecté, aucun écart.", checks)
+    if unverifiable:
+        return _verdict(
+            "unverifiable",
+            "Aucun écart constaté, mais non vérifiable : %s."
+            % " ; ".join(unverifiable), checks)
+    return _verdict("ok", "Contrat vérifié, aucun écart.", checks)
 
 
 def replay_saved_outputs(rows):
