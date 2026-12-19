@@ -17,12 +17,23 @@ Ordre des étapes (premier écart rapporté), statique d'abord :
 1. parse (parseur seul, aucune exécution) ;
 2. cohérence DEF/CALL ;
 3. nom imposé et signature exacte (paramètres) ;
-4. état protégé : exactement une écriture, non répétable
-   (hors boucle et hors corps de fonction) ;
-5. initialisations explicites : présence au niveau supérieur
+4. constructions exigées présentes dans l'AST (boucle WHILE,
+   répétition, condition, DEF+CALL) : une bonne sortie sans la
+   construction imposée n'est pas vérifiée (Ylan 6426043899) ;
+5. état protégé : exactement une écriture, non répétable
+   (hors boucle et hors corps de fonction), inventaire
+   d'effets explicite par instruction (affectation, retour de
+   CALL ``-> dest``, saisie) ; tout nœud hors du sous-ensemble
+   suivi rend le contrôle non vérifiable, jamais un succès ;
+6. initialisations explicites : présence au niveau supérieur
    (portée), type et valeur exacts (``"42"`` != ``42``) ;
-6. exécution VM — seulement si le statique passe ;
-7. trace (muette / longueur / ordre / valeur), si attendue.
+7. exécution VM — seulement si le statique passe ;
+8. trace (muette / longueur / ordre / valeur), si attendue.
+
+Le verdict ne certifie que les obligations couvertes, listées
+dans ``covered`` ; une obligation extraite mais non couverte
+(construction inconnue, effet non suivi) donne
+``unverifiable``, pas ``verified``.
 """
 from __future__ import annotations
 
@@ -35,7 +46,8 @@ CATEGORIES = (
     "ok", "unverifiable", "parse_error", "def_call_incoherent",
     "imposed_name_mismatch", "signature_mismatch",
     "state_init_mismatch", "typed_state_mismatch",
-    "protected_state_modified", "execution_error",
+    "protected_state_modified", "construct_missing",
+    "execution_error",
     "trace_silent", "trace_length", "trace_order",
     "trace_value",
 )
@@ -52,40 +64,81 @@ def _ast_facts(code):
     nodes = engine.UVIParser(engine.UVILexer()).parse_program(
         code.splitlines())
     facts = {"defs": {}, "calls": [], "writes": Counter(),
-             "write_sites": {}, "unknown": False}
+             "write_sites": {}, "unknown": False,
+             "constructs": [], "untracked": []}
+    # Inventaire explicite des effets suivis (Ylan 6426043899) :
+    # affectation, retour de CALL -> dest, saisie. Tout autre
+    # nœud à effet possible (TAB/STR/DRAW/routine/...) est
+    # hors sous-ensemble suivi : non vérifiable, pas un succès.
+    tracked = (engine.SignatureNode, engine.AssignNode,
+               engine.PrintNode, engine.IfNode, engine.WhileNode,
+               engine.ForNode, engine.DefNode, engine.CallNode,
+               engine.InputNode, engine.StopNode,
+               engine.SleepNode)
 
-    def visit(children, top_level, repeatable):
+    def add_write(var, expr, kind, top_level, repeatable):
+        if not var:
+            return
+        facts["writes"][var] += 1
+        facts["write_sites"].setdefault(var, []).append(
+            {"expr": expr, "kind": kind,
+             "top_level": top_level, "repeatable": repeatable})
+
+    def visit(children, top_level, repeatable, in_def=None):
         for node in children or []:
             if type(node).__name__ == "UnknownNode":
                 facts["unknown"] = True
             elif isinstance(node, engine.DefNode):
                 facts["defs"].setdefault(
                     node.name, list(node.params or []))
-                visit(node.body, False, True)
+                visit(node.body, False, True, node.name)
                 continue
             elif isinstance(node, engine.CallNode):
                 if node.name not in facts["calls"]:
                     facts["calls"].append(node.name)
+                # CALL f(...) -> dest écrit dest (Ylan 6426043899).
+                add_write(node.dest, "", "call_return",
+                          top_level, repeatable)
             elif isinstance(node, engine.AssignNode):
-                facts["writes"][node.var] += 1
-                facts["write_sites"].setdefault(node.var, []).append(
-                    {"expr": (node.expr or "").strip(),
-                     "top_level": top_level,
-                     "repeatable": repeatable})
-            elif isinstance(node, (engine.ForNode,
-                                   engine.WhileNode)):
-                visit(node.body, False, True)
+                add_write(node.var, (node.expr or "").strip(),
+                          "assign", top_level, repeatable)
+            elif isinstance(node, engine.InputNode):
+                add_write(node.var, "", "input",
+                          top_level, repeatable)
+            elif isinstance(node, engine.WhileNode):
+                facts["constructs"].append(("while", in_def))
+                visit(node.body, False, True, in_def)
+                continue
+            elif isinstance(node, engine.ForNode):
+                facts["constructs"].append(("for", in_def))
+                visit(node.body, False, True, in_def)
                 continue
             elif isinstance(node, engine.IfNode):
-                visit(node.then_block, False, repeatable)
-                visit(node.else_block, False, repeatable)
+                facts["constructs"].append(("if", in_def))
+                visit(node.then_block, False, repeatable, in_def)
+                visit(node.else_block, False, repeatable, in_def)
+                continue
+            elif not isinstance(node, tracked):
+                facts["untracked"].append(type(node).__name__)
+                for field in ("then_block", "else_block", "body",
+                              "nodes"):
+                    sub = getattr(node, field, None)
+                    if isinstance(sub, list):
+                        visit(sub, False, True, in_def)
                 continue
             for field in ("then_block", "else_block", "body"):
                 sub = getattr(node, field, None)
                 if isinstance(sub, list):
-                    visit(sub, False, repeatable)
+                    visit(sub, False, repeatable, in_def)
 
     visit(nodes, True, False)
+    # Construction comptée seulement si atteignable : hors
+    # fonction, ou dans une fonction effectivement appelée.
+    facts["constructs_present"] = {
+        kind for kind, in_def in facts["constructs"]
+        if in_def is None or in_def in facts["calls"]}
+    if facts["defs"] and facts["calls"]:
+        facts["constructs_present"].add("def_call")
     return facts
 
 
@@ -112,10 +165,11 @@ def _verdict(category, explanation, checks):
     status = ("verified" if category == "ok"
               else "unverifiable" if category == "unverifiable"
               else "gap")
+    covered = sorted(k for k, v in checks.items() if v is True)
     return {"ok": status == "verified", "status": status,
             "first_gap": category,
             "explanation": explanation, "checks": checks,
-            "rewritten": False}
+            "covered": covered, "rewritten": False}
 
 
 def verify_contract(prompt, code, expected_output=None):
@@ -180,7 +234,46 @@ def verify_contract(prompt, code, expected_output=None):
                 "Signature de %s : paramètres %s alors que la "
                 "consigne impose %s."
                 % (name, params, list(imposed["params"])), checks)
-    # 4. État protégé (avant l'initialisation :
+    # 4. Constructions exigées présentes dans l'AST : une bonne
+    # sortie sans la boucle/condition imposée n'est pas un
+    # succès (Ylan 6426043899). Construction extraite mais non
+    # couverte par le vérificateur : non vérifiable.
+    for label in contract["constructs"]:
+        if label.startswith("boucle WHILE"):
+            kind = "while"
+        elif label.startswith("répétition"):
+            kind = "for"
+        elif label.startswith("condition"):
+            kind = "if"
+        elif label.startswith("fonction DEF"):
+            kind = "def_call"
+        else:
+            kind = None
+        key = "construct:%s" % label
+        if kind is None:
+            checks[key] = "unverifiable"
+            unverifiable.append(
+                "construction exigée %r non couverte par le "
+                "vérificateur" % label)
+            continue
+        present = kind in facts["constructs_present"]
+        checks[key] = bool(present)
+        if not present:
+            return _verdict(
+                "construct_missing",
+                "Construction exigée absente de l'AST : %s, "
+                "même si la sortie semble bonne." % label,
+                checks)
+    # Effets hors sous-ensemble suivi : l'état (protégé ou
+    # initialisé) ne peut pas être certifié.
+    if facts["untracked"] and (contract["protected"]
+                                or contract["state"]):
+        checks["effects_tracked"] = "unverifiable"
+        unverifiable.append(
+            "effets non suivis (%s) : écritures possibles hors "
+            "inventaire, état non certifiable"
+            % ", ".join(sorted(set(facts["untracked"]))))
+    # 5. État protégé (avant l'initialisation :
     # une écriture protégée répétable est l'écart premier) : exactement une écriture AST, et non
     # répétable. Une unique affectation dans une boucle de
     # deux tours écrit deux fois à l'exécution : rejet
@@ -190,7 +283,9 @@ def verify_contract(prompt, code, expected_output=None):
         sites = facts["write_sites"].get(name, [])
         repeatable = any(w["repeatable"] for w in sites)
         ok = len(sites) == 1 and not repeatable
-        checks["protected:%s" % name] = bool(ok)
+        checks["protected:%s" % name] = (
+            "unverifiable" if ok and facts["untracked"]
+            else bool(ok))
         if not ok:
             why = ("écriture répétable (boucle ou fonction) : "
                    "plusieurs écritures à l'exécution possibles"
@@ -201,7 +296,7 @@ def verify_contract(prompt, code, expected_output=None):
                 "protected_state_modified",
                 "%s : %s ; modification même restaurée "
                 "interdite." % (name, why), checks)
-    # 5. Initialisations explicites : présence au niveau
+    # 6. Initialisations explicites : présence au niveau
     # supérieur, type et valeur exacts. Absente ou fausse =
     # écart ; non littérale = non vérifiable, jamais un succès.
     for state in contract["state"]:
@@ -242,8 +337,9 @@ def verify_contract(prompt, code, expected_output=None):
                 "%s initialisée à %s alors que la consigne "
                 "exige %s = %s."
                 % (name, expr, name, state["value"]), checks)
-        checks[key] = True
-    # 6. Exécution VM, seulement après le statique.
+        checks[key] = ("unverifiable" if facts["untracked"]
+                       else True)
+    # 7. Exécution VM, seulement après le statique.
     from shion_data.synthetic import verify_code
     probe = verify_code(
         code, expected_output if expected_output is not None
@@ -255,7 +351,7 @@ def verify_contract(prompt, code, expected_output=None):
             "execution_error",
             "Échec d'exécution : %s" % probe.get("error", ""),
             checks)
-    # 7. Trace : sans attendue, non vérifiable — jamais
+    # 8. Trace : sans attendue, non vérifiable — jamais
     # « Contrat respecté » sur une trace quelconque.
     if expected_output is None:
         checks["trace"] = "unverifiable"
@@ -285,7 +381,11 @@ def verify_contract(prompt, code, expected_output=None):
             "unverifiable",
             "Aucun écart constaté, mais non vérifiable : %s."
             % " ; ".join(unverifiable), checks)
-    return _verdict("ok", "Contrat vérifié, aucun écart.", checks)
+    return _verdict(
+        "ok",
+        "Obligations couvertes vérifiées, aucun écart : %s."
+        % ", ".join(sorted(k for k, v in checks.items()
+                           if v is True)), checks)
 
 
 def replay_saved_outputs(rows):

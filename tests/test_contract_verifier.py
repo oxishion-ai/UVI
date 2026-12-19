@@ -183,3 +183,64 @@ def test_verified_status_only_when_trace_checked():
     code = (HEADER + "stock = 42\n! stock\n")
     verdict = verify_contract(PROMPT_STOCK, code, ["42"])
     assert verdict["status"] == "verified" and verdict["ok"]
+
+
+# --- Régressions Ylan 6426043899 : deux faux positifs ---
+
+PROMPT_PROTECTED_STOCK = (
+    "État fourni : `stock` vaut 42 et ne doit pas changer. "
+    "Affiche `stock`.")
+
+
+def test_call_return_writing_protected_state_is_gap():
+    code = (HEADER + "stock = 42\nDEF F(n) ->\n"
+            "    _retour = n + 1\nCALL F(1) -> stock\n"
+            "! stock\n")
+    verdict = verify_contract(PROMPT_PROTECTED_STOCK, code,
+                              ["2"])
+    assert verdict["first_gap"] == "protected_state_modified"
+    assert verdict["status"] == "gap" and not verdict["ok"]
+
+
+def test_untracked_effect_makes_protected_unverifiable():
+    code = (HEADER + 'stock = 42\nSTR.LEN "a" -> stock\n'
+            "! 42\n")
+    verdict = verify_contract(PROMPT_PROTECTED_STOCK, code,
+                              ["42"])
+    assert verdict["status"] == "unverifiable"
+    assert not verdict["ok"]
+    assert "effects_tracked" not in verdict["covered"]
+
+
+def test_imposed_while_absent_despite_good_output():
+    prompt = "Affiche 42 avec une boucle WHILE (`%%`)."
+    verdict = verify_contract(prompt, HEADER + "! 42\n",
+                              ["42"])
+    assert verdict["first_gap"] == "construct_missing"
+    assert verdict["status"] == "gap" and not verdict["ok"]
+
+
+def test_imposed_while_present_verified():
+    prompt = "Affiche 42 avec une boucle WHILE (`%%`)."
+    code = (HEADER + "i = 0\n%% i < 1 ->\n"
+            "    i = i + 1\n! 42\n")
+    verdict = verify_contract(prompt, code, ["42"])
+    assert verdict["status"] == "verified" and verdict["ok"]
+    assert any(k.startswith("construct:")
+               for k in verdict["covered"])
+
+
+def test_imposed_condition_absent_is_gap():
+    prompt = "Affiche 42 avec une condition (~)."
+    verdict = verify_contract(prompt, HEADER + "! 42\n",
+                              ["42"])
+    assert verdict["first_gap"] == "construct_missing"
+
+
+def test_while_only_in_uncalled_function_is_gap():
+    prompt = "Affiche 42 avec une boucle WHILE (`%%`)."
+    code = (HEADER + "DEF F() ->\n    i = 0\n"
+            "    %% i < 1 ->\n        i = i + 1\n"
+            "    _retour = i\n! 42\n")
+    verdict = verify_contract(prompt, code, ["42"])
+    assert verdict["first_gap"] == "construct_missing"
