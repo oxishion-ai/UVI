@@ -40,3 +40,42 @@ def test_panel_long_composed_no_frozen_families():
     assert sum(1 for r in records
                if r["imposed_name_applicable"]) >= 10
     assert len({r["contrast_group"] for r in records}) == 90
+
+
+def test_threshold_equality_negative_control():
+    """Ylan 6424351794 : > au lieu de >= doit échouer à l'égalité."""
+    from shion_data.synthetic import verify_code
+    records, _ = _panel()
+    diag = [r for r in records
+            if r["category"] == "diagnostic_repair_long"]
+    assert len(diag) == 15
+    for record in diag:
+        code = record["messages"][2]["content"].split(
+            "```uvi\n")[1].split("```")[0]
+        assert ">=" in code
+        wrong = code.replace(">=", ">")
+        assert not verify_code(
+            wrong, record["expected_output"])["output_match"]
+
+
+def test_protected_state_mutate_restore_negative_control():
+    """Mutation suivie de restauration : trace juste, écriture refusée."""
+    from shion_data.dev_panel import protected_state_preserved
+    from shion_data.synthetic import verify_code
+    records, _ = _panel()
+    state = [r for r in records if r["protected_vars"]]
+    assert len(state) == 30
+    for record in state:
+        code = record["messages"][2]["content"].split(
+            "```uvi\n")[1].split("```")[0]
+        var = record["protected_vars"][0]
+        assert protected_state_preserved(code, [var])
+        lines = code.rstrip("\n").split("\n")
+        mutated = "\n".join(
+            lines[:-1] + ["%s = %s + 1" % (var, var),
+                          "%s = %s - 1" % (var, var),
+                          lines[-1]]) + "\n"
+        # la trace reste correcte : seul le contrôle d'écriture refuse
+        assert verify_code(
+            mutated, record["expected_output"])["output_match"]
+        assert not protected_state_preserved(mutated, [var])

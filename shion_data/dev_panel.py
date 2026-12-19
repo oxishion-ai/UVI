@@ -82,7 +82,7 @@ def _gen(category, rng):
     elif category == "composed_def_named":
         seuil, k = rng.randint(5, 30), rng.randint(2, 5)
         fn = rng.choice(_FN) + rng.choice(_FN2)
-        a1 = seuil + rng.randint(1, 10)
+        a1 = seuil  # frontière: >= vs > départagés
         a2 = seuil - rng.randint(1, 4)
         code = _prog(
             f"DEF {fn}(n) ->\n    ~ n >= {seuil} ->\n"
@@ -116,7 +116,7 @@ def _gen(category, rng):
                 f"ligne pour prouver que l'état est conservé.")
     elif category == "diagnostic_repair_long":
         seuil = rng.randint(10, 80)
-        value = seuil + rng.choice([-1, 1]) * rng.randint(1, 15)
+        value = seuil  # égalité: > donne la mauvaise branche
         oui, non = rng.choice(_LABELS)
         buggy = (f"{var} = {value}\n~ {var} > {seuil} ->\n"
                  f"    ! \"{non} : {{{var}}}\"\n|| ->\n"
@@ -200,7 +200,11 @@ def generate_panel(per_category: int = PER_CATEGORY,
                 stats["verification_rejects"] += 1
                 continue
             seen_p.add(p); seen_c.add(c); seen_g.add(group)
+            protected = {"composed_state_loop": ["reserve_initiale"],
+                         "state_trace_order": ["temoin"]}.get(
+                             category, [])
             records.append({
+                "protected_vars": protected,
                 "id": "v10dev-%s-%04d" % (category, made),
                 "category": category,
                 "generator_family": "dev-v10/%s" % category,
@@ -238,5 +242,43 @@ def panel_manifest(records) -> Dict:
             "prompt_sha256": r["prompt_sha256"],
             "code_sha256": r["code_sha256"],
             "structural_applicable": r["structural_applicable"],
-            "imposed_name_applicable": r["imposed_name_applicable"]}
+            "imposed_name_applicable": r["imposed_name_applicable"],
+            "protected_vars": r.get("protected_vars", [])}
             for r in records]}
+
+
+def protected_state_preserved(code, protected_vars):
+    """Aucune écriture après l'affectation initiale, même restaurée.
+
+    La trace finale ne prouve pas l'absence d'écriture (mutation
+    suivie de restauration, contrôle négatif Ylan 6424351794) :
+    on compte les AssignNode sur chaque variable protégée dans
+    tout l'AST, blocs imbriqués compris. Exactement une écriture
+    (l'initiale fournie) est exigée ; zéro (littéral affiché) ou
+    deux et plus (mutation, même restaurée) refusent.
+    """
+    if not protected_vars:
+        return True
+    try:
+        import uvi_engine as engine
+        nodes = engine.UVIParser(engine.UVILexer()).parse_program(
+            code.splitlines())
+    except Exception:
+        return False
+    counts = {name: 0 for name in protected_vars}
+    unknown = []
+
+    def visit(children):
+        for node in children or []:
+            if type(node).__name__ == "UnknownNode":
+                unknown.append(node)
+            if type(node).__name__ == "AssignNode" and \
+                    getattr(node, "var", None) in counts:
+                counts[node.var] += 1
+            for field in ("then_block", "else_block", "body"):
+                sub = getattr(node, field, None)
+                if isinstance(sub, list):
+                    visit(sub)
+
+    visit(nodes)
+    return not unknown and all(v == 1 for v in counts.values())

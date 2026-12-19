@@ -44,7 +44,8 @@ def measure(checkpoint):
                                      checkpoint_identity,
                                      manifest_sha256)
     from shion_data.dev_panel import (REQUIRED, generate_panel,
-                                      panel_manifest)
+                                      panel_manifest,
+                                      protected_state_preserved)
     from shion_data.eval_guardrails import (
         load_pinned_eval_filter, resolve_eval_filter_source)
     from shion_data.synthetic import verify_code
@@ -87,9 +88,14 @@ def measure(checkpoint):
         rows.append({
             "id": record["id"], "category": record["category"],
             "parse": bool(check["parse"]), "run": bool(check["run"]),
+            "protected_state_preserved": bool(
+                protected_state_preserved(
+                    code, record.get("protected_vars", []))),
             "vm_faithful_dev": bool(
                 check["parse"] and check["run"]
-                and check["vm_agree"] and check["output_match"]),
+                and check["vm_agree"] and check["output_match"]
+                and protected_state_preserved(
+                    code, record.get("protected_vars", []))),
             "structural_compliance": bool(structural),
             "imposed_name_compliance": imposed,
             "response": text})
