@@ -95,3 +95,26 @@ Lecture : ce comparatif dit seulement si une base code externe
 quantifiée, avec le contexte UVI déclaré, dépasse la baseline
 Micro v5 sur ce lot ciblé. Il ne valide ni une intégration, ni
 un entraînement, ni une ouverture du banc figé, ni une fusion.
+
+## Lanceur prouvé à blanc (Ylan 6426116848)
+
+`shion_data/qwen_micro_comparison_evaluator.py` prouve le chemin
+24 Micro + 24 Qwen au backend factice, même ordre de cas,
+réglages par backend transmis et uniformes, aucun réessai
+(une exception backend compte comme échec du cas). Le mode réel
+refuse fail-closed tant que l'amendement n'est pas relu :
+artefact Qwen épinglé par SHA-256 (Ylan a retrouvé le GGUF
+officiel Q4_K_M, 4 683 073 536 octets, même empreinte que
+l'essai historique ; aucun téléchargement fait ici), version
+llama.cpp, RAM disponible ≥ 6,0 Gio au prévol.
+
+Contrôles séparés dans le scoring, testés hors exemples :
+nom imposé défini+appelé, signature exacte (paramètres et
+ordre, une seule définition), structure AST de la famille, et
+appel supplémentaire avec des arguments absents des appels
+affichés, sur la fonction réellement définie. La fidélité VM
+dev inclut cet appel : une trace nominale mémorisée échoue.
+Références 24/24 sur tous les contrôles ; fonction cohérente
+renommée, paramètre renommé, structure absente à logique
+correcte et sorties nominales mémorisées échouent chacun au
+contrôle visé, sans masquer les autres.
