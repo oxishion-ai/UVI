@@ -72,13 +72,16 @@ def main(argv=None) -> int:
             "\n".join(sorted(r["prompt_sha256"]
                               for r in dev)).encode()).hexdigest(),
         "dev_seed": DEV_SEED, "generation_seed": 1234,
+        # Bundle d'inférence complet (revue Ylan 6422974184) :
+        # tous les fichiers du checkpoint, poids quantifiés
+        # compris, pas seulement meta/BPE.
         "inference_files_sha256": {
-            name: hashlib.sha256(open(
-                os.path.join(args.checkpoint, name),
-                "rb").read()).hexdigest()
-            for name in ("meta.json", "bpe_merges.json")
-            if os.path.isfile(os.path.join(
-                args.checkpoint, name))}}
+            os.path.relpath(os.path.join(dirpath, name),
+                            args.checkpoint):
+            hashlib.sha256(open(os.path.join(dirpath, name),
+                                "rb").read()).hexdigest()
+            for dirpath, _dirs, files in os.walk(args.checkpoint)
+            for name in sorted(files)}}
     out = {"checkpoint": args.checkpoint, "binding": binding,
            "dev_stats": stats, "dev_n": len(dev), "results": {}}
     for label, cfg in settings.items():

@@ -258,12 +258,20 @@ def preflight(args) -> dict:
             "en phase : remesurer sur l'état de départ")
     # Empreintes des fichiers réellement chargés pour l'inférence.
     inference = binding.get("inference_files_sha256") or {}
-    if set(inference) != {"meta.json", "bpe_merges.json"}:
+    ckpt_dir = baseline.get("checkpoint") or ""
+    current = {
+        os.path.relpath(os.path.join(dirpath, name), ckpt_dir)
+        for dirpath, _dirs, files in os.walk(ckpt_dir)
+        for name in files}
+    if not inference or set(inference) != current or \
+            "meta.json" not in inference or \
+            "bpe_merges.json" not in inference:
         raise ValueError(
-            "baseline sans empreintes meta/BPE du checkpoint")
+            "baseline : bundle d'inférence incomplet ou différent "
+            "(poids quantifiés compris)")
     for name, sha in inference.items():
-        path = os.path.join(baseline.get("checkpoint") or "", name)
-        if not os.path.isfile(path) or _sha256_file(path) != sha:
+        path = os.path.join(ckpt_dir, name)
+        if _sha256_file(path) != sha:
             raise ValueError(
                 "baseline : fichier d'inférence %s différent" % name)
     from shion_data.synthetic_v8_diversity import DEV_SEED
@@ -273,9 +281,11 @@ def preflight(args) -> dict:
         raise ValueError("baseline : dev_n/graines inattendus")
     expected_settings = {
         "v5_reference_T0.2": {"temperature": 0.2, "top_p": 0.9,
-                              "repetition_penalty": 1.0},
+                              "repetition_penalty": 1.0,
+                              "max_new_tokens": 160},
         "greedy": {"temperature": 0.0, "top_p": 0.9,
-                   "repetition_penalty": 1.0}}
+                   "repetition_penalty": 1.0,
+                   "max_new_tokens": 160}}
     for label, expected in expected_settings.items():
         row = results.get(label) or {}
         settings = row.get("settings") or {}
@@ -290,15 +300,21 @@ def preflight(args) -> dict:
         + binding["checkpoint_state_sha256"].encode()
         + dev_hash.encode()).hexdigest()
     if args.resume_mode == "exact":
-        manifest_path = os.path.join(args.out, "v8_manifest.json")
-        if os.path.isfile(manifest_path):
-            with open(manifest_path, encoding="utf-8") as handle:
-                prior = json.load(handle)
-            if prior.get("baseline_fingerprint") not in (
-                    None, baseline_fingerprint):
-                raise ValueError(
-                    "exact : empreinte baseline/origine différente "
-                    "du manifeste de la phase")
+        # Manifeste original adjacent à l'état repris, exigé même
+        # si --out change (revue Ylan 6422974184).
+        manifest_path = os.path.join(
+            os.path.dirname(os.path.abspath(args.resume)),
+            "v8_manifest.json")
+        if not os.path.isfile(manifest_path):
+            raise ValueError(
+                "exact : manifeste original absent à côté de "
+                "l'état repris (%s)" % manifest_path)
+        with open(manifest_path, encoding="utf-8") as handle:
+            prior = json.load(handle)
+        if prior.get("baseline_fingerprint") != baseline_fingerprint:
+            raise ValueError(
+                "exact : empreinte baseline/origine différente "
+                "du manifeste original")
     guard = dev60 + dev120
     records, stats = generate_dataset(
         args.count, eval_prompt_hashes=prompt_hashes,
