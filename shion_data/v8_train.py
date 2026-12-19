@@ -155,6 +155,148 @@ def exact_remainder(state_path: str) -> int:
     return remainder
 
 
+EXPECTED_BASELINE_SETTINGS = {
+    "v5_reference_T0.2": {
+        "temperature": 0.2, "top_p": 0.9,
+        "repetition_penalty": 1.0, "frequency_penalty": 0.0,
+        "no_repeat_ngram_size": 0, "max_new_tokens": 160},
+    "greedy": {
+        "temperature": 0.0, "top_p": 0.9,
+        "repetition_penalty": 1.0, "frequency_penalty": 0.0,
+        "no_repeat_ngram_size": 0, "max_new_tokens": 160},
+}
+
+
+def validate_bound_baseline(baseline, baseline_path, dev_records,
+                            resume_path, resume_mode,
+                            manifest_path, expected_dev_seed):
+    """Baseline dev liée au checkpoint d'origine (Ylan 6422957154).
+
+    Contre-exemple fermé : une baseline liée à un autre état que
+    ``--resume`` (ou avec ``n=1``/réglages absurdes) était acceptée.
+    Vérifie 60 vrais cas, réglages/graines exacts, compteurs
+    cohérents avec les lignes, empreintes des fichiers réellement
+    chargés pour l'inférence ; en ``phase`` le SHA d'état et les
+    fichiers d'inférence doivent désigner ``--resume`` ; en
+    ``exact`` l'empreinte de baseline et d'état d'origine
+    conservées au manifeste sont contrôlées, jamais le checkpoint
+    courant. Aucune écriture : lève avant toute réécriture.
+    Retourne le résumé de liaison à conserver au manifeste.
+    """
+    from shion_data.v8_dev_measure import inference_files_digest
+
+    results = baseline.get("results") or {}
+    if baseline.get("dev_n") != 60 or len(dev_records) != 60:
+        raise ValueError(
+            "baseline dev : 60 cas attendus (dev_n=%r, régénérés "
+            "%d) : remesurer" % (baseline.get("dev_n"),
+                                 len(dev_records)))
+    dev_ids = {r["id"] for r in dev_records}
+    for label, expected in EXPECTED_BASELINE_SETTINGS.items():
+        row = results.get(label) or {}
+        if row.get("settings") != expected:
+            raise ValueError(
+                "baseline sans les réglages attendus (%s : %r) : "
+                "remesurer" % (label, row.get("settings")))
+        rows = row.get("rows") or []
+        if row.get("n") != 60 or len(rows) != 60 or \
+                {r.get("id") for r in rows} != dev_ids:
+            raise ValueError(
+                "baseline %s : 60 lignes aux IDs du dev régénéré "
+                "attendues (n=%r, lignes %d) : remesurer"
+                % (label, row.get("n"), len(rows)))
+        counters = {
+            "parse": sum(bool(r.get("parse")) for r in rows),
+            "run": sum(bool(r.get("run")) for r in rows),
+            "exact_trace": sum(bool(r.get("output_match"))
+                               for r in rows),
+            "vm_faithful_dev": sum(bool(r.get("vm_faithful_dev"))
+                                   for r in rows),
+            "structural_compliance": sum(
+                bool(r.get("structural_compliance"))
+                for r in rows),
+            "imposed_name_compliance": sum(
+                1 for r in rows if r.get("imposed_name_compliance")),
+            "imposed_name_n": sum(
+                1 for r in rows
+                if r.get("imposed_name_compliance") is not None)}
+        if counters["imposed_name_n"] == 0:
+            raise ValueError(
+                "baseline %s sans cas à nom imposé mesuré : "
+                "remesurer avec v8_dev_measure à jour" % label)
+        for key, value in counters.items():
+            if row.get(key) != value:
+                raise ValueError(
+                    "baseline %s : compteur %s=%r != lignes %d : "
+                    "remesurer" % (label, key, row.get(key), value))
+    binding = baseline.get("binding") or {}
+    if binding.get("dev_seed") != expected_dev_seed or \
+            binding.get("generation_seed") != 1234:
+        raise ValueError(
+            "baseline : graines dev/génération inattendues "
+            "(%r/%r) : remesurer" % (binding.get("dev_seed"),
+                                     binding.get("generation_seed")))
+    dev_hash = hashlib.sha256("\n".join(sorted(
+        r["prompt_sha256"] for r in dev_records)).encode()).hexdigest()
+    if binding.get("dev_prompt_hashes_sha256") != dev_hash:
+        raise ValueError(
+            "baseline non liée aux tâches dev régénérées "
+            "(empreintes absentes ou différentes) : remesurer")
+    state_sha = binding.get("checkpoint_state_sha256")
+    inference = binding.get("inference_files") or {}
+    core = binding.get("inference_files_sha256") or {}
+    if not state_sha or not inference or \
+            binding.get("inference_files_digest") != \
+            inference_files_digest(inference) or \
+            any(inference.get(name) != digest
+                for name, digest in core.items()):
+        raise ValueError(
+            "baseline sans empreintes des fichiers d'inférence "
+            "cohérentes : remesurer avec v8_dev_measure à jour")
+    summary = {
+        "baseline_file_sha256": _sha256_file(baseline_path),
+        "checkpoint_state_sha256": state_sha,
+        "inference_files_sha256":
+            binding["inference_files_digest"],
+        "dev_prompt_hashes_sha256": dev_hash,
+        "origin_state_sha256": state_sha}
+    if resume_mode == "phase":
+        if _sha256_file(resume_path) != state_sha:
+            raise ValueError(
+                "baseline liée à un autre état que --resume "
+                "(phase) : remesurer sur le checkpoint de départ")
+        origin_dir = os.path.dirname(os.path.abspath(resume_path))
+        for rel, digest in sorted(inference.items()):
+            path = os.path.join(origin_dir, rel)
+            if not os.path.isfile(path) or \
+                    _sha256_file(path) != digest:
+                raise ValueError(
+                    "baseline : fichier d'inférence %s différent "
+                    "du répertoire de --resume : remesurer" % rel)
+    elif resume_mode == "exact":
+        if not os.path.isfile(manifest_path):
+            raise ValueError(
+                "reprise exact sans manifeste d'origine (%s) : "
+                "empreinte de baseline invérifiable, refus"
+                % manifest_path)
+        with open(manifest_path, encoding="utf-8") as handle:
+            stored = (json.load(handle).get("baseline_binding")
+                      or {})
+        for key in ("baseline_file_sha256",
+                    "checkpoint_state_sha256",
+                    "inference_files_sha256",
+                    "dev_prompt_hashes_sha256",
+                    "origin_state_sha256"):
+            if stored.get(key) != summary[key]:
+                raise ValueError(
+                    "reprise exact : %s du manifeste (%r) != "
+                    "baseline fournie (%r), refus avant réécriture"
+                    % (key, stored.get(key), summary[key]))
+    else:
+        raise ValueError("resume_mode doit être phase ou exact")
+    return summary
+
+
 def group_split(records, val_fraction=0.1, seed=0):
     """Découpage train/val par groupe entier (jamais par index)."""
     groups = {}
@@ -231,74 +373,10 @@ def preflight(args) -> dict:
         120, seed=DEV_SEED, dev=True,
         eval_prompt_hashes=prompt_hashes,
         eval_output_hashes=output_hashes)
-    binding = baseline.get("binding") or {}
-    dev_hash = __import__("hashlib").sha256(
-        "\n".join(sorted(r["prompt_sha256"]
-                          for r in dev60)).encode()).hexdigest()
-    if binding.get("dev_prompt_hashes_sha256") != dev_hash:
-        raise ValueError(
-            "baseline non liée aux tâches dev régénérées "
-            "(empreintes absentes ou différentes) : remesurer")
-    ckpt_state = os.path.join(
-        baseline.get("checkpoint") or "", "training_state.npz")
-    if not binding.get("checkpoint_state_sha256") or \
-            not os.path.isfile(ckpt_state) or \
-            _sha256_file(ckpt_state) != \
-            binding["checkpoint_state_sha256"]:
-        raise ValueError(
-            "baseline non liée au checkpoint v5 mesuré "
-            "(SHA état absent ou différent) : remesurer")
-    # Revue Ylan 6422957154 : en phase, la baseline doit désigner
-    # l'état de départ --resume lui-même, pas un autre checkpoint.
-    if args.resume_mode == "phase" and \
-            _sha256_file(args.resume) != \
-            binding["checkpoint_state_sha256"]:
-        raise ValueError(
-            "baseline liée à un autre checkpoint que --resume "
-            "en phase : remesurer sur l'état de départ")
-    # Empreintes des fichiers réellement chargés pour l'inférence.
-    inference = binding.get("inference_files_sha256") or {}
-    if set(inference) != {"meta.json", "bpe_merges.json"}:
-        raise ValueError(
-            "baseline sans empreintes meta/BPE du checkpoint")
-    for name, sha in inference.items():
-        path = os.path.join(baseline.get("checkpoint") or "", name)
-        if not os.path.isfile(path) or _sha256_file(path) != sha:
-            raise ValueError(
-                "baseline : fichier d'inférence %s différent" % name)
-    from shion_data.synthetic_v8_diversity import DEV_SEED
-    if baseline.get("dev_n") != 60 or \
-            binding.get("dev_seed") != DEV_SEED or \
-            binding.get("generation_seed") != 1234:
-        raise ValueError("baseline : dev_n/graines inattendus")
-    expected_settings = {
-        "v5_reference_T0.2": {"temperature": 0.2, "top_p": 0.9,
-                              "repetition_penalty": 1.0},
-        "greedy": {"temperature": 0.0, "top_p": 0.9,
-                   "repetition_penalty": 1.0}}
-    for label, expected in expected_settings.items():
-        row = results.get(label) or {}
-        settings = row.get("settings") or {}
-        if row.get("n") != 60 or any(
-                settings.get(k) != v for k, v in expected.items()):
-            raise ValueError(
-                "baseline : n/réglages inattendus (%s)" % label)
-    # En exact, on ne compare pas au checkpoint courant (interrompu)
-    # mais on conserve/contrôle l'empreinte baseline + origine.
-    baseline_fingerprint = __import__("hashlib").sha256(
-        open(args.dev_baseline, "rb").read()
-        + binding["checkpoint_state_sha256"].encode()
-        + dev_hash.encode()).hexdigest()
-    if args.resume_mode == "exact":
-        manifest_path = os.path.join(args.out, "v8_manifest.json")
-        if os.path.isfile(manifest_path):
-            with open(manifest_path, encoding="utf-8") as handle:
-                prior = json.load(handle)
-            if prior.get("baseline_fingerprint") not in (
-                    None, baseline_fingerprint):
-                raise ValueError(
-                    "exact : empreinte baseline/origine différente "
-                    "du manifeste de la phase")
+    baseline_binding = validate_bound_baseline(
+        baseline, args.dev_baseline, dev60, args.resume,
+        args.resume_mode,
+        os.path.join(args.out, "v8_manifest.json"), DEV_SEED)
     guard = dev60 + dev120
     records, stats = generate_dataset(
         args.count, eval_prompt_hashes=prompt_hashes,
@@ -338,7 +416,14 @@ def preflight(args) -> dict:
             "separation_dev60": separation,
             "separation_dev120": separation120,
             "merges_sha256": merges_sha,
-            "baseline_fingerprint": baseline_fingerprint,
+            "baseline_binding": baseline_binding,
+            "baseline_fingerprint": hashlib.sha256(
+                open(args.dev_baseline, "rb").read()
+                + baseline_binding[
+                    "checkpoint_state_sha256"].encode()
+                + baseline_binding[
+                    "dev_prompt_hashes_sha256"].encode()
+            ).hexdigest(),
             "baseline": {k: {x: v[x] for x in
                              ("parse", "run", "exact_trace",
                               "vm_faithful_dev",
@@ -393,6 +478,7 @@ def main(argv=None) -> int:
                 "separation_dev60": checked["separation_dev60"],
                 "separation_dev120": checked["separation_dev120"],
                 "dev_baseline_v5": checked["baseline"],
+                "baseline_binding": checked["baseline_binding"],
                 "baseline_fingerprint":
                     checked["baseline_fingerprint"],
                 "merges_sha256": checked["merges_sha256"],

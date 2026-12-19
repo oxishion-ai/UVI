@@ -28,6 +28,8 @@ def main(argv=None) -> int:
     parser.add_argument("--eval-answers", default=os.path.expanduser(
         "~/workspace/repos/UVI-eval-v7-answers-private.jsonl"))
     parser.add_argument("--out", required=True)
+    parser.add_argument("--label", default="v8",
+                        help="étiquette du lot (protocole/affichage)")
     args = parser.parse_args(argv)
     checkpoint_dir = os.path.expanduser(args.checkpoint_dir)
     harness_dir = os.path.expanduser(args.harness_dir)
@@ -86,13 +88,14 @@ def main(argv=None) -> int:
                        "raw": raw, "system": system,
                        "raw_response": repair.raw_response,
                        "system_response": repair.system_response})
-        print("V8-FROZEN %s parse=%s run=%s vm_faithful=%s "
-              "structural=%s" % (task_id, raw.get("parse"),
-                                 raw.get("run"),
-                                 raw.get("vm_faithful"),
-                                 raw.get("structural_compliance")),
+        print("%s-FROZEN %s parse=%s run=%s vm_faithful=%s "
+              "structural=%s"
+              % (args.label.upper(), task_id, raw.get("parse"),
+                 raw.get("run"), raw.get("vm_faithful"),
+                 raw.get("structural_compliance")),
               flush=True)
-    out = {"protocol": "v8 dev progressed; frozen 40 historical "
+    out = {"protocol": "%s dev progressed; frozen 40 historical "
+                       % args.label +
                        "IDs, corrected harness 1f7957a, T=0.2 "
                        "reference decoding, raw/repair separate",
            "bench_corrected_commit": BENCH_CORRECTED_COMMIT,
@@ -111,8 +114,8 @@ def main(argv=None) -> int:
     with open(os.path.expanduser(args.out), "w",
               encoding="utf-8") as handle:
         json.dump(out, handle, ensure_ascii=False, indent=2)
-    print("V8 frozen raw:", out["raw"], flush=True)
-    print("V8 frozen system:", out["system"], flush=True)
+    print(args.label, "frozen raw:", out["raw"], flush=True)
+    print(args.label, "frozen system:", out["system"], flush=True)
     return 0
 
 
