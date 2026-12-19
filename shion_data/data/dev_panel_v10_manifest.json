@@ -1,0 +1,751 @@
+{
+  "manifest": {
+    "panel_version": "dev-panel-v10-2026-12-19",
+    "sampling_plan": {
+      "seed": 20261227,
+      "per_category": 15,
+      "categories": [
+        "composed_state_loop",
+        "composed_def_named",
+        "state_trace_order",
+        "diagnostic_repair_long",
+        "composed_nested_label",
+        "def_loop_named"
+      ],
+      "families": [
+        "dev-v10/composed_state_loop",
+        "dev-v10/composed_def_named",
+        "dev-v10/state_trace_order",
+        "dev-v10/diagnostic_repair_long",
+        "dev-v10/composed_nested_label",
+        "dev-v10/def_loop_named"
+      ],
+      "decoding": "pinned T=0.2/top_p=0.9/rep=1 seed 1234",
+      "never_trained": true,
+      "frozen_families_excluded": true
+    },
+    "cases": [
+      {
+        "id": "v10dev-composed_state_loop-0000",
+        "family": "dev-v10/composed_state_loop",
+        "prompt_sha256": "f6bb40ceb572cf66367ea05d9531b1cdf75f32dbb8929c7d30a1d09409e31336",
+        "code_sha256": "0d30a2375789b945e9a829834241caaf6a11ce3d5ac2604945e5f220f6d9de7b",
+        "structural_applicable": true,
+        "imposed_name_applicable": false
+      },
+      {
+        "id": "v10dev-composed_state_loop-0001",
+        "family": "dev-v10/composed_state_loop",
+        "prompt_sha256": "2bd2a2eae0ae46a6214fa28e8aef0f8338d1757a244ecbbe61732f500b1c87e1",
+        "code_sha256": "22a9e5ca706414cfaff1c51d3a9154a03b35469c5e73ae8acb9b0a249a2aa710",
+        "structural_applicable": true,
+        "imposed_name_applicable": false
+      },
+      {
+        "id": "v10dev-composed_state_loop-0002",
+        "family": "dev-v10/composed_state_loop",
+        "prompt_sha256": "954dab196f0ec801d2af4ba7e63b991bfa32f3ef5ea633dfae33f057ab0f6c70",
+        "code_sha256": "2c9dfa272a649aa04c91d10e02218c9506baf625537e198ec5d2c6f1d12d1615",
+        "structural_applicable": true,
+        "imposed_name_applicable": false
+      },
+      {
+        "id": "v10dev-composed_state_loop-0003",
+        "family": "dev-v10/composed_state_loop",
+        "prompt_sha256": "9f60261a05ccec5b7310e26be2089e6808447bdcad9f4244da2691500110b7bc",
+        "code_sha256": "3f31374fc47d2f6d7e101a29ac6d0e3b1bc308f5af16683a76792b2adf278e41",
+        "structural_applicable": true,
+        "imposed_name_applicable": false
+      },
+      {
+        "id": "v10dev-composed_state_loop-0004",
+        "family": "dev-v10/composed_state_loop",
+        "prompt_sha256": "e8815702ab82360e2dbc4e344f6a58dff8eb98bd3191a25025d9ccc3a3269f25",
+        "code_sha256": "b62d772a5f546de5bb18be3305c913d4683de90bba148adbb4bcec2c2f7ca0c2",
+        "structural_applicable": true,
+        "imposed_name_applicable": false
+      },
+      {
+        "id": "v10dev-composed_state_loop-0005",
+        "family": "dev-v10/composed_state_loop",
+        "prompt_sha256": "206a6e323ac53cea5ba2a1f8bb9e45facb3b3b8c5688a45dd1d6740fe0ec1f67",
+        "code_sha256": "7db1b2dc21d3d222eb7ef153e45e0933b14abc7617c4cb08d649e96514990239",
+        "structural_applicable": true,
+        "imposed_name_applicable": false
+      },
+      {
+        "id": "v10dev-composed_state_loop-0006",
+        "family": "dev-v10/composed_state_loop",
+        "prompt_sha256": "204f153e207ed8c4ee27e3a1768957f8748ea62ee8d935223a4394f1be2bf57b",
+        "code_sha256": "0554f4f12149f2c497611ada728e6812b31a45a8a5497f49a76a07c1465b41d8",
+        "structural_applicable": true,
+        "imposed_name_applicable": false
+      },
+      {
+        "id": "v10dev-composed_state_loop-0007",
+        "family": "dev-v10/composed_state_loop",
+        "prompt_sha256": "177a15829a632003814eaaa951ca673b5e0639657036b0d1b7ebd578c93f8095",
+        "code_sha256": "9693baa11a60bdaa7282869844a68534282ddcd7bf4a1ca3a91e2eaf15936f70",
+        "structural_applicable": true,
+        "imposed_name_applicable": false
+      },
+      {
+        "id": "v10dev-composed_state_loop-0008",
+        "family": "dev-v10/composed_state_loop",
+        "prompt_sha256": "59334802a6d7e595f344e46d75381ea6e8251007f10ab34c283e4d9a06f6da79",
+        "code_sha256": "856751629ff0276e2737c61ebf7f2362083e1ab327a08b0811c117c8e2e84a22",
+        "structural_applicable": true,
+        "imposed_name_applicable": false
+      },
+      {
+        "id": "v10dev-composed_state_loop-0009",
+        "family": "dev-v10/composed_state_loop",
+        "prompt_sha256": "bfc6fd9a02090bf62247a7679676d2f0ddcf95181db02e7e62379f7382a1231f",
+        "code_sha256": "a33ff24ae76d74354f7efef8eec5e2bc633cf00ace8d7ddcaaf8c9fa85975908",
+        "structural_applicable": true,
+        "imposed_name_applicable": false
+      },
+      {
+        "id": "v10dev-composed_state_loop-0010",
+        "family": "dev-v10/composed_state_loop",
+        "prompt_sha256": "ec472dd2dffdfcbf009d2cdf569579f6286d93cbbb48d036555ab97ffb77b82e",
+        "code_sha256": "e77fd2ea4ad34a8ffa5218d178d5cab2b2546f6634994acbfd8d8559677cd35c",
+        "structural_applicable": true,
+        "imposed_name_applicable": false
+      },
+      {
+        "id": "v10dev-composed_state_loop-0011",
+        "family": "dev-v10/composed_state_loop",
+        "prompt_sha256": "35e2955a21fc0103d0298a1b74c6a87d0806f252e87821d8486726fb908d4100",
+        "code_sha256": "27bc13eb8effaf9425c63643426f8e2a636776b4f0eac19b120f727559304fc5",
+        "structural_applicable": true,
+        "imposed_name_applicable": false
+      },
+      {
+        "id": "v10dev-composed_state_loop-0012",
+        "family": "dev-v10/composed_state_loop",
+        "prompt_sha256": "4e4f5ded641ee5015f6079e51b930b4399f460fe6039499177f688d994c32c13",
+        "code_sha256": "f1ade7efb49d8ab835e0f29c9db361c87acba0b8d45f040b08f756cf1142f8de",
+        "structural_applicable": true,
+        "imposed_name_applicable": false
+      },
+      {
+        "id": "v10dev-composed_state_loop-0013",
+        "family": "dev-v10/composed_state_loop",
+        "prompt_sha256": "072bce01702065de272a00a83193d2e035e65ab346a2870174b3d79e222571da",
+        "code_sha256": "78f5adf0a72032767a078843f146b79377c241a3e49b0611827edad59ed269f4",
+        "structural_applicable": true,
+        "imposed_name_applicable": false
+      },
+      {
+        "id": "v10dev-composed_state_loop-0014",
+        "family": "dev-v10/composed_state_loop",
+        "prompt_sha256": "7d10ef606c4c1df62a76119dd2961fc477897f4ff25b9b1cd3ef130a59e72405",
+        "code_sha256": "3e087553a693d58965b29b88aaeb8c7c1eec4d6713ce676375a952550e7e99cf",
+        "structural_applicable": true,
+        "imposed_name_applicable": false
+      },
+      {
+        "id": "v10dev-composed_def_named-0000",
+        "family": "dev-v10/composed_def_named",
+        "prompt_sha256": "cc4eda7b750947bf79ae601f927732b415d898cd144b2ff259e398c9a1fce7d5",
+        "code_sha256": "dc7d1b73c83b839c84732f4255db00a2700b04bb87799f5cd54c48dd83d03c51",
+        "structural_applicable": true,
+        "imposed_name_applicable": true
+      },
+      {
+        "id": "v10dev-composed_def_named-0001",
+        "family": "dev-v10/composed_def_named",
+        "prompt_sha256": "e3c85f2c4024e86cab1aea2ab54573aaa3d4d103c4a68131e617e570c1795c82",
+        "code_sha256": "e11f199a8670694925e6751bce03687c259fac9596523412fe6cbe8dc5164b1f",
+        "structural_applicable": true,
+        "imposed_name_applicable": true
+      },
+      {
+        "id": "v10dev-composed_def_named-0002",
+        "family": "dev-v10/composed_def_named",
+        "prompt_sha256": "0166f34c4ff8235b3f55b60c1766a95a3cd014327ade42d1139b482279810191",
+        "code_sha256": "4c55d69d1cbbb5365d5d23f2ff9c51fc06641e1fa035435788df3cf3cf1e2236",
+        "structural_applicable": true,
+        "imposed_name_applicable": true
+      },
+      {
+        "id": "v10dev-composed_def_named-0003",
+        "family": "dev-v10/composed_def_named",
+        "prompt_sha256": "d0803dd95151bf2dcba0468cda32cc9bd6b6f3111eb45a42982bf5aa7364c8ef",
+        "code_sha256": "b30af585258b1a816afd9922c450f9004e27f6ed849713ef21365642b4476db5",
+        "structural_applicable": true,
+        "imposed_name_applicable": true
+      },
+      {
+        "id": "v10dev-composed_def_named-0004",
+        "family": "dev-v10/composed_def_named",
+        "prompt_sha256": "89e80ca53d36bc29d89f2159c30bd65befa30a3b1ecb89add0b6a57afa94be86",
+        "code_sha256": "18096b7ad93bd205fe0395cbb61d2ceb01a81948907e6432f6a09de68a6b7598",
+        "structural_applicable": true,
+        "imposed_name_applicable": true
+      },
+      {
+        "id": "v10dev-composed_def_named-0005",
+        "family": "dev-v10/composed_def_named",
+        "prompt_sha256": "944667ab62f45a93e18ee628591b1bf92e84c873a68ccc817e6999f9ebad531f",
+        "code_sha256": "61bd4c405f0c1b80e0cdc1c2ac6788ea7dccf29c6022f1e845644e84e6c25556",
+        "structural_applicable": true,
+        "imposed_name_applicable": true
+      },
+      {
+        "id": "v10dev-composed_def_named-0006",
+        "family": "dev-v10/composed_def_named",
+        "prompt_sha256": "b46291d5a63c1895cad737ccea08188fcb608db5688b22a84f205d120100b0f8",
+        "code_sha256": "69c66346c3d48afcc847bb6c529c1a2ae0d6e3047a04676dfa40994853c99b5b",
+        "structural_applicable": true,
+        "imposed_name_applicable": true
+      },
+      {
+        "id": "v10dev-composed_def_named-0007",
+        "family": "dev-v10/composed_def_named",
+        "prompt_sha256": "1282442d85c8aa4b742beca6c4b81767cc6f633c2ebfc020df8e5012ec70a025",
+        "code_sha256": "5e1d1212f33b4370963e75ab6093fe8c49ce18638af401466fef459afc54f029",
+        "structural_applicable": true,
+        "imposed_name_applicable": true
+      },
+      {
+        "id": "v10dev-composed_def_named-0008",
+        "family": "dev-v10/composed_def_named",
+        "prompt_sha256": "834c2b78c7c7fc19c3a8a7d5bad3458a8ce1358d476beaa74f0d28aafcc392c1",
+        "code_sha256": "6167e7242675b34311e20aaf3b9e0be37df33525b67619e896df816f4e152b6d",
+        "structural_applicable": true,
+        "imposed_name_applicable": true
+      },
+      {
+        "id": "v10dev-composed_def_named-0009",
+        "family": "dev-v10/composed_def_named",
+        "prompt_sha256": "1f9229053c12d7cd6866ac3a4b1f124a03f9c472841ff68bc27899dcf81f491a",
+        "code_sha256": "49caee35374ebdfa58a5184fa731170e20346baa6a404b107459c105da087eef",
+        "structural_applicable": true,
+        "imposed_name_applicable": true
+      },
+      {
+        "id": "v10dev-composed_def_named-0010",
+        "family": "dev-v10/composed_def_named",
+        "prompt_sha256": "98208af4010ef87ebfc528131d41ca07a29041b113856e9392c8c7dbcf333702",
+        "code_sha256": "ff02d95d4007322ea87684163f00a1b25a64be5dfe7b735f456171827cab1ae9",
+        "structural_applicable": true,
+        "imposed_name_applicable": true
+      },
+      {
+        "id": "v10dev-composed_def_named-0011",
+        "family": "dev-v10/composed_def_named",
+        "prompt_sha256": "6b6f54d2872f981ce6deca65e29dc77f2dd3f533119ae0000418152c365dac7f",
+        "code_sha256": "801d5dea89bf56284cf4a805c10404a96e3725b1ea28b90568537fe0c4315ca2",
+        "structural_applicable": true,
+        "imposed_name_applicable": true
+      },
+      {
+        "id": "v10dev-composed_def_named-0012",
+        "family": "dev-v10/composed_def_named",
+        "prompt_sha256": "00451d71184225ea8cf0e015a36aceab38155bf7ca48942f8a877b939aa83fde",
+        "code_sha256": "8fa19107b81c6588da8b5681f82c59be889d5f8b011c844929a6c514d4286ad4",
+        "structural_applicable": true,
+        "imposed_name_applicable": true
+      },
+      {
+        "id": "v10dev-composed_def_named-0013",
+        "family": "dev-v10/composed_def_named",
+        "prompt_sha256": "08f36783ca33876ea1ea3bd2ca4941d8ee2c8c703824ada13faf86c8a068e2c4",
+        "code_sha256": "ab52b761b59ef589739e281c5f80a4a7612f9be7ba65a28453186427bef33051",
+        "structural_applicable": true,
+        "imposed_name_applicable": true
+      },
+      {
+        "id": "v10dev-composed_def_named-0014",
+        "family": "dev-v10/composed_def_named",
+        "prompt_sha256": "52d11dc9d544ba83bfd5a4f44302a99aa63e418fe51389b04e75d114a2a54823",
+        "code_sha256": "50ccd7e1e141dd4087135903e998db6e240ac3ba38f9d17e2dc0a693a9d032be",
+        "structural_applicable": true,
+        "imposed_name_applicable": true
+      },
+      {
+        "id": "v10dev-state_trace_order-0000",
+        "family": "dev-v10/state_trace_order",
+        "prompt_sha256": "37c33e43c82e2160aec63a2100399aa22a37243405725eca52300ced683729bb",
+        "code_sha256": "f804f2a425bf6d439555608522d0fd698b11e251628e0221dac1786d9d9d8559",
+        "structural_applicable": true,
+        "imposed_name_applicable": false
+      },
+      {
+        "id": "v10dev-state_trace_order-0001",
+        "family": "dev-v10/state_trace_order",
+        "prompt_sha256": "1a410328799d5c708f007160bbb8ad87fcbcc4c0d26210d171a1efd418904886",
+        "code_sha256": "0feaaefaeacd79fffd5fafe2a0cb653b266b40f0593b99501c3633f901de04df",
+        "structural_applicable": true,
+        "imposed_name_applicable": false
+      },
+      {
+        "id": "v10dev-state_trace_order-0002",
+        "family": "dev-v10/state_trace_order",
+        "prompt_sha256": "72be38e8601ab64c3e4e12fea8c8e807416c136884681ec9294b58c2cebf4ed4",
+        "code_sha256": "dd06371e4393bcd9f6f3a3eac2614f2933fba9fbe9d4d3324c0bc775124d98aa",
+        "structural_applicable": true,
+        "imposed_name_applicable": false
+      },
+      {
+        "id": "v10dev-state_trace_order-0003",
+        "family": "dev-v10/state_trace_order",
+        "prompt_sha256": "4c44ad8c9dd2c775263860e79f0bd3ce897fc18ff04a072d89e2c0def1f2770a",
+        "code_sha256": "b478af0af3a8c92ed5582ae0ffc17a19e1405da596e19e3f995e72f0b062a68c",
+        "structural_applicable": true,
+        "imposed_name_applicable": false
+      },
+      {
+        "id": "v10dev-state_trace_order-0004",
+        "family": "dev-v10/state_trace_order",
+        "prompt_sha256": "1f472309710582fdd8e2da5630c9c1edfdd4a19ae4b6e934ea0e2a33438932c4",
+        "code_sha256": "d6b8824036326cfc48391e5b269ac891a6c3bc20f5001fb9def8de03f78968ed",
+        "structural_applicable": true,
+        "imposed_name_applicable": false
+      },
+      {
+        "id": "v10dev-state_trace_order-0005",
+        "family": "dev-v10/state_trace_order",
+        "prompt_sha256": "e5a7a76703d0eff92a1f1bf5a99005eae63276d8dcb69e5813f0945b257f5fb6",
+        "code_sha256": "e8f9120155ba2ccb16d6a84c9fdf19506957be894be5768db60e4a11430555f9",
+        "structural_applicable": true,
+        "imposed_name_applicable": false
+      },
+      {
+        "id": "v10dev-state_trace_order-0006",
+        "family": "dev-v10/state_trace_order",
+        "prompt_sha256": "b346bfb6aeab9da049493a0e16a1688a51baf6b608f3a2aa2319417b63314526",
+        "code_sha256": "ddb71fa8f9ac08dc4386d6e30451eb9f5a513f91a2e1b3b4de8c96c47a066d0b",
+        "structural_applicable": true,
+        "imposed_name_applicable": false
+      },
+      {
+        "id": "v10dev-state_trace_order-0007",
+        "family": "dev-v10/state_trace_order",
+        "prompt_sha256": "53bcf59af94aa2dd3a2c6d2811e6fe9ad23d781d3b2e370535387b4d693af1e2",
+        "code_sha256": "87f48f73d85113ced6a85b0642746460ac84a14dac9a2c334698a9c43521420d",
+        "structural_applicable": true,
+        "imposed_name_applicable": false
+      },
+      {
+        "id": "v10dev-state_trace_order-0008",
+        "family": "dev-v10/state_trace_order",
+        "prompt_sha256": "386a8131a4988b9a17fc85b7c1b1f395c89e1a69959c6de764dd4ab2293c1bbc",
+        "code_sha256": "e94858e158b3557cc79af7fa711dca0ba5c370296b17e19c5b5e2479eb1a0e5c",
+        "structural_applicable": true,
+        "imposed_name_applicable": false
+      },
+      {
+        "id": "v10dev-state_trace_order-0009",
+        "family": "dev-v10/state_trace_order",
+        "prompt_sha256": "0325a192fb6847f58659f4a79dbe972ff27aa3965cb45b0c3cc7c0c42f9779ea",
+        "code_sha256": "e05125cafc464556a172584fda5c5c4faa4fc24a6d2cb1190355495c7905f591",
+        "structural_applicable": true,
+        "imposed_name_applicable": false
+      },
+      {
+        "id": "v10dev-state_trace_order-0010",
+        "family": "dev-v10/state_trace_order",
+        "prompt_sha256": "d550c21d2511d26dee39e2aaa6aaded9d6dc19b699bdc5bd582c2eb61a6b34d3",
+        "code_sha256": "8b6a4a1aead1019543d7c53ad5cd84de90b3b992725f53637e30c18eb2d4ba85",
+        "structural_applicable": true,
+        "imposed_name_applicable": false
+      },
+      {
+        "id": "v10dev-state_trace_order-0011",
+        "family": "dev-v10/state_trace_order",
+        "prompt_sha256": "e6ad28e1a1d36989153d4ab0ffb57a8c545ee4b4267af376c083dc6cfc2c6ac3",
+        "code_sha256": "38049fa0fdc66ec574352eb70d2cedbeb689900247637c584c24ce9e5855c290",
+        "structural_applicable": true,
+        "imposed_name_applicable": false
+      },
+      {
+        "id": "v10dev-state_trace_order-0012",
+        "family": "dev-v10/state_trace_order",
+        "prompt_sha256": "5dac1628263e5bc0be67ecdcb49e24228e86ec7a7dcd1e9a4de568ad292b25fd",
+        "code_sha256": "dc174880b39d502ba11107cc18ab6764b86e359bc0123769b68bae3776a7411e",
+        "structural_applicable": true,
+        "imposed_name_applicable": false
+      },
+      {
+        "id": "v10dev-state_trace_order-0013",
+        "family": "dev-v10/state_trace_order",
+        "prompt_sha256": "2ef9ba01396ec5d9e165065596d576ffc8da5f44c14dbc45fe251fb33567675d",
+        "code_sha256": "bbdde1da93954343912046d629156d45ad78a1e000ad018450dac22cb2dda226",
+        "structural_applicable": true,
+        "imposed_name_applicable": false
+      },
+      {
+        "id": "v10dev-state_trace_order-0014",
+        "family": "dev-v10/state_trace_order",
+        "prompt_sha256": "ec53990b8fec4bc8c3dd5d98af170d9fd98f1b9264687f8b5b87dddcb484d70d",
+        "code_sha256": "e648e74b61b59c507b9cbaef6cb6fea095e8c82238657c1513c93a7c17401444",
+        "structural_applicable": true,
+        "imposed_name_applicable": false
+      },
+      {
+        "id": "v10dev-diagnostic_repair_long-0000",
+        "family": "dev-v10/diagnostic_repair_long",
+        "prompt_sha256": "c4ac5c0fff44d2825a370e33f3916bb35347b358cfb72059712acfc46a6d07d0",
+        "code_sha256": "2aedcb4a5693048d668a0d4636af5d050600e89fbb98c0a40ddd3f281f7d5ab7",
+        "structural_applicable": true,
+        "imposed_name_applicable": false
+      },
+      {
+        "id": "v10dev-diagnostic_repair_long-0001",
+        "family": "dev-v10/diagnostic_repair_long",
+        "prompt_sha256": "8ed291f360c2596a05c34e3e2d47d373234fd61ac890ca537d107c2145b64a15",
+        "code_sha256": "191c33a713443f7e90a5c02fb52c6d1009784edec86ae59adf72f92d7fe09ff4",
+        "structural_applicable": true,
+        "imposed_name_applicable": false
+      },
+      {
+        "id": "v10dev-diagnostic_repair_long-0002",
+        "family": "dev-v10/diagnostic_repair_long",
+        "prompt_sha256": "d8f4dd199110cc0051a89acca2d261b8e8a3edfcedf2b194e09a49d82e9f24a3",
+        "code_sha256": "cc3153ecb0988826632c79e54781ed2739aab139309801a372c6e8121173bfd6",
+        "structural_applicable": true,
+        "imposed_name_applicable": false
+      },
+      {
+        "id": "v10dev-diagnostic_repair_long-0003",
+        "family": "dev-v10/diagnostic_repair_long",
+        "prompt_sha256": "11b9e744c70fd9da1d55d636562e9858b405ffd9f46c80faef3040a2e656ba97",
+        "code_sha256": "3067815f08b3568ff0fe42e8fab424f2089b640087bb23531804c1d883a854cd",
+        "structural_applicable": true,
+        "imposed_name_applicable": false
+      },
+      {
+        "id": "v10dev-diagnostic_repair_long-0004",
+        "family": "dev-v10/diagnostic_repair_long",
+        "prompt_sha256": "7b54e2db56cae5af6ece0637f937f5cc70cc4357191ea6c008e59c14d7bb4cf3",
+        "code_sha256": "2270b9a2628329439bc8870467a3a536c6f685dbe55ae7fd4916f2299d0a2bfa",
+        "structural_applicable": true,
+        "imposed_name_applicable": false
+      },
+      {
+        "id": "v10dev-diagnostic_repair_long-0005",
+        "family": "dev-v10/diagnostic_repair_long",
+        "prompt_sha256": "bdebdc3a5444ffe286afd9e2be6696b85472560f4fd752d32719848d127ac1f4",
+        "code_sha256": "8009fcac89ddc8dfef784bc4bf7391f3af1d05d34bb774c5d44256ea7959445b",
+        "structural_applicable": true,
+        "imposed_name_applicable": false
+      },
+      {
+        "id": "v10dev-diagnostic_repair_long-0006",
+        "family": "dev-v10/diagnostic_repair_long",
+        "prompt_sha256": "a9ed9032b1b255280012a8ff1186d53f82d2af731404085e32e95034e48f36dc",
+        "code_sha256": "92b475afc7c0ceec0bf8c49da52d5f7c9342b5c78f7e9d46d34d8bb2622787fb",
+        "structural_applicable": true,
+        "imposed_name_applicable": false
+      },
+      {
+        "id": "v10dev-diagnostic_repair_long-0007",
+        "family": "dev-v10/diagnostic_repair_long",
+        "prompt_sha256": "1b13216e3187c6f92fad78a8a2723c7cc9fbbe3d68875f4cf1d509a3ea6d947f",
+        "code_sha256": "92c57e65e906b5ae9b76f4b81388aa89d6ad5477c78be8f9fe87bfe22c16962f",
+        "structural_applicable": true,
+        "imposed_name_applicable": false
+      },
+      {
+        "id": "v10dev-diagnostic_repair_long-0008",
+        "family": "dev-v10/diagnostic_repair_long",
+        "prompt_sha256": "fe05850ee90865b3819494a471aa84abc79e65da7836bcb14dc2236b70334576",
+        "code_sha256": "90aa185a5832e71f57092efe29f18254d70398e0c93274e369e76bbae6018fd0",
+        "structural_applicable": true,
+        "imposed_name_applicable": false
+      },
+      {
+        "id": "v10dev-diagnostic_repair_long-0009",
+        "family": "dev-v10/diagnostic_repair_long",
+        "prompt_sha256": "10105d9ec17d1638ebb9101f1652cf9eb70a9f6a51b0ff7f3a43ad6b2255d04a",
+        "code_sha256": "27e27e6fd371a591a6081960619c02e9caa0ed2571df766cab810fccba19624e",
+        "structural_applicable": true,
+        "imposed_name_applicable": false
+      },
+      {
+        "id": "v10dev-diagnostic_repair_long-0010",
+        "family": "dev-v10/diagnostic_repair_long",
+        "prompt_sha256": "2f1d751cbd38861b485b946d73bf7f226ec9ae7e60ff6f98d038095a2289a948",
+        "code_sha256": "f8e5984c08193fd3ddf37c98402b461d0c52194f4fcede5dc9684872f79382ed",
+        "structural_applicable": true,
+        "imposed_name_applicable": false
+      },
+      {
+        "id": "v10dev-diagnostic_repair_long-0011",
+        "family": "dev-v10/diagnostic_repair_long",
+        "prompt_sha256": "d3345e3ab62b0cb7f8c6c385bb86532b1ddac1355027f5be118fd50bbc610598",
+        "code_sha256": "f8cfe712600ea255148f327ab77f9608c913b17be1c90226d989a1eda0daca0d",
+        "structural_applicable": true,
+        "imposed_name_applicable": false
+      },
+      {
+        "id": "v10dev-diagnostic_repair_long-0012",
+        "family": "dev-v10/diagnostic_repair_long",
+        "prompt_sha256": "41a333fc3d64dbe4f1c41305aa627d8f60509fd979d6bcb0fcb569ce816db52d",
+        "code_sha256": "7bd803a47afe056b070db1b87b006edbec9b2ff69344424389728a206567b27c",
+        "structural_applicable": true,
+        "imposed_name_applicable": false
+      },
+      {
+        "id": "v10dev-diagnostic_repair_long-0013",
+        "family": "dev-v10/diagnostic_repair_long",
+        "prompt_sha256": "70085f3fd891b2724404a7dc7c0317e8121090bdaf059602265c5b4ce2780751",
+        "code_sha256": "c70e6032f141724bca9cf66349f1e950c59d065cbce0d793e125f0a26609e73d",
+        "structural_applicable": true,
+        "imposed_name_applicable": false
+      },
+      {
+        "id": "v10dev-diagnostic_repair_long-0014",
+        "family": "dev-v10/diagnostic_repair_long",
+        "prompt_sha256": "42eff31753f33485dc63c4ece0ae5f42af2bd5a81df1dc5cec53e102f682bba0",
+        "code_sha256": "218dfa929c5498400bf16f46f71c6a770f645a879439a9e6e8eafa5e00866175",
+        "structural_applicable": true,
+        "imposed_name_applicable": false
+      },
+      {
+        "id": "v10dev-composed_nested_label-0000",
+        "family": "dev-v10/composed_nested_label",
+        "prompt_sha256": "b20c81b552f63455e898369e67bb59ce4295de0fbaf8d0349005926d96126a5d",
+        "code_sha256": "38b82b027eaa2fdb7d37276ec637ae28331c1f199f04ea13e9d15f30739526c5",
+        "structural_applicable": true,
+        "imposed_name_applicable": false
+      },
+      {
+        "id": "v10dev-composed_nested_label-0001",
+        "family": "dev-v10/composed_nested_label",
+        "prompt_sha256": "57cb5b93e457451bf8a149c4595078158f72abc52be35102011fb49114d6fac9",
+        "code_sha256": "649043c554bed54f45c8f67ef461427231be3f8b38388220af13fb3cec968fc9",
+        "structural_applicable": true,
+        "imposed_name_applicable": false
+      },
+      {
+        "id": "v10dev-composed_nested_label-0002",
+        "family": "dev-v10/composed_nested_label",
+        "prompt_sha256": "13d2533c7629ac460149b091ea1baa723bab2a558f6fcfa7568c31d985e46c8d",
+        "code_sha256": "20c22e77835c16573e79cf33d6e2f36eea107dc32ec376d124128e5adb4fa6f5",
+        "structural_applicable": true,
+        "imposed_name_applicable": false
+      },
+      {
+        "id": "v10dev-composed_nested_label-0003",
+        "family": "dev-v10/composed_nested_label",
+        "prompt_sha256": "807025be3bfef98691c64d5f17c276d4b09da296bd95c4c0424b7f56a2b696bc",
+        "code_sha256": "c04878c15078c9785c65c272efafb9601f4fb5737a89f9b2c0a5ccdb96e54f99",
+        "structural_applicable": true,
+        "imposed_name_applicable": false
+      },
+      {
+        "id": "v10dev-composed_nested_label-0004",
+        "family": "dev-v10/composed_nested_label",
+        "prompt_sha256": "1bd5e3dbf01a394d76060e12107ef0728637bb506e01e8a2e11de0b16c21de5c",
+        "code_sha256": "7e4c6a91ae0c0795d02ea057aac6c9fc52dce70cdf8ec21a929e91019ebca6ac",
+        "structural_applicable": true,
+        "imposed_name_applicable": false
+      },
+      {
+        "id": "v10dev-composed_nested_label-0005",
+        "family": "dev-v10/composed_nested_label",
+        "prompt_sha256": "bc9809431fe814d981f71573e6b1d43acd6496edaf7a6489d51cee91c9d2b127",
+        "code_sha256": "92de54122e35657efe344e5b1e58047a225286c8f01876c7da56e90e0b5bfcd4",
+        "structural_applicable": true,
+        "imposed_name_applicable": false
+      },
+      {
+        "id": "v10dev-composed_nested_label-0006",
+        "family": "dev-v10/composed_nested_label",
+        "prompt_sha256": "04f204093bd7f7fb0c66b3dca5127cd78e6b8ba81ccd354cc3e5b588634818fe",
+        "code_sha256": "d40a7440793984e37ae62db7bef181bfa1d1b9af9a77668ce5628de917301445",
+        "structural_applicable": true,
+        "imposed_name_applicable": false
+      },
+      {
+        "id": "v10dev-composed_nested_label-0007",
+        "family": "dev-v10/composed_nested_label",
+        "prompt_sha256": "a4116092919075987dc802261fcc9fc483a43be2a739b10eead3f0c26bdca181",
+        "code_sha256": "bf91b820b64cb7ec8da60343e91fc04e347012c4d8249f6eb56529317b143b98",
+        "structural_applicable": true,
+        "imposed_name_applicable": false
+      },
+      {
+        "id": "v10dev-composed_nested_label-0008",
+        "family": "dev-v10/composed_nested_label",
+        "prompt_sha256": "b6ab55f4e8662da52a5ffbfa2e62652e2257c136fb76ac8391aad02477ae27f8",
+        "code_sha256": "05bf455e0052294a5e8020f2200a00e3ac653fabf1fe8cd26383c7cfbc7761fd",
+        "structural_applicable": true,
+        "imposed_name_applicable": false
+      },
+      {
+        "id": "v10dev-composed_nested_label-0009",
+        "family": "dev-v10/composed_nested_label",
+        "prompt_sha256": "7082a391ae273e55d4917360edbb2cd25d800387db00df2c5a02683fb17f7244",
+        "code_sha256": "54a657a360d279f1f6c584983e24d69cd24451467555c257c01c7c712faf71ec",
+        "structural_applicable": true,
+        "imposed_name_applicable": false
+      },
+      {
+        "id": "v10dev-composed_nested_label-0010",
+        "family": "dev-v10/composed_nested_label",
+        "prompt_sha256": "96b520b84faa9364aaf1855d6d9ab393cd317df2417041cf81b55fda82057b00",
+        "code_sha256": "c2efad4a528a005c043f9be166c48601bc63d078c491dcaca3398864e0828e8e",
+        "structural_applicable": true,
+        "imposed_name_applicable": false
+      },
+      {
+        "id": "v10dev-composed_nested_label-0011",
+        "family": "dev-v10/composed_nested_label",
+        "prompt_sha256": "f423c871f016f78cd221aa8959c683ca4fbc808b554c517b411a97bce5930733",
+        "code_sha256": "731d55bd712f330f332bee4731c162b55bea408aabdb59793381df550302ddfe",
+        "structural_applicable": true,
+        "imposed_name_applicable": false
+      },
+      {
+        "id": "v10dev-composed_nested_label-0012",
+        "family": "dev-v10/composed_nested_label",
+        "prompt_sha256": "a887347ec7bd277cb46287b406629a8857e5f024335bd38c548b5bd989887724",
+        "code_sha256": "66f7b800eef777ab7c40736fda9c5a692c3438eb267973d948a74c270610ac7d",
+        "structural_applicable": true,
+        "imposed_name_applicable": false
+      },
+      {
+        "id": "v10dev-composed_nested_label-0013",
+        "family": "dev-v10/composed_nested_label",
+        "prompt_sha256": "fad64a7fe05de8ab0c7483c443723bd604ce58f91269683a0f4980a10efc0aec",
+        "code_sha256": "76e793e093f18cf6ebc77f5f710a88a109222d2ba8e0e04694299933f5050d1b",
+        "structural_applicable": true,
+        "imposed_name_applicable": false
+      },
+      {
+        "id": "v10dev-composed_nested_label-0014",
+        "family": "dev-v10/composed_nested_label",
+        "prompt_sha256": "179d8a549149ea1166566824331d752bd46c831617e9039a92c8fc9090fe5cdc",
+        "code_sha256": "61436c27b95552a1b04993f2c8e878ff3440496d0a6e4b14bd406d55eb69bcea",
+        "structural_applicable": true,
+        "imposed_name_applicable": false
+      },
+      {
+        "id": "v10dev-def_loop_named-0000",
+        "family": "dev-v10/def_loop_named",
+        "prompt_sha256": "c6d9390a11b7f8735d095072dc14f5de37a576c51429b2977569a9371cb1d1fb",
+        "code_sha256": "a5782ce47eba0c92b85be039e665d5001722754d71da8236fd2584e90056feb2",
+        "structural_applicable": true,
+        "imposed_name_applicable": true
+      },
+      {
+        "id": "v10dev-def_loop_named-0001",
+        "family": "dev-v10/def_loop_named",
+        "prompt_sha256": "225d7231bfba86afbf645930007194d7d63833efcd5c8cb4be6c4e3a6904edfa",
+        "code_sha256": "4fc783c42ae1f0bb390aface5a1354452146a78b8935838abd77e2e9a7e94413",
+        "structural_applicable": true,
+        "imposed_name_applicable": true
+      },
+      {
+        "id": "v10dev-def_loop_named-0002",
+        "family": "dev-v10/def_loop_named",
+        "prompt_sha256": "098690c914f05b627cb6a9468fe7be170a0a475368677fcf6ec17992daa80454",
+        "code_sha256": "d02da82320921423dccb2ebc4ec42e3fbf4c96179e3dc9750e922581b3a88c82",
+        "structural_applicable": true,
+        "imposed_name_applicable": true
+      },
+      {
+        "id": "v10dev-def_loop_named-0003",
+        "family": "dev-v10/def_loop_named",
+        "prompt_sha256": "3474f3ac849548262f70faea7244ab38f1423a96e18bb8e26fbbf6d89af16915",
+        "code_sha256": "59ea6d8c5a3955e8e4a8f72117a3789e8d8764c8eb8f98af97215cd8016d3ca6",
+        "structural_applicable": true,
+        "imposed_name_applicable": true
+      },
+      {
+        "id": "v10dev-def_loop_named-0004",
+        "family": "dev-v10/def_loop_named",
+        "prompt_sha256": "e45b02de88793b6339da03429354246c2d7dbcc90cb86f97e59928953392722a",
+        "code_sha256": "644d1033c6f0a83c620042e79d50f690d95ec8025a2a9dd0bbdbb51e8b708ca9",
+        "structural_applicable": true,
+        "imposed_name_applicable": true
+      },
+      {
+        "id": "v10dev-def_loop_named-0005",
+        "family": "dev-v10/def_loop_named",
+        "prompt_sha256": "1e706e31325a05377831e9625a589e4f7726c500db04e4f01d29a37d45dfdbce",
+        "code_sha256": "08130069f601aa61e35276bf6a412695d6e9383e55e96169468a79f9b7d0b356",
+        "structural_applicable": true,
+        "imposed_name_applicable": true
+      },
+      {
+        "id": "v10dev-def_loop_named-0006",
+        "family": "dev-v10/def_loop_named",
+        "prompt_sha256": "c64fc673ddf9a48c8085b290afda3e22e1e8abc8a0ba951508280e6928f44070",
+        "code_sha256": "3d83d620a50b2d68996cd2fdd490067aeec4e0b8492a869ffae33920f932dd12",
+        "structural_applicable": true,
+        "imposed_name_applicable": true
+      },
+      {
+        "id": "v10dev-def_loop_named-0007",
+        "family": "dev-v10/def_loop_named",
+        "prompt_sha256": "c5ec22bfb9b45dc29143e6a489e769cd9f86e5383fa20d6cb46eca5eb381097b",
+        "code_sha256": "66ef8a618614dd46ee18e4ddc005346100d5771ee24e7369876ec84774a6873d",
+        "structural_applicable": true,
+        "imposed_name_applicable": true
+      },
+      {
+        "id": "v10dev-def_loop_named-0008",
+        "family": "dev-v10/def_loop_named",
+        "prompt_sha256": "f5cf849bd50b56cbaa383caa9b0df1a33d8caf536c5dd6aad948730942fd038d",
+        "code_sha256": "0d30bc97e915fb6b2022978b197b666d697ff86375beedc6ad227d20a3732a16",
+        "structural_applicable": true,
+        "imposed_name_applicable": true
+      },
+      {
+        "id": "v10dev-def_loop_named-0009",
+        "family": "dev-v10/def_loop_named",
+        "prompt_sha256": "1cd7e28889d92eec09e38086e64024dd6e847adc53f67cc5c79fba29a59466c6",
+        "code_sha256": "33dd410270461def5659a790386388ba409b6f89428b3e35c7e309c64cc8d2ec",
+        "structural_applicable": true,
+        "imposed_name_applicable": true
+      },
+      {
+        "id": "v10dev-def_loop_named-0010",
+        "family": "dev-v10/def_loop_named",
+        "prompt_sha256": "e9a416301a16c3963f5c7386c6f4b161f2534d14c9e944445d9c2a27ef4dfbe4",
+        "code_sha256": "9301a731b12d6c24e48fa87161c0e9fbc0a3995e1fd7554a24e602ef54a92ce0",
+        "structural_applicable": true,
+        "imposed_name_applicable": true
+      },
+      {
+        "id": "v10dev-def_loop_named-0011",
+        "family": "dev-v10/def_loop_named",
+        "prompt_sha256": "7e24b682e3fe3c51ace2f2c85245f5f4b217163b88d28169966c6beb1e6be217",
+        "code_sha256": "0f369485b7d5f0e393991c89c0b5315bccbf7e927ba5d164581a83b109409d24",
+        "structural_applicable": true,
+        "imposed_name_applicable": true
+      },
+      {
+        "id": "v10dev-def_loop_named-0012",
+        "family": "dev-v10/def_loop_named",
+        "prompt_sha256": "79e39295f24a8f77ac82eda57cd7cbf7c942d64d590b3af04068cb0777bf4deb",
+        "code_sha256": "f52c32a2e099fbff96e6e321587105fcc1d545c32f55bc0c9c50a49a6886902c",
+        "structural_applicable": true,
+        "imposed_name_applicable": true
+      },
+      {
+        "id": "v10dev-def_loop_named-0013",
+        "family": "dev-v10/def_loop_named",
+        "prompt_sha256": "f371ec9d5ddc26725f6c6e8c8a034ba51e72e582878d3e454aefdf9127b09e68",
+        "code_sha256": "afb7a9874a48d49cf7b1fa75d46b09b45a8977171a26f7c4e3bd2f7654b34c5c",
+        "structural_applicable": true,
+        "imposed_name_applicable": true
+      },
+      {
+        "id": "v10dev-def_loop_named-0014",
+        "family": "dev-v10/def_loop_named",
+        "prompt_sha256": "8ab2eca26eccbb70b8347a23c902b5d54c704d8058aa5defcbf09b09929cad4f",
+        "code_sha256": "a4f8033d086eaa31a5aa3ce66bd19567a1ac9c2ac5f4d656e5b32bfdf3d72c1f",
+        "structural_applicable": true,
+        "imposed_name_applicable": true
+      }
+    ]
+  },
+  "manifest_sha256": "a5fa1121ffd100880cb7e98fed3af12eddcaa9349f27aa8bd767c7acd9ddbd10"
+}
