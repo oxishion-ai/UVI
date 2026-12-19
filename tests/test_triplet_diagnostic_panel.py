@@ -39,26 +39,50 @@ def _code(record):
 
 
 def test_shape_and_component_isolation():
+    # Ylan 6426697054 : isolation causale — 3 groupes, les
+    # 4 familles d'un groupe partagent nom/signature/calcul/
+    # appels/référence ; seul le trou du squelette diffère,
+    # parties non testées déjà écrites.
     records, _ = _panel()
     assert len(records) == 12
     assert {c: sum(r["category"] == c for r in records)
             for c in CATEGORIES} == {c: 3 for c in CATEGORIES}
+    for index in range(3):
+        group = [r for r in records
+                 if r["group_id"] == "triplet-group-%04d" % index]
+        assert {r["category"] for r in group} == set(CATEGORIES)
+        assert len({_code(r) for r in group}) == 1
+        assert len({tuple(r["expected_output"])
+                    for r in group}) == 1
+        assert len({r["semantic_check"]["expected_extra"]
+                    for r in group}) == 1
+        skeletons = {r["category"]: r["skeleton"]
+                     for r in group}
+        assert "... assignations à écrire ..." in \
+            skeletons["assignment_only"]
+        assert "_retour = surface" in \
+            skeletons["assignment_only"]
+        assert "CALL " in skeletons["assignment_only"]
+        assert "... _retour à écrire ..." in \
+            skeletons["retour_only"]
+        assert "surface = largeur * hauteur" in \
+            skeletons["retour_only"]
+        assert "... CALL et affichages à écrire ..." in \
+            skeletons["call_only"]
+        assert "_retour = surface" in skeletons["call_only"]
+        assert "... corps à écrire ..." in \
+            skeletons["triplet_combined"]
     for r in records:
         code = _code(r)
         assert "%%" not in code and "~" not in code
-        if r["category"] == "assignment_only":
-            assert "DEF " not in code
-            assert "CALL " not in code
-            assert "_retour" not in code
-            assert r["imposed_name_applicable"] is False
-        else:
-            assert re.search(r"^DEF\s+\w+\(", code, re.M)
-            assert "_retour = " in code
-            assert re.search(r"^CALL\s+\w+\(.*\)\s*->\s*\w+",
-                             code, re.M)
-            assert r["imposed_name_applicable"] is True
-        if r["category"] == "call_only":
-            assert "_retour = valeur" in code
+        assert r["imposed_name_applicable"] is True
+        assert re.search(r"^DEF\s+\w+\(largeur, hauteur\)",
+                         code, re.M)
+        assert "_retour = surface" in code
+        assert len(re.findall(
+            r"^CALL\s+\w+\(.*\)\s*->\s*aire", code, re.M)) == 2
+        # Même squelette dans les deux bras d'une paire.
+        assert r["skeleton"] in r["messages"][1]["content"]
 
 
 def test_manifest_anchor_and_protocol_frozen():
@@ -69,7 +93,7 @@ def test_manifest_anchor_and_protocol_frozen():
     assert anchor["manifest"] == manifest
     assert anchor["manifest_sha256"] == manifest_sha256(manifest)
     assert manifest["distinct_prompts"] == 12
-    assert manifest["imposed_name_cases"] == 9
+    assert manifest["imposed_name_cases"] == 12
     assert PROTOCOL["total_generations_max"] == 24
     assert PROTOCOL["cases"] == 12
     schedule = condition_schedule(records)
@@ -118,3 +142,86 @@ def test_disjoint_v11_generator_normalized():
     theirs = {normalized_signature(r["messages"][1]["content"])
               for r in pool}
     assert not (mine & theirs)
+
+
+def test_triplet_reminders_not_affected_by_percent_fix():
+    # Ylan 6426651989 (lot boucles) : les rappels triplet ne
+    # contiennent aucun % ; le correctif %%/% du lot boucles
+    # ne les touche pas, ancre inchangée (test manifeste).
+    from shion_data.triplet_diagnostic_panel import (
+        SYNTAX_REMINDERS)
+    assert set(SYNTAX_REMINDERS) == set(CATEGORIES)
+    for reminder in SYNTAX_REMINDERS.values():
+        assert "%" not in reminder
+
+
+def test_fake_schedule_references_and_scorer_negatives():
+    # Test à blanc seulement : 24 générations planifiées,
+    # références conformes ; négatifs du contrat scorer
+    # (Ylan 6426697054) rejetés au contrôle visé.
+    from shion_data.triplet_diagnostic_panel import (
+        SYNTAX_REMINDERS, score_triplet)
+    records, _ = _panel()
+    by_id = {r["id"]: r for r in records}
+    schedule = condition_schedule(records)
+    assert len(schedule) == 24
+    for entry in schedule:
+        record = by_id[entry["case_id"]]
+        prompt = record["messages"][1]["content"]
+        if entry["condition"] == "syntax_reminder":
+            prompt += SYNTAX_REMINDERS[record["category"]]
+        assert record["skeleton"] in prompt
+        row = score_triplet(
+            record, record["messages"][2]["content"])
+        assert row["parse"] and row["run"]
+        assert row["component_diagnostic"]
+        assert row["full_compliance"]
+        assert not row["forbidden_constructs_present"]
+
+    combined = next(r for r in records if r["category"] ==
+                    "triplet_combined")
+    reference = combined["messages"][2]["content"]
+    name = re.search(r"^DEF\s+(\w+)\(", _code(combined),
+                     re.M).group(1)
+    # Assignations au niveau supérieur au lieu de la DEF.
+    top = reference.replace(
+        "    surface = largeur * hauteur\n"
+        "    surface = surface + ",
+        "    surface = 0\n").replace(
+        "@SYNTAX INDENT\n",
+        "@SYNTAX INDENT\nsurface = 1\n")
+    row = score_triplet(combined, top)
+    assert not row["assignment_form"]
+    assert not row["full_compliance"]
+    # Deux sorties littérales justes, sans assignation.
+    literal = ("```uvi\n@UVI\n@SYNTAX INDENT\n! %s\n! %s\n```"
+               % tuple(combined["expected_output"]))
+    row = score_triplet(
+        next(r for r in records
+             if r["category"] == "assignment_only"), literal)
+    assert row["parse"] and row["run"]
+    assert not row["assignment_form"]
+    assert not row["full_compliance"]
+    # Construction interdite malgré valeurs justes.
+    forbidden = reference.replace(
+        "    _retour = surface\n",
+        "    % 1 ->\n        surface = surface + 0\n"
+        "    _retour = surface\n")
+    row = score_triplet(combined, forbidden)
+    assert row["forbidden_constructs_present"]
+    assert not row["full_compliance"]
+    # Affichage au lieu de _retour ; appel en expression.
+    row = score_triplet(combined, reference.replace(
+        "_retour = surface", "! surface"))
+    assert not row["retour_form"]
+    assert not row["full_compliance"]
+    calls = [line for line in _code(combined).splitlines()
+             if line.startswith("CALL ")]
+    expr = reference
+    for call in calls:
+        args = re.search(r"\(([^)]*)\)", call).group(1)
+        expr = expr.replace(
+            call, "aire = %s(%s)" % (name, args))
+    row = score_triplet(combined, expr)
+    assert not row["call_form"]
+    assert not row["full_compliance"]

@@ -117,3 +117,115 @@ def test_disjoint_v11_generator_normalized():
     theirs = {normalized_signature(r["messages"][1]["content"])
               for r in pool}
     assert not (mine & theirs)
+
+
+def test_transmitted_reminder_text_exact_not_doubled():
+    # Ylan 6426651989 : les rappels sont des chaînes
+    # littérales non interpolées ; le texte réellement
+    # transmis doit porter %% (WHILE) et % (répétition),
+    # jamais %%%% ni %% n.
+    from shion_data.loop_failure_diagnostic_panel import (
+        SYNTAX_REMINDERS)
+    assert SYNTAX_REMINDERS["def_while_countdown_named"] == (
+        " Rappel ciblé de syntaxe : en-tête "
+        "`DEF Nom(a, b) ->`, boucle WHILE `%% condition ->`, "
+        "corps indenté de 4 espaces, `_retour = ...` dans la "
+        "fonction, puis `CALL Nom(...) -> x` et `! x`.")
+    assert SYNTAX_REMINDERS[
+        "def_condition_loop_cap_named"] == (
+        " Rappel ciblé de syntaxe : en-tête "
+        "`DEF Nom(a, b, c) ->`, répétition `% n ->`, "
+        "condition imbriquée `~ condition ->` avec branche "
+        "`|| ->`, corps indentés de 4 espaces, "
+        "`_retour = ...`, puis `CALL Nom(...) -> x` et `! x`.")
+    records, _ = _panel()
+    for record in records:
+        transmitted = (record["messages"][1]["content"]
+                       + SYNTAX_REMINDERS[record["category"]])
+        assert "%%%%" not in transmitted
+        assert "%% n ->" not in transmitted
+    assert "pas fusionnables" in PROTOCOL["interpretation"]
+    assert "pas une réplication stricte" in \
+        PROTOCOL["interpretation"]
+
+
+def test_fake_twelve_pairs_references_and_negatives():
+    # À blanc seulement (Ylan 6426651989) : les 12 paires
+    # planifiées passent le scorer du comparatif avec les
+    # références ; négatifs nom/signature, condition hors
+    # boucle et retour/trace faux rejetés au contrôle visé.
+    import pytest
+    from shion_data.loop_failure_diagnostic_panel import (
+        SYNTAX_REMINDERS)
+    from shion_data.qwen_micro_comparison_evaluator import (
+        imposed_signature, score)
+    records, _ = _panel()
+    by_id = {r["id"]: r for r in records}
+    schedule = condition_schedule(records)
+    assert len(schedule) == 12
+    seen_prompts = []
+    for entry in schedule:
+        record = by_id[entry["case_id"]]
+        prompt = record["messages"][1]["content"]
+        if entry["condition"] == "syntax_reminder":
+            prompt += SYNTAX_REMINDERS[record["category"]]
+        seen_prompts.append(prompt)
+        row = score(record, record["messages"][2]["content"])
+        assert row["parse"] and row["run"]
+        assert row["vm_faithful_dev"]
+        assert row["structural_compliance"]
+        assert row["structural_scoped_imposed"]
+        assert row["imposed_name_compliance"]
+        assert row["signature_compliance"]
+        assert row["semantic_check_passed"]
+        assert row["full_compliance"]
+    assert len(set(seen_prompts)) == 12
+
+    for record in records:
+        name, params = imposed_signature(record)
+        reference = record["messages"][2]["content"]
+        renamed = score(record, reference.replace(
+            name, "AutreNom"))
+        assert not renamed["imposed_name_compliance"]
+        assert not renamed["signature_compliance"]
+        assert not renamed["full_compliance"]
+        assert renamed["vm_faithful_dev"]
+        param = score(record, re.sub(
+            r"\b%s\b" % re.escape(params[0]),
+            params[0] + "_bis", reference))
+        assert param["imposed_name_compliance"]
+        assert not param["signature_compliance"]
+        assert not param["full_compliance"]
+        wrong_return = score(record, re.sub(
+            r"_retour = \w+", "_retour = 0", reference))
+        assert wrong_return["parse"] and wrong_return["run"]
+        assert not wrong_return["vm_faithful_dev"]
+        assert not wrong_return["full_compliance"]
+
+    cap = next(r for r in records if r["category"] ==
+               "def_condition_loop_cap_named")
+    name, params = imposed_signature(cap)
+    calls = "\n".join(
+        line for line in cap["messages"][2]["content"]
+        .splitlines() if line.startswith(("CALL ", "! ")))
+    outside = (
+        "```uvi\n@UVI\n@SYNTAX INDENT\n"
+        "DEF %s(%s) ->\n"
+        "    total = %s\n"
+        "    pas = 3\n"
+        "    ~ total >= %s ->\n"
+        "        pas = 0 - 2\n"
+        "    %% %s ->\n"
+        "        total = total + pas\n"
+        "    _retour = total\n"
+        "%s\n```" % (name, ", ".join(params), params[0],
+                     params[2], params[1], calls))
+    row = score(cap, outside)
+    assert row["parse"]
+    assert not row["structural_compliance"]
+    assert not row["structural_scoped_imposed"]
+    assert not row["full_compliance"]
+
+    unknown = dict(records[0], category="categorie_inconnue")
+    with pytest.raises(ValueError, match="catégorie inconnue"):
+        score(unknown, records[0]["messages"][2]["content"])

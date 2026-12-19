@@ -144,6 +144,7 @@ def scorer_sha256():
     entries = []
     for name in ("qwen_micro_comparison_evaluator.py",
                  "qwen_micro_comparison_panel.py",
+                 "loop_failure_diagnostic_panel.py",
                  "synthetic.py", "synthetic_v8_diversity.py",
                  "dev_evaluator.py"):
         entries.append("%s:%s" % (name, _file_sha256(
@@ -453,11 +454,34 @@ def _extra_call_check(record, code, defs, calls):
                 and check["vm_agree"] and check["output_match"])
 
 
+def _required_constructs(category):
+    """Branchement explicite des catégories connues du scorer.
+
+    Comparatif 24 (4 catégories) et lot diagnostic boucles
+    indépendant (Ylan 6426651989 : ``def_while_countdown_named``
+    et ``def_condition_loop_cap_named``) ; toute autre
+    catégorie est refusée fail-closed au lieu d'un KeyError
+    ou d'un repli silencieux. La métrique est inchangée.
+    """
+    from shion_data.loop_failure_diagnostic_panel import (
+        REQUIRED as LOOP_REQUIRED)
+    from shion_data.qwen_micro_comparison_panel import REQUIRED
+    table = dict(REQUIRED)
+    for name in ("def_while_countdown_named",
+                 "def_condition_loop_cap_named"):
+        table[name] = LOOP_REQUIRED[name]
+    if category not in table:
+        raise ValueError(
+            "catégorie inconnue du scorer: %r (fail-closed)"
+            % (category,))
+    return table[category]
+
+
 def score(record, text):
     from shion_data.dev_evaluator import extract_code
-    from shion_data.qwen_micro_comparison_panel import REQUIRED
     from shion_data.synthetic import verify_code
     from shion_data.synthetic_v8_diversity import ast_constructs
+    required = _required_constructs(record["category"])
     code = extract_code(text or "")
     if not code.strip():
         # Timeout/erreur backend : échec du cas, pas un programme
@@ -473,12 +497,12 @@ def score(record, text):
                       and imposed in constructs["function_calls"])
     signature_ok = bool(defs.get(imposed) == [params])
     structural = all(constructs.get(n)
-                     for n in REQUIRED[record["category"]])
+                     for n in required)
     scoped = _imposed_scoped_constructs(
         code, imposed, constructs["function_calls"]) \
         if check["parse"] else {}
     structural_scoped = all(scoped.get(n)
-                            for n in REQUIRED[record["category"]])
+                            for n in required)
     semantic_ok = _extra_call_check(
         record, code, defs, constructs["function_calls"]) \
         if check["parse"] else False

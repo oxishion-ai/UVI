@@ -40,3 +40,27 @@ panel v10, le lot contrat 48 et le générateur v11.
 
 Aucune inférence ni entraînement avant la revue de Ylan de
 ce plan aligné et la preuve du lanceur à blanc.
+
+## Correction Ylan 6426651989 (avant toute génération)
+
+- Rappels transmis corrigés : boucle WHILE `%% condition ->`
+  et répétition `% n ->` (les chaînes littérales portaient
+  `%%%%` / `%% n`, doublés à tort). Test du texte final
+  transmis ajouté, pas seulement des empreintes.
+- Scorer du comparatif : branchement explicite des deux
+  catégories du lot (`def_while_countdown_named`,
+  `def_condition_loop_cap_named`), catégorie inconnue
+  refusée fail-closed ; métrique inchangée. Vérification à
+  blanc des 12 paires avec références et négatifs
+  (nom/signature, condition hors boucle, retour/trace
+  faux) seulement — aucune requête modèle.
+- Nouvelle ancre manifeste régénérée avant génération :
+  `a1265e7fc1d5b34b03719e64fb394d6051bd113ab56fcefb325c1fa11a16911a`.
+- Interprétation : extension indépendante, pas une
+  réplication stricte du rappel court 7875269154 (le rappel
+  ajoute aussi `_retour` et `CALL`) ; contraste interne
+  valable, attribution à un élément précis impossible,
+  scores A/B des deux lots non fusionnables.
+- Plan triplet : rappels sans aucun `%`, non affectés par
+  ce correctif ; son scorer reste à fixer selon la revue
+  de lecture 6426697054 avant tout test à blanc triplet.

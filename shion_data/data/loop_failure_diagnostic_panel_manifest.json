@@ -17,7 +17,7 @@
         "category": "def_while_countdown_named",
         "condition": "syntax_reminder",
         "position_in_case": 0,
-        "prompt_sha256": "0b09890aea219ca33475be9b3440d099415dae4e4b89e2054987fef1a7a3225f"
+        "prompt_sha256": "9c25501fbff956454eb5a112ddac62f05983bcfeffbb28340fb686d79e3ffa6f"
       },
       {
         "case_id": "loopdiag-def_while_countdown_named-0000",
@@ -38,14 +38,14 @@
         "category": "def_while_countdown_named",
         "condition": "syntax_reminder",
         "position_in_case": 1,
-        "prompt_sha256": "fd1c23edc15ab3f726d101e2e524e077674f49302072197eda52512491bfaba9"
+        "prompt_sha256": "18daddeaeab89827cb16246990783c020b3dc91b31d7705b6d4a1e87bcf98fcd"
       },
       {
         "case_id": "loopdiag-def_while_countdown_named-0002",
         "category": "def_while_countdown_named",
         "condition": "syntax_reminder",
         "position_in_case": 0,
-        "prompt_sha256": "d863a19177300b3f07521e16788c9ad3c696b03c016b11f19e82ab23b7382c2a"
+        "prompt_sha256": "f81b13e2e136b68f05f34f50f7d26cb114fc900b26ca44667c4e48e77864441e"
       },
       {
         "case_id": "loopdiag-def_while_countdown_named-0002",
@@ -66,14 +66,14 @@
         "category": "def_condition_loop_cap_named",
         "condition": "syntax_reminder",
         "position_in_case": 1,
-        "prompt_sha256": "0ee8941c308ccf7e976563c9194890baa2ee3e72d0e8c56e0a2fa06b9053583f"
+        "prompt_sha256": "e842c0ea5c74fe3d550d6c54589cf9e111e20acbf70d79cfba48be035a09106e"
       },
       {
         "case_id": "loopdiag-def_condition_loop_cap_named-0001",
         "category": "def_condition_loop_cap_named",
         "condition": "syntax_reminder",
         "position_in_case": 0,
-        "prompt_sha256": "e6233c6a555a6bbf828e349de6775bbac88cd75f8a7e26bc586e3229dd144c89"
+        "prompt_sha256": "d0d3282cd141249cb7b30030f3dc0025b813c399c8b92f375b36f7a6cb80477b"
       },
       {
         "case_id": "loopdiag-def_condition_loop_cap_named-0001",
@@ -94,10 +94,10 @@
         "category": "def_condition_loop_cap_named",
         "condition": "syntax_reminder",
         "position_in_case": 1,
-        "prompt_sha256": "85cdf1ea63210f23ecf6cb7d13523d686678ba2e94b5b95ffb1e90cc67610ae5"
+        "prompt_sha256": "96d435adb5e25be5e9877fbdcdedcaf7cdf4f2c16fe28698ffc9c4accd0c03cf"
       }
     ],
-    "protocol_sha256": "eff491c48f1db67a9fa02a59461686ecaf585280c2b1f56775610cafe4892455",
+    "protocol_sha256": "fa06acfd03f58b15d1a733a770dcb4f11d110fee67ccad3bd699af27acf0ba89",
     "scope": "lot diagnostic distinct figé avant génération ; les 24 cas du comparatif ne sont pas recyclés ; mesure ciblée, pas de généralisation",
     "cases": [
       {
@@ -201,5 +201,5 @@
       }
     ]
   },
-  "manifest_sha256": "50617226e6e50b311dba9cfeffa6746c5076fa0e4550988cc65642ec614b4024"
+  "manifest_sha256": "a1265e7fc1d5b34b03719e64fb394d6051bd113ab56fcefb325c1fa11a16911a"
 }

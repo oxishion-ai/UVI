@@ -113,6 +113,15 @@ PROTOCOL = {
                  "sortie brute publié",
     "gate": "aucune inférence ni entraînement avant revue "
             "Ylan de ce plan aligné et du lanceur à blanc",
+    "interpretation": "extension indépendante, pas une "
+                      "réplication stricte du rappel court "
+                      "7875269154 : ici le rappel ajoute "
+                      "aussi _retour et CALL ; le contraste "
+                      "interne est valable, mais aucun gain "
+                      "ne peut être attribué à un élément "
+                      "précis et les scores A/B des deux "
+                      "lots ne sont pas fusionnables "
+                      "(Ylan 6426651989)",
 }
 
 
@@ -241,12 +250,12 @@ def generate_panel(eval_prompt_hashes=(), eval_output_hashes=()):
 SYNTAX_REMINDERS = {
     "def_while_countdown_named": (
         " Rappel ciblé de syntaxe : en-tête "
-        "`DEF Nom(a, b) ->`, boucle WHILE `%%%% condition ->`, "
+        "`DEF Nom(a, b) ->`, boucle WHILE `%% condition ->`, "
         "corps indenté de 4 espaces, `_retour = ...` dans la "
         "fonction, puis `CALL Nom(...) -> x` et `! x`."),
     "def_condition_loop_cap_named": (
         " Rappel ciblé de syntaxe : en-tête "
-        "`DEF Nom(a, b, c) ->`, répétition `%% n ->`, "
+        "`DEF Nom(a, b, c) ->`, répétition `% n ->`, "
         "condition imbriquée `~ condition ->` avec branche "
         "`|| ->`, corps indentés de 4 espaces, "
         "`_retour = ...`, puis `CALL Nom(...) -> x` et `! x`."),

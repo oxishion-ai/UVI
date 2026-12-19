@@ -31,7 +31,7 @@ CATEGORIES = ("assignment_only", "retour_only", "call_only",
               "triplet_combined")
 PER_CATEGORY = 3
 REQUIRED = {
-    "assignment_only": (),
+    "assignment_only": ("function",),
     "retour_only": ("function",),
     "call_only": ("function",),
     "triplet_combined": ("function",),
@@ -54,19 +54,29 @@ PROTOCOL = {
     "cases": 12,
     "cases_per_family": 3,
     "families": {
-        "assignment_only": "assignations au niveau supérieur "
-                           "puis affichage ; ni DEF, ni CALL, "
-                           "ni _retour",
-        "retour_only": "DEF imposée simple, résultat renseigné "
-                       "dans _retour, aucun affichage dans la "
-                       "fonction",
-        "call_only": "DEF identité imposée ; l'enjeu est "
-                     "CALL Nom(...) -> destination puis "
-                     "affichage de la destination",
-        "triplet_combined": "assignation dans la DEF, _retour, "
-                            "CALL -> destination, affichage ; "
-                            "sans boucle ni condition",
+        "assignment_only": "même squelette commun, parties "
+                           "_retour et CALL déjà écrites ; "
+                           "seules les assignations dans la "
+                           "DEF imposée sont à écrire",
+        "retour_only": "même squelette commun, assignations "
+                       "et CALL déjà écrits ; seul _retour "
+                       "dans la DEF imposée est à écrire",
+        "call_only": "même squelette commun, DEF complète "
+                     "déjà écrite ; seuls CALL -> destination "
+                     "et affichages sont à écrire",
+        "triplet_combined": "même squelette commun, en-tête "
+                            "seul donné ; assignations, "
+                            "_retour, CALL et affichages à "
+                            "écrire",
     },
+    "causal_isolation": "3 groupes appariés : dans chaque "
+                        "groupe, les 4 familles partagent "
+                        "nom, signature (arité 2), calcul "
+                        "(produit + marge), appels et appel "
+                        "hors exemples ; seul le trou du "
+                        "squelette diffère. Même squelette "
+                        "dans les deux bras rappel/sans "
+                        "rappel d'une paire (Ylan 6426697054)",
     "conditions_per_case": ["syntax_reminder", "no_reminder"],
     "condition_order": "alterné par cas (index global pair : "
                        "rappel d'abord ; impair : sans rappel "
@@ -85,8 +95,9 @@ PROTOCOL = {
              "run Micro décidé ici",
     "primary_criteria": ["parse", "component_diagnostic"],
     "component_diagnostics": {
-        "assignment_form": "assignation(s) au niveau "
-                           "supérieur présente(s) ; "
+        "assignment_form": "assignation(s) intermédiaire(s) "
+                           "dans le corps de la DEF imposée "
+                           "(jamais au niveau supérieur) ; "
                            "l'affichage ne remplace pas "
                            "l'assignation",
         "retour_form": "_retour assigné dans le corps de la "
@@ -104,16 +115,23 @@ PROTOCOL = {
                           "signature_compliance",
                           "semantic_check_passed",
                           "full_compliance"],
-    "full_compliance": "vm_faithful_dev AND "
+    "full_compliance": "parse AND run AND vm_faithful_dev "
+                       "(appel hors exemples inclus) AND "
                        "imposed_name_compliance AND "
-                       "signature_compliance (same case, "
-                       "familles avec DEF uniquement)",
-    "reading_preregistered": "par famille et condition "
-        "appariée : parse puis diagnostic du composant isolé ; "
-        "un échec combiné avec composants isolés réussis "
-        "indique un problème de composition, un échec isolé "
-        "indique le composant à travailler ; pas de "
-        "généralisation à partir de 12 cas",
+                       "signature_compliance AND "
+                       "assignment_form AND retour_form AND "
+                       "call_form AND no forbidden construct "
+                       "(boucle/condition/DEF supplémentaire/"
+                       "UnknownNode), même cas, toutes "
+                       "familles ; deux sorties littérales "
+                       "sans assignation échouent même si "
+                       "les valeurs sont justes",
+    "reading_preregistered": "par groupe apparié et "
+        "condition : parse puis diagnostic du composant "
+        "testé ; composants isolés réussis et combiné échoué "
+        "sur le même calcul/arité = indice de composition, "
+        "composant isolé échoué = composant à travailler ; "
+        "pas de généralisation à partir de 12 cas",
     "exclusions": [
         "les 24 cas du comparatif et les 6 du diagnostic 3+3 "
         "ne sont ni recyclés ni réutilisés comme "
@@ -134,8 +152,8 @@ PROTOCOL = {
 }
 
 
-def _rec(cat, idx, prompt, code, expected, semantic=None,
-         imposed=True):
+def _rec(cat, idx, prompt, code, expected, semantic,
+         group_id, skeleton):
     check = verify_code(code, expected)
     if not (check["parse"] and check["run"] and check["vm_agree"]
             and check["output_match"]):
@@ -143,114 +161,132 @@ def _rec(cat, idx, prompt, code, expected, semantic=None,
                          % (cat, check))
     return {
         "id": "triplet-%s-%04d" % (cat, idx), "category": cat,
+        "group_id": group_id,
+        "tested_component": {
+            "assignment_only": "assignment",
+            "retour_only": "retour",
+            "call_only": "call",
+            "triplet_combined": "triplet"}[cat],
+        "skeleton": skeleton,
         "messages": [
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": prompt},
             {"role": "assistant",
              "content": "```uvi\n" + code + "```"}],
         "expected_output": expected,
-        "imposed_name_applicable": imposed,
+        "imposed_name_applicable": True,
         "required_constructs": list(REQUIRED[cat]),
         "semantic_check": semantic}
 
 
-def generate_panel(eval_prompt_hashes=(), eval_output_hashes=()):
-    rng = random.Random(SEED)
-    records = []
-    names = iter(_NAMES)
-
+def _groups(rng):
+    """3 groupes appariés : même nom/signature/calcul/appels
+    pour les 4 familles d'un groupe (Ylan 6426697054)."""
+    groups = []
     for i in range(PER_CATEGORY):
-        a, b, c = rng.randint(3, 19), rng.randint(2, 9), \
-            rng.randint(2, 5)
-        code = (HEADER + "reserve = %d\nreserve = reserve + %d\n"
-                "! reserve\nreserve = reserve * %d\n! reserve\n"
-                % (a, b, c))
-        prompt = _CTX + (
-            "Sans fonction : pars d'une réserve de %d, ajoute "
-            "%d et affiche-la, puis multiplie le résultat "
-            "par %d, en renseignant la variable à chaque "
-            "étape, et affiche la réserve finale."
-            % (a, b, c))
-        records.append(_rec(
-            "assignment_only", i, prompt, code,
-            [str(a + b), str((a + b) * c)], imposed=False))
-
-    for i in range(PER_CATEGORY):
-        fn = next(names)
-        k, x, y = rng.randint(3, 17), rng.randint(4, 30), \
-            rng.randint(31, 60)
-        code = (HEADER + "DEF %s(entree) ->\n"
-                "    resultat = entree + %d\n"
-                "    _retour = resultat\n"
-                "CALL %s(%d) -> premier\n! premier\n"
-                "CALL %s(%d) -> second\n! second\n"
-                % (fn, k, fn, x, fn, y))
-        prompt = _CTX + (
-            "La fonction imposée est `DEF %s(entree)` : elle "
-            "ajoute %d à son entrée et renvoie ce résultat "
-            "sans rien afficher elle-même. Affiche ensuite "
-            "les résultats pour %d puis %d."
-            % (fn, k, x, y))
-        extra = y + rng.randint(5, 15)
-        records.append(_rec(
-            "retour_only", i, prompt, code,
-            [str(x + k), str(y + k)],
-            {"type": "extra_call", "args": [extra],
-             "expected_extra": str(extra + k)}))
-
-    for i in range(PER_CATEGORY):
-        fn = next(names)
-        x, y = rng.randint(5, 40), rng.randint(41, 90)
-        code = (HEADER + "DEF %s(valeur) ->\n"
-                "    _retour = valeur\n"
-                "CALL %s(%d) -> recu\n! recu\n"
-                "CALL %s(%d) -> recu\n! recu\n"
-                % (fn, fn, x, fn, y))
-        prompt = _CTX + (
-            "Signature imposée : `DEF %s(valeur)`, qui renvoie "
-            "sa valeur inchangée. Appelle-la avec %d, range "
-            "le résultat dans une variable et affiche-la ; "
-            "recommence avec %d." % (fn, x, y))
-        extra = y + rng.randint(3, 12)
-        records.append(_rec(
-            "call_only", i, prompt, code, [str(x), str(y)],
-            {"type": "extra_call", "args": [extra],
-             "expected_extra": str(extra)}))
-
-    for i in range(PER_CATEGORY):
-        fn = next(names)
         k = rng.randint(2, 11)
         x, y = rng.randint(3, 12), rng.randint(2, 9)
         x2, y2 = x + rng.randint(2, 6), y + rng.randint(1, 5)
-
-        def run(a, b):
-            return a * b + k
-
-        code = (HEADER + "DEF %s(largeur, hauteur) ->\n"
-                "    surface = largeur * hauteur\n"
-                "    surface = surface + %d\n"
-                "    _retour = surface\n"
-                "CALL %s(%d, %d) -> aire\n! aire\n"
-                "CALL %s(%d, %d) -> aire\n! aire\n"
-                % (fn, k, fn, x, y, fn, x2, y2))
-        prompt = _CTX + (
-            "La fonction imposée est `DEF %s(largeur, "
-            "hauteur)` : calcule le produit des deux côtés, "
-            "ajoute %d de marge, et renvoie le total. Affiche "
-            "les résultats pour (%d, %d) puis (%d, %d)."
-            % (fn, k, x, y, x2, y2))
         extra = (x2 + 3, y2 + 2)
-        records.append(_rec(
-            "triplet_combined", i, prompt, code,
-            [str(run(x, y)), str(run(x2, y2))],
-            {"type": "extra_call", "args": list(extra),
-             "expected_extra": str(run(*extra))}))
+        groups.append({
+            "index": i, "fn": _NAMES[i], "k": k,
+            "calls": [(x, y), (x2, y2)], "extra": extra})
+    return groups
+
+
+def _reference(group):
+    fn, k = group["fn"], group["k"]
+    (x, y), (x2, y2) = group["calls"]
+    code = (HEADER + "DEF %s(largeur, hauteur) ->\n"
+            "    surface = largeur * hauteur\n"
+            "    surface = surface + %d\n"
+            "    _retour = surface\n"
+            "CALL %s(%d, %d) -> aire\n! aire\n"
+            "CALL %s(%d, %d) -> aire\n! aire\n"
+            % (fn, k, fn, x, y, fn, x2, y2))
+    expected = [str(x * y + k), str(x2 * y2 + k)]
+    semantic = {"type": "extra_call",
+                "args": list(group["extra"]),
+                "expected_extra": str(
+                    group["extra"][0] * group["extra"][1] + k)}
+    return code, expected, semantic
+
+
+def _skeleton(category, group):
+    """Squelette commun : parties non testées déjà écrites,
+    trou explicite sur le seul composant testé (combiné :
+    corps et appels à écrire). Même squelette dans les deux
+    bras rappel/sans rappel."""
+    fn, k = group["fn"], group["k"]
+    (x, y), (x2, y2) = group["calls"]
+    head = HEADER + "DEF %s(largeur, hauteur) ->\n" % fn
+    assigns = ("    surface = largeur * hauteur\n"
+               "    surface = surface + %d\n" % k)
+    retour = "    _retour = surface\n"
+    calls = ("CALL %s(%d, %d) -> aire\n! aire\n"
+             "CALL %s(%d, %d) -> aire\n! aire\n"
+             % (fn, x, y, fn, x2, y2))
+    if category == "assignment_only":
+        return head + "    ... assignations à écrire ...\n" \
+            + retour + calls
+    if category == "retour_only":
+        return head + assigns \
+            + "    ... _retour à écrire ...\n" + calls
+    if category == "call_only":
+        return head + assigns + retour \
+            + "... CALL et affichages à écrire ...\n"
+    return head + "    ... corps à écrire ...\n" \
+        + "... CALL et affichages à écrire ...\n"
+
+
+_TASKS = {
+    "assignment_only": "remplace la ligne des assignations "
+                       "par les assignations dans la "
+                       "fonction",
+    "retour_only": "remplace la ligne du retour par le "
+                   "renseignement de _retour",
+    "call_only": "remplace la ligne finale par les deux "
+                 "appels et leurs affichages",
+    "triplet_combined": "remplace les deux lignes en "
+                        "pointillés par le corps de la "
+                        "fonction puis les deux appels et "
+                        "leurs affichages",
+}
+
+
+def generate_panel(eval_prompt_hashes=(), eval_output_hashes=()):
+    rng = random.Random(SEED)
+    groups = _groups(rng)
+    records = []
+    for category in CATEGORIES:
+        for group in groups:
+            fn, k = group["fn"], group["k"]
+            (x, y), (x2, y2) = group["calls"]
+            code, expected, semantic = _reference(group)
+            skeleton = _skeleton(category, group)
+            prompt = _CTX + (
+                "La fonction imposée est `DEF %s(largeur, "
+                "hauteur)` : elle calcule le produit des "
+                "deux côtés, ajoute %d de marge dans une "
+                "variable intermédiaire, et renvoie le "
+                "total. Appels : (%d, %d) puis (%d, %d), "
+                "résultat rangé dans `aire` et affiché à "
+                "chaque fois. Complète ce squelette : %s. "
+                "Renvoie le programme complet, sans ligne "
+                "en pointillés.\n```uvi\n%s```"
+                % (fn, k, x, y, x2, y2, _TASKS[category],
+                   skeleton))
+            records.append(_rec(
+                category, group["index"], prompt, code,
+                expected, semantic,
+                "triplet-group-%04d" % group["index"],
+                skeleton))
 
     prompts = [r["messages"][1]["content"] for r in records]
-    codes = [r["messages"][2]["content"] for r in records]
-    if len(set(prompts)) != len(prompts) or \
-            len(set(codes)) != len(codes):
-        raise ValueError("doublon exact dans le lot")
+    if len(set(prompts)) != len(prompts):
+        raise ValueError("doublon exact de prompt dans le lot")
+    # Codes de référence volontairement identiques entre les
+    # 4 familles d'un groupe : même calcul, même arité.
     ph, oh = set(eval_prompt_hashes), set(eval_output_hashes)
     for r in records:
         if prompt_digest(r["messages"][1]["content"]) in ph:
@@ -262,22 +298,22 @@ def generate_panel(eval_prompt_hashes=(), eval_output_hashes=()):
 
 SYNTAX_REMINDERS = {
     "assignment_only": (
-        " Rappel ciblé de syntaxe : assignation "
-        "`variable = expression`, réassignation "
-        "`variable = variable + n`, affichage `! variable`."),
+        " Rappel ciblé de syntaxe : assignations indentées "
+        "dans la fonction, `surface = largeur * hauteur` "
+        "puis `surface = surface + n`."),
     "retour_only": (
         " Rappel ciblé de syntaxe : en-tête "
-        "`DEF Nom(x) ->`, corps indenté de 4 espaces, "
-        "`_retour = resultat` dans la fonction, puis "
-        "`CALL Nom(...) -> y` et `! y`."),
+        "`DEF Nom(largeur, hauteur) ->`, corps indenté de "
+        "4 espaces, `_retour = surface` dans la fonction."),
     "call_only": (
         " Rappel ciblé de syntaxe : appel "
-        "`CALL Nom(valeur) -> destination`, puis affichage "
-        "`! destination` ; un appel ne s'écrit pas comme "
+        "`CALL Nom(largeur, hauteur) -> aire`, puis "
+        "affichage `! aire` ; un appel ne s'écrit pas comme "
         "une expression."),
     "triplet_combined": (
-        " Rappel ciblé de syntaxe : `DEF Nom(a, b) ->`, "
-        "assignations indentées, `_retour = total`, puis "
+        " Rappel ciblé de syntaxe : "
+        "`DEF Nom(largeur, hauteur) ->`, assignations "
+        "indentées, `_retour = surface`, puis "
         "`CALL Nom(...) -> aire` et `! aire`."),
 }
 
@@ -333,6 +369,10 @@ def panel_manifest(records):
                  "généralisation",
         "cases": [{
             "id": r["id"], "category": r["category"],
+            "group_id": r["group_id"],
+            "tested_component": r["tested_component"],
+            "skeleton_sha256": hashlib.sha256(
+                r["skeleton"].encode()).hexdigest(),
             "prompt_sha256": prompt_digest(
                 r["messages"][1]["content"]),
             "code_sha256": code_digest(
@@ -358,3 +398,152 @@ def manifest_sha256(manifest):
     return hashlib.sha256(json.dumps(
         manifest, sort_keys=True, ensure_ascii=False
     ).encode()).hexdigest()
+
+
+def score_triplet(record, text):
+    """Scorer du lot triplet, contrat fixé avant test à blanc
+    (Ylan 6426697054). Aucune génération ici.
+
+    - assignment_form : assignations intermédiaires dans le
+      corps de la DEF imposée, jamais au niveau supérieur
+      (vaut aussi pour le combiné) ;
+    - retour_form : _retour assigné dans la DEF imposée,
+      aucun affichage dans la fonction ;
+    - call_form : au moins deux CALL imposés au niveau
+      supérieur avec destination affichée, aucun appel en
+      expression ;
+    - full_compliance : règle explicite du protocole, toutes
+      familles ; deux sorties littérales sans assignation et
+      les constructions interdites (boucle/condition/DEF
+      supplémentaire/UnknownNode) échouent même si les
+      valeurs affichées sont justes.
+    """
+    import re
+
+    import uvi_engine as engine
+    from shion_data.dev_evaluator import extract_code
+
+    if record["category"] not in CATEGORIES:
+        raise ValueError(
+            "catégorie triplet inconnue: %r (fail-closed)"
+            % (record["category"],))
+    code = extract_code(text or "")
+    if code.strip():
+        check = verify_code(code, record["expected_output"])
+    else:
+        check = {"parse": False, "run": False,
+                 "vm_agree": False, "output_match": False}
+    match = re.search(r"DEF\s+([A-Za-z_]\w*)\s*\(([^)]*)\)",
+                      record["messages"][1]["content"])
+    imposed = match.group(1)
+    params = [p.strip() for p in match.group(2).split(",")
+              if p.strip()]
+    nodes = []
+    if check["parse"]:
+        try:
+            nodes = engine.UVIParser(
+                engine.UVILexer()).parse_program(
+                    code.splitlines())
+        except Exception:
+            nodes = []
+    defs = [n for n in nodes if isinstance(n, engine.DefNode)]
+    imposed_defs = [n for n in defs if n.name == imposed]
+    body = imposed_defs[0].body if len(imposed_defs) == 1 else []
+
+    def walk(children):
+        for node in children or []:
+            yield node
+            for field in ("body", "then_block", "else_block"):
+                sub = getattr(node, field, None)
+                if isinstance(sub, list):
+                    yield from walk(sub)
+
+    all_nodes = list(walk(nodes))
+    forbidden = bool(
+        len(defs) > 1
+        or any(isinstance(n, (engine.WhileNode, engine.ForNode,
+                              engine.IfNode))
+               or type(n).__name__ == "UnknownNode"
+               for n in all_nodes))
+    intermediate = [
+        n for n in body
+        if isinstance(n, engine.AssignNode)
+        and n.var != "_retour" and not n.is_call
+        and any(re.search(r"\b%s\b" % re.escape(p), n.expr)
+                or re.search(r"\b%s\b" % re.escape(n.var),
+                             n.expr)
+                for p in params)]
+    top_assignments = [
+        n for n in nodes if isinstance(n, engine.AssignNode)]
+    assignment_form = bool(
+        len(imposed_defs) == 1 and intermediate
+        and not top_assignments)
+    retour_form = bool(
+        len(imposed_defs) == 1
+        and any(isinstance(n, engine.AssignNode)
+                and n.var == "_retour" for n in body)
+        and not any(isinstance(n, engine.PrintNode)
+                    for n in body))
+    top_calls = [n for n in nodes
+                 if isinstance(n, engine.CallNode)
+                 and n.name == imposed and n.dest]
+    printed_dests = [n.expr.strip() for n in nodes
+                     if isinstance(n, engine.PrintNode)]
+    call_in_expression = any(
+        isinstance(n, engine.AssignNode)
+        and (n.is_call
+             or re.search(r"\b%s\s*\(" % re.escape(imposed),
+                          n.expr))
+        for n in all_nodes)
+    call_form = bool(
+        len(top_calls) >= 2
+        and all(n.dest in printed_dests for n in top_calls)
+        and not call_in_expression)
+    name_ok = bool(len(imposed_defs) == 1 and top_calls)
+    signature_ok = bool(
+        len(imposed_defs) == 1
+        and list(imposed_defs[0].params) == params)
+    semantic_ok = False
+    if check["parse"] and imposed_defs:
+        semantic = record["semantic_check"]
+        variant = (code.rstrip("\n")
+                   + "\nCALL %s(%s) -> controle_triplet\n"
+                     "! controle_triplet\n"
+                   % (imposed, ", ".join(
+                       str(a) for a in semantic["args"])))
+        extra = verify_code(
+            variant, list(record["expected_output"])
+            + [semantic["expected_extra"]])
+        semantic_ok = bool(extra["parse"] and extra["run"]
+                           and extra["vm_agree"]
+                           and extra["output_match"])
+    vm = bool(check["parse"] and check["run"]
+              and check["vm_agree"] and check["output_match"]
+              and semantic_ok)
+    component = {
+        "assignment_only": assignment_form,
+        "retour_only": retour_form,
+        "call_only": call_form,
+        "triplet_combined": bool(assignment_form
+                                 and retour_form
+                                 and call_form),
+    }[record["category"]]
+    full = bool(check["parse"] and check["run"] and vm
+                and name_ok and signature_ok
+                and assignment_form and retour_form
+                and call_form and not forbidden)
+    return {
+        "id": record["id"], "category": record["category"],
+        "group_id": record["group_id"],
+        "parse": bool(check["parse"]),
+        "run": bool(check["run"]),
+        "vm_faithful_dev": vm,
+        "assignment_form": assignment_form,
+        "retour_form": retour_form,
+        "call_form": call_form,
+        "component_diagnostic": bool(component),
+        "imposed_name_compliance": name_ok,
+        "signature_compliance": signature_ok,
+        "semantic_check_passed": semantic_ok,
+        "forbidden_constructs_present": forbidden,
+        "full_compliance": full}
