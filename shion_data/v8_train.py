@@ -248,10 +248,57 @@ def preflight(args) -> dict:
         raise ValueError(
             "baseline non liée au checkpoint v5 mesuré "
             "(SHA état absent ou différent) : remesurer")
-    for label in ("v5_reference_T0.2", "greedy"):
-        if not (results.get(label) or {}).get("settings"):
+    # Revue Ylan 6422957154 : en phase, la baseline doit désigner
+    # l'état de départ --resume lui-même, pas un autre checkpoint.
+    if args.resume_mode == "phase" and \
+            _sha256_file(args.resume) != \
+            binding["checkpoint_state_sha256"]:
+        raise ValueError(
+            "baseline liée à un autre checkpoint que --resume "
+            "en phase : remesurer sur l'état de départ")
+    # Empreintes des fichiers réellement chargés pour l'inférence.
+    inference = binding.get("inference_files_sha256") or {}
+    if set(inference) != {"meta.json", "bpe_merges.json"}:
+        raise ValueError(
+            "baseline sans empreintes meta/BPE du checkpoint")
+    for name, sha in inference.items():
+        path = os.path.join(baseline.get("checkpoint") or "", name)
+        if not os.path.isfile(path) or _sha256_file(path) != sha:
             raise ValueError(
-                "baseline sans réglages de décodage (%s)" % label)
+                "baseline : fichier d'inférence %s différent" % name)
+    from shion_data.synthetic_v8_diversity import DEV_SEED
+    if baseline.get("dev_n") != 60 or \
+            binding.get("dev_seed") != DEV_SEED or \
+            binding.get("generation_seed") != 1234:
+        raise ValueError("baseline : dev_n/graines inattendus")
+    expected_settings = {
+        "v5_reference_T0.2": {"temperature": 0.2, "top_p": 0.9,
+                              "repetition_penalty": 1.0},
+        "greedy": {"temperature": 0.0, "top_p": 0.9,
+                   "repetition_penalty": 1.0}}
+    for label, expected in expected_settings.items():
+        row = results.get(label) or {}
+        settings = row.get("settings") or {}
+        if row.get("n") != 60 or any(
+                settings.get(k) != v for k, v in expected.items()):
+            raise ValueError(
+                "baseline : n/réglages inattendus (%s)" % label)
+    # En exact, on ne compare pas au checkpoint courant (interrompu)
+    # mais on conserve/contrôle l'empreinte baseline + origine.
+    baseline_fingerprint = __import__("hashlib").sha256(
+        open(args.dev_baseline, "rb").read()
+        + binding["checkpoint_state_sha256"].encode()
+        + dev_hash.encode()).hexdigest()
+    if args.resume_mode == "exact":
+        manifest_path = os.path.join(args.out, "v8_manifest.json")
+        if os.path.isfile(manifest_path):
+            with open(manifest_path, encoding="utf-8") as handle:
+                prior = json.load(handle)
+            if prior.get("baseline_fingerprint") not in (
+                    None, baseline_fingerprint):
+                raise ValueError(
+                    "exact : empreinte baseline/origine différente "
+                    "du manifeste de la phase")
     guard = dev60 + dev120
     records, stats = generate_dataset(
         args.count, eval_prompt_hashes=prompt_hashes,
@@ -291,6 +338,7 @@ def preflight(args) -> dict:
             "separation_dev60": separation,
             "separation_dev120": separation120,
             "merges_sha256": merges_sha,
+            "baseline_fingerprint": baseline_fingerprint,
             "baseline": {k: {x: v[x] for x in
                              ("parse", "run", "exact_trace",
                               "vm_faithful_dev",
@@ -345,6 +393,8 @@ def main(argv=None) -> int:
                 "separation_dev60": checked["separation_dev60"],
                 "separation_dev120": checked["separation_dev120"],
                 "dev_baseline_v5": checked["baseline"],
+                "baseline_fingerprint":
+                    checked["baseline_fingerprint"],
                 "merges_sha256": checked["merges_sha256"],
                 "eval_filter_tasks": checked["n_eval"]}
     with open(os.path.join(args.out, "v8_manifest.json"), "w",

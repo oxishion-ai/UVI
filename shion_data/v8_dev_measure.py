@@ -71,7 +71,14 @@ def main(argv=None) -> int:
         "dev_prompt_hashes_sha256": hashlib.sha256(
             "\n".join(sorted(r["prompt_sha256"]
                               for r in dev)).encode()).hexdigest(),
-        "dev_seed": DEV_SEED, "generation_seed": 1234}
+        "dev_seed": DEV_SEED, "generation_seed": 1234,
+        "inference_files_sha256": {
+            name: hashlib.sha256(open(
+                os.path.join(args.checkpoint, name),
+                "rb").read()).hexdigest()
+            for name in ("meta.json", "bpe_merges.json")
+            if os.path.isfile(os.path.join(
+                args.checkpoint, name))}}
     out = {"checkpoint": args.checkpoint, "binding": binding,
            "dev_stats": stats, "dev_n": len(dev), "results": {}}
     for label, cfg in settings.items():
