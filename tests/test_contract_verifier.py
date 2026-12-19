@@ -220,14 +220,19 @@ def test_imposed_while_absent_despite_good_output():
     assert verdict["status"] == "gap" and not verdict["ok"]
 
 
-def test_imposed_while_present_verified():
+def test_imposed_while_present_is_presence_only():
+    # Présence AST != emploi effectif (Ylan 6426072555) :
+    # étiquetée présence, emploi effectif non vérifiable.
     prompt = "Affiche 42 avec une boucle WHILE (`%%`)."
     code = (HEADER + "i = 0\n%% i < 1 ->\n"
             "    i = i + 1\n! 42\n")
     verdict = verify_contract(prompt, code, ["42"])
-    assert verdict["status"] == "verified" and verdict["ok"]
-    assert any(k.startswith("construct:")
+    assert verdict["status"] == "unverifiable"
+    assert not verdict["ok"]
+    assert any(k.startswith("construct_presence:")
                for k in verdict["covered"])
+    assert not any(k.startswith("construct_effective_use:")
+                   for k in verdict["covered"])
 
 
 def test_imposed_condition_absent_is_gap():
@@ -244,3 +249,59 @@ def test_while_only_in_uncalled_function_is_gap():
             "    _retour = i\n! 42\n")
     verdict = verify_contract(prompt, code, ["42"])
     assert verdict["first_gap"] == "construct_missing"
+
+
+# --- Régressions Ylan 6426072555 : présence != emploi effectif ---
+
+
+def test_zero_turn_while_constant_display_not_verified():
+    prompt = "Affiche 42 avec une boucle WHILE (`%%`)."
+    code = (HEADER + "i = 0\n%% i < 0 ->\n"
+            "    i = i + 1\n! 42\n")
+    verdict = verify_contract(prompt, code, ["42"])
+    assert verdict["status"] == "unverifiable"
+    assert not verdict["ok"]
+    assert any("emploi effectif" in verdict["explanation"]
+               for _ in [0])
+
+
+def test_repetition_wrong_literal_is_gap():
+    prompt = "Affiche 1 sept fois avec une répétition (`% 7`)."
+    code = HEADER + "% 1 ->\n    ! 1\n"
+    verdict = verify_contract(prompt, code, ["1"])
+    assert verdict["first_gap"] == "construct_literal_mismatch"
+    assert verdict["status"] == "gap" and not verdict["ok"]
+    assert not any("répétition" in k
+                   for k in verdict["covered"]
+                   if k.startswith("construct_literal:"))
+
+
+def test_repetition_right_literal_presence_only():
+    prompt = "Affiche 1 sept fois avec une répétition (`% 7`)."
+    code = HEADER + "% 7 ->\n    ! 1\n"
+    verdict = verify_contract(prompt, code, ["1"] * 7)
+    # Littéral exact couvert, emploi effectif non vérifiable.
+    assert verdict["status"] == "unverifiable"
+    assert not verdict["ok"]
+    assert any(k.startswith("construct_literal:")
+               for k in verdict["covered"])
+    assert any(k.startswith("construct_presence:")
+               for k in verdict["covered"])
+
+
+def test_repetition_non_literal_count_unverifiable():
+    prompt = "Affiche 1 sept fois avec une répétition (`% 7`)."
+    code = HEADER + "n = 7\n% n ->\n    ! 1\n"
+    verdict = verify_contract(prompt, code, ["1"] * 7)
+    assert verdict["status"] == "unverifiable"
+    assert not verdict["ok"]
+
+
+def test_condition_present_effective_use_unverifiable():
+    prompt = "Affiche 42 avec une condition (~)."
+    code = HEADER + "~ 1 == 1 ->\n    ! 42\n"
+    verdict = verify_contract(prompt, code, ["42"])
+    assert verdict["status"] == "unverifiable"
+    assert not verdict["ok"]
+    assert any(k.startswith("construct_presence:")
+               for k in verdict["covered"])

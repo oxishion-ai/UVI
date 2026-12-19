@@ -19,7 +19,14 @@ Ordre des étapes (premier écart rapporté), statique d'abord :
 3. nom imposé et signature exacte (paramètres) ;
 4. constructions exigées présentes dans l'AST (boucle WHILE,
    répétition, condition, DEF+CALL) : une bonne sortie sans la
-   construction imposée n'est pas vérifiée (Ylan 6426043899) ;
+   construction imposée n'est pas vérifiée (Ylan 6426043899).
+   Présence != emploi effectif (Ylan 6426072555) : la présence
+   est étiquetée ``construct_presence:``, le nombre littéral
+   d'une répétition ``% N`` est contrôlé quand il est lisible,
+   et l'emploi effectif (tours réellement exécutés, branche
+   réellement prise) est ``unverifiable`` faute d'instrumentation
+   de couverture — un WHILE à zéro tour suivi d'un affichage
+   constant correct n'est donc jamais ``verified`` ;
 5. état protégé : exactement une écriture, non répétable
    (hors boucle et hors corps de fonction), inventaire
    d'effets explicite par instruction (affectation, retour de
@@ -47,6 +54,7 @@ CATEGORIES = (
     "imposed_name_mismatch", "signature_mismatch",
     "state_init_mismatch", "typed_state_mismatch",
     "protected_state_modified", "construct_missing",
+    "construct_literal_mismatch",
     "execution_error",
     "trace_silent", "trace_length", "trace_order",
     "trace_value",
@@ -106,15 +114,18 @@ def _ast_facts(code):
                 add_write(node.var, "", "input",
                           top_level, repeatable)
             elif isinstance(node, engine.WhileNode):
-                facts["constructs"].append(("while", in_def))
+                facts["constructs"].append(
+                    ("while", in_def, node.condition or ""))
                 visit(node.body, False, True, in_def)
                 continue
             elif isinstance(node, engine.ForNode):
-                facts["constructs"].append(("for", in_def))
+                facts["constructs"].append(
+                    ("for", in_def, node.count_expr or ""))
                 visit(node.body, False, True, in_def)
                 continue
             elif isinstance(node, engine.IfNode):
-                facts["constructs"].append(("if", in_def))
+                facts["constructs"].append(
+                    ("if", in_def, node.condition or ""))
                 visit(node.then_block, False, repeatable, in_def)
                 visit(node.else_block, False, repeatable, in_def)
                 continue
@@ -134,9 +145,12 @@ def _ast_facts(code):
     visit(nodes, True, False)
     # Construction comptée seulement si atteignable : hors
     # fonction, ou dans une fonction effectivement appelée.
+    facts["constructs_reachable"] = [
+        (kind, detail) for kind, in_def, detail
+        in facts["constructs"]
+        if in_def is None or in_def in facts["calls"]]
     facts["constructs_present"] = {
-        kind for kind, in_def in facts["constructs"]
-        if in_def is None or in_def in facts["calls"]}
+        kind for kind, _detail in facts["constructs_reachable"]}
     if facts["defs"] and facts["calls"]:
         facts["constructs_present"].add("def_call")
     return facts
@@ -234,10 +248,14 @@ def verify_contract(prompt, code, expected_output=None):
                 "Signature de %s : paramètres %s alors que la "
                 "consigne impose %s."
                 % (name, params, list(imposed["params"])), checks)
-    # 4. Constructions exigées présentes dans l'AST : une bonne
-    # sortie sans la boucle/condition imposée n'est pas un
-    # succès (Ylan 6426043899). Construction extraite mais non
-    # couverte par le vérificateur : non vérifiable.
+    # 4. Constructions exigées : présence AST étiquetée comme
+    # telle, jamais confondue avec l'emploi effectif
+    # (Ylan 6426043899, 6426072555). Une bonne sortie sans la
+    # construction imposée est un écart ; une construction
+    # présente mais peut-être jamais exécutée (WHILE à zéro
+    # tour, branche non prise) rend l'emploi effectif non
+    # vérifiable faute d'instrumentation de couverture.
+    # Construction extraite mais non couverte : non vérifiable.
     for label in contract["constructs"]:
         if label.startswith("boucle WHILE"):
             kind = "while"
@@ -249,7 +267,7 @@ def verify_contract(prompt, code, expected_output=None):
             kind = "def_call"
         else:
             kind = None
-        key = "construct:%s" % label
+        key = "construct_presence:%s" % label
         if kind is None:
             checks[key] = "unverifiable"
             unverifiable.append(
@@ -264,6 +282,39 @@ def verify_contract(prompt, code, expected_output=None):
                 "Construction exigée absente de l'AST : %s, "
                 "même si la sortie semble bonne." % label,
                 checks)
+        if kind == "for":
+            # Nombre littéral demandé contrôlé quand la
+            # consigne le donne (`% 7`) : `% 1` ne couvre pas
+            # l'obligation, même présent dans l'AST.
+            wanted = re.search(r"%\s*(\d+)", label)
+            counts = [detail.strip() for k, detail
+                      in facts["constructs_reachable"]
+                      if k == "for"]
+            literal_key = "construct_literal:%s" % label
+            if wanted and wanted.group(1) in counts:
+                checks[literal_key] = True
+            elif wanted and any(re.fullmatch(r"\d+", c)
+                                for c in counts):
+                checks[literal_key] = False
+                return _verdict(
+                    "construct_literal_mismatch",
+                    "Répétition présente mais nombre littéral "
+                    "%s au lieu du %s exigé (%s)."
+                    % (", ".join(counts), wanted.group(1),
+                       label), checks)
+            else:
+                checks[literal_key] = "unverifiable"
+                unverifiable.append(
+                    "nombre de répétitions non littéral (%s) : "
+                    "valeur demandée non vérifiable "
+                    "statiquement" % ", ".join(counts))
+        if kind in ("while", "for", "if"):
+            checks["construct_effective_use:%s" % label] = \
+                "unverifiable"
+            unverifiable.append(
+                "emploi effectif de %s non vérifiable : "
+                "présence AST seulement, tours/branche "
+                "réellement exécutés non instrumentés" % label)
     # Effets hors sous-ensemble suivi : l'état (protégé ou
     # initialisé) ne peut pas être certifié.
     if facts["untracked"] and (contract["protected"]
