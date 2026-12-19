@@ -59,9 +59,10 @@ import json
 import math
 import os
 import time
+from dataclasses import asdict
 from typing import Dict, Iterator, List, Optional, Tuple
 
-from .backend import GPU, to_numpy, xp as np
+from .backend import GPU, to_device, to_numpy, xp as np
 
 from . import tokenizer
 from .config import ShionConfig
@@ -143,22 +144,90 @@ class OffloadedAdam:
 def _safe_name(name: str) -> str:
     return name.replace(".", "_")
 
-# --- Tokenizer BPE / données synthétiques (Track B) -------------------------
-#
-# Le chemin historique reste le tokenizer octet (vocab 260) sur texte
-# brut. Le chemin BPE est opt-in par la config (tokenizer="bpe") ou par
-# --tokenizer bpe : le vocabulaire vient alors des fusions, jamais d'un
-# nombre tapé à la main, et l'empreinte des fusions est déclarée dans le
-# checkpoint et l'état de reprise.
+# --- Tokenizer BPE / données synthétiques (Track B, PR #6 reconstruite) ---
+# Chemin historique : tokenizer octet (vocab 260) sur texte brut. Chemin
+# BPE opt-in (config tokenizer="bpe" ou --tokenizer bpe) : vocabulaire
+# issu des fusions, empreinte déclarée dans checkpoint et état de reprise.
+# Les anciennes fusions MIXTES (synthétique + corpus historique déprécié,
+# première tête PR #5) sont refusées par empreinte de fichier ET empreinte
+# canonique, même renommées/reformatées ; le manifeste de provenance
+# CORRESPONDANT (<stem>_manifest.json) illisible, incohérent ou
+# déclarant le corpus historique est aussi refusé (fail-closed).
+# Les fusions à provenance autorisée (synthétique vérifié, corpus jouet
+# de test) restent acceptées : ce n'est pas une liste blanche fermée.
+
+_BLOCKED_MERGES_FILE_SHA256 = {
+    "5a3c28ac28c6f615e12572bba36ba9e643377d6fc56468f54e415bfd70824970",
+}
+_BLOCKED_MERGES_CANONICAL_SHA256 = {
+    "679d6d2d76ff46afee65fb0988cf8e79ad39ac3dd2bf0baa837c5a45fd344335",
+}
+
+
+def _check_merges_provenance(merges_path: str, bpe) -> None:
+    with open(merges_path, "rb") as handle:
+        file_sha = hashlib.sha256(handle.read()).hexdigest()
+    if file_sha in _BLOCKED_MERGES_FILE_SHA256 \
+            or bpe.merges_sha256() in _BLOCKED_MERGES_CANONICAL_SHA256:
+        raise ValueError(
+            "Fusions BPE refusées : artefact mixte entraîné aussi sur le "
+            "corpus historique déprécié (empreinte bloquée). Utiliser les "
+            "fusions synthétiques seules de shion_data/data/ "
+            "(bpe_merges.json PR #5 ou bpe_merges_synthetic.json PR #6).")
+    # Manifeste CORRESPONDANT à l'artefact : <stem>_manifest.json
+    # (bpe_merges.json -> bpe_merges_manifest.json, PR #5 ;
+    # bpe_merges_synthetic.json -> bpe_merges_synthetic_manifest.json,
+    # PR #6). Seul ce manifeste est contrôlé : celui d'un autre artefact
+    # coexistant dans le même dossier ne concerne pas celui-ci. Sans
+    # manifeste correspondant (fixtures locales), l'artefact reste
+    # accepté -- pas de liste blanche fermée. Mais un manifeste
+    # correspondant présent est vérifié fail-closed : illisible,
+    # incohérent (artifact ou empreinte) ou déclarant le corpus
+    # historique => refus, jamais de retour silencieux.
+    stem = os.path.splitext(os.path.basename(merges_path))[0]
+    manifest_path = os.path.join(
+        os.path.dirname(os.path.abspath(merges_path)),
+        stem + "_manifest.json")
+    if os.path.isfile(manifest_path):
+        try:
+            with open(manifest_path, "r", encoding="utf-8") as handle:
+                manifest = json.load(handle)
+        except (OSError, ValueError) as exc:
+            raise ValueError(
+                "Fusions BPE refusées : manifeste de provenance "
+                "correspondant illisible (%s) : %s"
+                % (manifest_path, exc)) from exc
+        if not isinstance(manifest, dict):
+            raise ValueError(
+                "Fusions BPE refusées : manifeste de provenance "
+                "correspondant incohérent (pas un objet JSON) : %s"
+                % manifest_path)
+        artifact = os.path.basename(str(manifest.get("artifact", "")))
+        if artifact != os.path.basename(merges_path):
+            raise ValueError(
+                "Fusions BPE refusées : le manifeste correspondant %s "
+                "désigne un autre artefact (%r != %r)."
+                % (manifest_path, artifact,
+                   os.path.basename(merges_path)))
+        declared = manifest.get("merges_sha256")
+        if declared != file_sha:
+            raise ValueError(
+                "Fusions BPE refusées : empreinte %s != manifeste de "
+                "provenance %s" % (file_sha, declared))
+        historical = manifest.get("historical_corpus") or {}
+        if not isinstance(historical, dict):
+            raise ValueError(
+                "Fusions BPE refusées : manifeste de provenance "
+                "correspondant incohérent (historical_corpus).")
+        if historical.get("trained_on"):
+            raise ValueError(
+                "Fusions BPE refusées : le manifeste déclare un "
+                "entraînement sur le corpus historique déprécié.")
+
 
 def resolve_tokenizer(config: ShionConfig, tokenizer_kind: Optional[str] = None,
                       merges_path: Optional[str] = None):
-    """Résout (config effective, encodeur, fusions|None).
-
-    - byte : vocab 260 obligatoire, comportement historique inchangé.
-    - bpe : `merges_path` obligatoire ; vocab_size = vocabulaire des
-      fusions ; l'empreinte des fusions entre dans la config effective
-      (donc dans meta.json et l'état de reprise)."""
+    """Résout (config effective, encodeur, fusions|None)."""
     from dataclasses import replace
     kind = tokenizer_kind or getattr(config, "tokenizer", "byte")
     if kind == "byte":
@@ -178,6 +247,7 @@ def resolve_tokenizer(config: ShionConfig, tokenizer_kind: Optional[str] = None,
                 "(le vocabulaire vient des fusions).")
         from .bpe import ByteBPE
         bpe = ByteBPE.load(merges_path)
+        _check_merges_provenance(merges_path, bpe)
         cfg = replace(config, tokenizer="bpe", vocab_size=bpe.vocab_size,
                       tokenizer_merges_sha256=bpe.merges_sha256())
         return cfg, (lambda text: bpe.encode(
@@ -247,12 +317,24 @@ def regenerate_synthetic_dataset(path: str, seed: int = 20261220,
     pipeline de données, seul ce chemin explicite l'utilise. Si le
     fichier public d'évaluation (PR #3) est fourni, la disjonction par
     empreintes est réappliquée à la génération."""
-    from shion_data.synthetic import generate_dataset, load_eval_digests, \
-        write_jsonl
+    from shion_data.synthetic import (assert_pinned_eval_source,
+                                     generate_dataset, load_eval_digests,
+                                     write_jsonl)
     from pathlib import Path
-    prompt_hashes, output_hashes = set(), set()
-    if eval_tasks_path and os.path.isfile(eval_tasks_path):
-        prompt_hashes, output_hashes, _n = load_eval_digests(eval_tasks_path)
+    # Sans --eval-tasks explicite, les empreintes publiques commitées du
+    # jeu figé PR #3 font foi : régénérer sans aucun filtrage produirait
+    # un autre jeu (autre SHA) en silence (revue Ylan PR #7).
+    eval_source = eval_tasks_path or os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        "shion_data", "data", "eval_digests.json")
+    if not os.path.isfile(eval_source):
+        raise ValueError(
+            "Régénération refusée : source d'empreintes d'évaluation "
+            "introuvable (%s) ; fournir --eval-tasks (jeu figé PR #3) "
+            "ou restaurer shion_data/data/eval_digests.json."
+            % eval_source)
+    assert_pinned_eval_source(eval_source)
+    prompt_hashes, output_hashes, _n = load_eval_digests(eval_source)
     records, _stats = generate_dataset(
         seed=seed, eval_prompt_hashes=prompt_hashes,
         eval_output_hashes=output_hashes)
@@ -260,14 +342,47 @@ def regenerate_synthetic_dataset(path: str, seed: int = 20261220,
     return records
 
 
+def _assert_split_disjoint(train_records: List[dict],
+                           val_records: List[dict]) -> None:
+    """Refuse toute fuite train -> validation (revue Ylan PR #8).
+
+    Deux empreintes de listes différentes épinglent deux listes mais
+    ne les rendent pas disjointes : une copie exacte d'un
+    enregistrement train dans la validation, même renommée (autre
+    id), est refusée par empreinte de CONTENU (texte formaté
+    user/assistant), et un `contrast_group` présent dans les deux
+    splits aussi (les variantes contrastives ne doivent jamais être
+    séparées). S'applique au split externe comme au split interne."""
+    if not val_records:
+        return
+    train_content = {
+        hashlib.sha256(format_record_text(r).encode("utf-8")).hexdigest()
+        for r in train_records}
+    leaked = [r.get("id") for r in val_records
+              if hashlib.sha256(
+                  format_record_text(r).encode("utf-8")).hexdigest()
+              in train_content]
+    if leaked:
+        raise ValueError(
+            "Split refusé : %d enregistrement(s) de validation sont "
+            "des copies exactes d'enregistrements train (ids %s) ; "
+            "la validation doit être disjointe du train."
+            % (len(leaked), leaked[:5]))
+    train_groups = {r.get("contrast_group") for r in train_records
+                    if r.get("contrast_group")}
+    shared_groups = sorted(
+        {r.get("contrast_group") for r in val_records
+         if r.get("contrast_group")} & train_groups)
+    if shared_groups:
+        raise ValueError(
+            "Split refusé : contrast_group(s) présents dans train ET "
+            "validation (%s) ; utiliser un split group-aware."
+            % (shared_groups[:5],))
+
+
 def split_records(records: List[dict], val_fraction: float = 0.1,
                   seed: int = 0):
-    """Partage train/val DISJOINT au niveau enregistrement.
-
-    Mélange déterministe par empreinte de l'id (stable d'un run à
-    l'autre, indépendant de l'ordre du fichier) : aucun exemple ne peut
-    se retrouver des deux côtés, contrairement à une tranche contiguë
-    d'un flux de jetons concaténés."""
+    """Partage train/val disjoint au niveau enregistrement (hash id)."""
     if not 0.0 <= val_fraction < 1.0:
         raise ValueError("val_fraction hors [0,1) : %r" % val_fraction)
     ordered = sorted(
@@ -404,6 +519,229 @@ def _completion_lengths(mask_all) -> np.ndarray:
     return np.where(supervised.any(axis=1),
                     mask_all.shape[1] - from_right, 0).astype(np.int64)
 
+class CompletionBatchSampler:
+    """Tirage de lots completion-only REPRENABLE exactement.
+
+    Sans bucketing ni époques, l'état du RNG suffit (un tirage par
+    lot). Avec bucketing, le pool trié par longueur et l'ordre des
+    lots restants font partie de l'état : le seul RNG ne les contient
+    pas (revue Ylan PR #8 : reprise divergente aux deux coupures).
+    Avec échantillonnage par époques (PR #9), c'est le parcours de
+    l'époque en cours qui fait partie de l'état : lots de l'époque
+    (partition exacte des enregistrements, lot partiel final inclus)
+    + curseur + indice d'époque ; sans lui, la reprise repartait au
+    premier lot de l'époque initiale (revue Ylan PR #9, coupures aux
+    pas 3, 6 frontière d'époque et 7 milieu d'accumulation : 30/30
+    tableaux divergents). `state_dict` persiste donc cet état ;
+    restauré avec l'état RNG sauvegardé au même instant, le tirage
+    suivant est celui du run ininterrompu, y compris au-delà du
+    premier pool / de la première époque (le pool ou l'époque
+    suivant est tiré avec le RNG restauré, comme en continu : à la
+    frontière d'époque, l'époque suivante n'est générée qu'au lot
+    suivant, jamais à la sauvegarde)."""
+
+    def __init__(self, examples, batch_size: int,
+                 length_bucket: bool = False,
+                 epoch_sampling: bool = False):
+        self.ids_all, self.targets_all, self.mask_all = examples
+        self.n = len(self.ids_all)
+        if self.n == 0:
+            raise ValueError("CompletionBatchSampler : aucun exemple.")
+        self.batch_size = batch_size
+        self.length_bucket = bool(length_bucket)
+        self.epoch_sampling = bool(epoch_sampling)
+        self.lengths = (_completion_lengths(self.mask_all)
+                        if self.length_bucket else None)
+        self._pool: List[int] = []
+        self._order: List[int] = []
+        self._cursor = 0
+        self._epoch_chunks: List[List[int]] = []
+        self._epoch_cursor = 0
+        self._epoch_index = -1
+
+    def state_dict(self) -> dict:
+        if self.epoch_sampling:
+            return {"mode": "epoch",
+                    "epoch_index": int(self._epoch_index),
+                    "chunks": [[int(i) for i in chunk]
+                               for chunk in self._epoch_chunks],
+                    "cursor": int(self._epoch_cursor)}
+        if not self.length_bucket:
+            return {}
+        return {"pool": [int(i) for i in self._pool],
+                "order": [int(i) for i in self._order],
+                "cursor": int(self._cursor)}
+
+    def load_state(self, state) -> None:
+        if self.epoch_sampling:
+            # Fail-closed (revue Ylan PR #9) : un état sans parcours
+            # d'époque persisté (état v4 historique : sampler_state
+            # absent/vide, ou pool de bucketing avec remise) ne
+            # permet pas une reprise exacte par époques ; il faut
+            # une transition de phase explicite.
+            if not isinstance(state, dict) \
+                    or state.get("mode") != "epoch":
+                raise ValueError(
+                    "Reprise exacte impossible : parcours d'époque "
+                    "absent de l'état (lots d'époque + curseur "
+                    "requis) ; utiliser resume_mode='phase' pour "
+                    "une transition explicite.")
+            chunks = state.get("chunks")
+            cursor = state.get("cursor")
+            epoch_index = state.get("epoch_index")
+            if not isinstance(chunks, list) or not chunks or not all(
+                    isinstance(chunk, list) and chunk
+                    and len(chunk) <= self.batch_size
+                    and all(isinstance(i, int)
+                            and not isinstance(i, bool)
+                            and 0 <= i < self.n for i in chunk)
+                    for chunk in chunks) \
+                    or sorted(i for chunk in chunks for i in chunk) \
+                    != list(range(self.n)):
+                raise ValueError(
+                    "Reprise impossible : lots d'époque incohérents "
+                    "(partition exacte des %d enregistrements "
+                    "requise)." % self.n)
+            if not isinstance(cursor, int) \
+                    or isinstance(cursor, bool) \
+                    or not 0 <= cursor <= len(chunks):
+                raise ValueError(
+                    "Reprise impossible : curseur d'époque "
+                    "incohérent (%r)." % (cursor,))
+            if not isinstance(epoch_index, int) \
+                    or isinstance(epoch_index, bool) \
+                    or epoch_index < 0:
+                raise ValueError(
+                    "Reprise impossible : indice d'époque "
+                    "incohérent (%r)." % (epoch_index,))
+            self._epoch_chunks = [[int(i) for i in chunk]
+                                  for chunk in chunks]
+            self._epoch_cursor = int(cursor)
+            self._epoch_index = int(epoch_index)
+            return
+        if isinstance(state, dict) and state.get("mode") == "epoch":
+            raise ValueError(
+                "Reprise impossible : état de sampler par époques "
+                "présent mais échantillonnage par époques désactivé.")
+        if not self.length_bucket:
+            if state:
+                raise ValueError(
+                    "Reprise impossible : état de sampler bucketing "
+                    "présent mais bucketing désactivé.")
+            return
+        if not isinstance(state, dict) or not state:
+            raise ValueError(
+                "Reprise exacte impossible : état du pool de "
+                "bucketing absent (pool/ordre/curseur requis).")
+        pool = state.get("pool")
+        order = state.get("order")
+        cursor = state.get("cursor")
+        if not isinstance(pool, list) or not pool or not all(
+                isinstance(i, int) and 0 <= i < self.n for i in pool):
+            raise ValueError(
+                "Reprise impossible : pool de bucketing incohérent "
+                "(%r)." % (pool,))
+        n_chunks = -(-len(pool) // self.batch_size)
+        if not isinstance(order, list) \
+                or sorted(order) != list(range(n_chunks)):
+            raise ValueError(
+                "Reprise impossible : ordre des lots de bucketing "
+                "incohérent (%r, %d lots attendus)." % (order, n_chunks))
+        if not isinstance(cursor, int) or not 0 <= cursor <= len(order):
+            raise ValueError(
+                "Reprise impossible : curseur de bucketing incohérent "
+                "(%r)." % (cursor,))
+        self._pool = [int(i) for i in pool]
+        self._order = [int(i) for i in order]
+        self._cursor = int(cursor)
+
+    def _next_bucket_chunk(self, rng):
+        if self._cursor >= len(self._order):
+            pool = rng.integers(0, self.n, size=self.batch_size * 32)
+            pool = pool[np.argsort(self.lengths[pool], kind="stable")]
+            self._pool = [int(i) for i in pool]
+            n_chunks = -(-len(self._pool) // self.batch_size)
+            self._order = [int(i) for i in rng.permutation(n_chunks)]
+            self._cursor = 0
+        chunk_index = self._order[self._cursor]
+        self._cursor += 1
+        return self._pool[chunk_index * self.batch_size:
+                          (chunk_index + 1) * self.batch_size]
+
+    def _next_epoch_chunk(self, rng):
+        if self._epoch_cursor >= len(self._epoch_chunks):
+            # Nouvelle époque SANS remise : permutation complète,
+            # bucketing par longueur dans des pools de la
+            # permutation (lots homogènes, couverture exacte
+            # préservée, lot partiel final conservé tel quel).
+            perm = rng.permutation(self.n)
+            if self.length_bucket:
+                chunks = []
+                pool_size = self.batch_size * 32
+                for start in range(0, self.n, pool_size):
+                    pool = perm[start:start + pool_size]
+                    pool = pool[np.argsort(self.lengths[pool],
+                                           kind="stable")]
+                    chunks.extend(
+                        [int(i) for i in pool[i:i + self.batch_size]]
+                        for i in range(0, len(pool), self.batch_size))
+                order = rng.permutation(len(chunks))
+                self._epoch_chunks = [chunks[int(i)] for i in order]
+            else:
+                self._epoch_chunks = [
+                    [int(i) for i in perm[i:i + self.batch_size]]
+                    for i in range(0, self.n, self.batch_size)]
+            self._epoch_cursor = 0
+            self._epoch_index += 1
+        chunk = self._epoch_chunks[self._epoch_cursor]
+        self._epoch_cursor += 1
+        return chunk
+
+    def batches(self, steps: int, rng: np.random.Generator):
+        for _ in range(steps):
+            if self.epoch_sampling:
+                idx = self._next_epoch_chunk(rng)
+                if self.length_bucket:
+                    width = int(self.lengths[idx].max())
+                    if self.batch_size == 1:
+                        i = int(idx[0])
+                        yield (self.ids_all[i, :width],
+                               self.targets_all[i, :width],
+                               self.mask_all[i, :width])
+                    else:
+                        yield (self.ids_all[idx, :width],
+                               self.targets_all[idx, :width],
+                               self.mask_all[idx, :width])
+                elif self.batch_size == 1:
+                    i = int(idx[0])
+                    yield self.ids_all[i], self.targets_all[i], \
+                        self.mask_all[i]
+                else:
+                    yield (self.ids_all[idx], self.targets_all[idx],
+                           self.mask_all[idx])
+            elif self.length_bucket:
+                idx = self._next_bucket_chunk(rng)
+                width = int(self.lengths[idx].max())
+                if self.batch_size == 1:
+                    i = int(idx[0])
+                    yield (self.ids_all[i, :width],
+                           self.targets_all[i, :width],
+                           self.mask_all[i, :width])
+                else:
+                    yield (self.ids_all[idx, :width],
+                           self.targets_all[idx, :width],
+                           self.mask_all[idx, :width])
+            else:
+                idx = rng.integers(0, self.n, size=self.batch_size)
+                if self.batch_size == 1:
+                    i = int(idx[0])
+                    yield self.ids_all[i], self.targets_all[i], \
+                        self.mask_all[i]
+                else:
+                    yield (self.ids_all[idx], self.targets_all[idx],
+                           self.mask_all[idx])
+
+
 def iter_completion_batches(examples, steps: int,
                             rng: np.random.Generator, batch_size: int,
                             length_bucket: bool = False,
@@ -424,86 +762,12 @@ def iter_completion_batches(examples, steps: int,
     longueur réelle du lot (le padding causal masqué ne contribue ni à
     la perte ni aux positions réelles). Même distribution marginale
     d'enregistrements, beaucoup moins de positions de padding quand
-    seq_len doit couvrir les enregistrements longs (320)."""
-    ids_all, targets_all, mask_all = examples
-    n = len(ids_all)
-    if n == 0:
-        raise ValueError("iter_completion_batches : aucun exemple.")
-    if epoch_sampling:
-        # Époques complètes SANS remise (priorité Axel 18 déc. : voir
-        # tout le dataset, exemples contrastifs inclus, plusieurs fois,
-        # au lieu d'un tirage avec remise qui s'arrête à mi-parcours).
-        # Chaque époque = permutation de tous les enregistrements ;
-        # bucketing par longueur dans des pools de la permutation pour
-        # garder des lots homogènes sans casser la couverture exacte.
-        lengths = _completion_lengths(mask_all)
-        produced = 0
-        while produced < steps:
-            perm = rng.permutation(n)
-            if length_bucket:
-                chunks = []
-                pool_size = batch_size * 32
-                for start in range(0, n, pool_size):
-                    pool = perm[start:start + pool_size]
-                    pool = pool[np.argsort(lengths[pool], kind="stable")]
-                    chunks.extend(pool[i:i + batch_size]
-                                  for i in range(0, len(pool), batch_size))
-                order = rng.permutation(len(chunks))
-                epoch_chunks = [chunks[int(i)] for i in order]
-            else:
-                epoch_chunks = [perm[i:i + batch_size]
-                                for i in range(0, n, batch_size)]
-            for idx in epoch_chunks:
-                if produced >= steps:
-                    break
-                if length_bucket:
-                    width = int(lengths[idx].max())
-                    if batch_size == 1:
-                        i = int(idx[0])
-                        yield ids_all[i, :width], targets_all[i, :width], \
-                            mask_all[i, :width]
-                    else:
-                        yield (ids_all[idx, :width],
-                               targets_all[idx, :width],
-                               mask_all[idx, :width])
-                elif batch_size == 1:
-                    i = int(idx[0])
-                    yield ids_all[i], targets_all[i], mask_all[i]
-                else:
-                    yield ids_all[idx], targets_all[idx], mask_all[idx]
-                produced += 1
-        return
-    if not length_bucket:
-        for _ in range(steps):
-            idx = rng.integers(0, n, size=batch_size)
-            if batch_size == 1:
-                i = int(idx[0])
-                yield ids_all[i], targets_all[i], mask_all[i]
-            else:
-                yield ids_all[idx], targets_all[idx], mask_all[idx]
-        return
-    lengths = _completion_lengths(mask_all)
-    produced = 0
-    while produced < steps:
-        pool = rng.integers(0, n, size=batch_size * 32)
-        pool = pool[np.argsort(lengths[pool], kind="stable")]
-        chunks = [pool[i:i + batch_size]
-                  for i in range(0, len(pool), batch_size)]
-        order = rng.permutation(len(chunks))
-        for chunk_index in order:
-            if produced >= steps:
-                break
-            idx = chunks[int(chunk_index)]
-            width = int(lengths[idx].max())
-            if batch_size == 1:
-                i = int(idx[0])
-                yield ids_all[i, :width], targets_all[i, :width], \
-                    mask_all[i, :width]
-            else:
-                yield (ids_all[idx, :width], targets_all[idx, :width],
-                       mask_all[idx, :width])
-            produced += 1
-
+    seq_len doit couvrir les enregistrements longs (320). Le tirage
+    passe par CompletionBatchSampler, dont l'état (pool/ordre/curseur)
+    est persisté pour la reprise exacte."""
+    sampler = CompletionBatchSampler(examples, batch_size, length_bucket,
+                                     epoch_sampling=epoch_sampling)
+    yield from sampler.batches(steps, rng)
 
 def _evaluate_completion_loss(params, config, examples, max_records: int,
                               batch_size: int = 1):
@@ -626,91 +890,196 @@ def _evaluate_loss(params, config, corpus_ids, seq_len, batches, seed,
     return total / count
 
 
-def _dataset_fingerprint(dataset_jsonl, val_dataset_jsonl=None):
-    """SHA-256 des octets du dataset (train + val externe)."""
-    if not dataset_jsonl:
-        return ""
-    import hashlib
-    digest = hashlib.sha256()
-    for path in (dataset_jsonl, val_dataset_jsonl):
-        if path and os.path.isfile(path):
-            with open(path, "rb") as handle:
-                for chunk in iter(lambda: handle.read(1 << 20), b""):
-                    digest.update(chunk)
-    return digest.hexdigest()
+def _corpus_identity(corpus_text: str) -> str:
+    return hashlib.sha256(corpus_text.encode("utf-8")).hexdigest()
 
 
-def _save_training_state(path, params, opt, step, config, batch_size: int = 1,
-                         completion_only: bool = False,
-                         dataset_sha256: str = ""):
-    """État EXACT de reprise (paramètres FP32 + moments Adam + pas),
-    distinct du checkpoint quantifié de déploiement : reprendre depuis
-    l'INT4 perdrait la précision et l'état de l'optimiseur."""
+def _save_training_state(path, params, opt, step, config, *, rng=None,
+                         accum_grads=None, accum_count=0, run_meta=None,
+                         sampler_state=None):
+    """État EXACT de reprise, distinct du checkpoint quantifié de
+    déploiement : reprendre depuis l'INT4 perdrait la précision et
+    l'état de l'optimiseur.
+
+    Pour que la reprise soit RÉELLEMENT exacte (mêmes poids qu'un run
+    ininterrompu de même longueur prévue, revue PR #4), l'état contient
+    tout ce qui détermine la suite du calcul, pas seulement les poids :
+    paramètres FP32, moments Adam et compteur, état du générateur de
+    tirage des lots, gradients partiels accumulés et leur compteur
+    (interruption en milieu de groupe d'accumulation), calendrier LR
+    et son origine (`schedule_start_opt_t` : 0 sur un run neuf, opt.t
+    au lancement d'une prolongation extend — sans elle, la reprise
+    exacte d'une prolongation interrompue réindexerait le calendrier
+    sur opt.t absolu), longueur prévue du run, identité du corpus et
+    config complète (voir _load_training_state pour la vérification)."""
     import numpy as _np
-    arrays = {"step": _np.array([step]), "opt_t": _np.array([opt.t])}
+    arrays = {"step": _np.array([step]), "opt_t": _np.array([opt.t]),
+              "accum_count": _np.array([accum_count])}
     for name, arr in params.items():
         arrays["param::" + name] = to_numpy(arr).astype(_np.float32)
         arrays["m::" + name] = to_numpy(opt.m[name]).astype(_np.float32)
         arrays["v::" + name] = to_numpy(opt.v[name]).astype(_np.float32)
-    meta = {"name": config.name, "vocab_size": config.vocab_size,
-            "d_model": config.d_model, "n_layer": config.n_layer,
-            "use_rope": bool(getattr(config, "use_rope", False)),
-            "tokenizer": str(getattr(config, "tokenizer", "byte")),
-            "tokenizer_merges_sha256": str(
-                getattr(config, "tokenizer_merges_sha256", "")),
-            # Traçabilité seulement : batch_size est un hyperparamètre
-            # d'entraînement, pas du modèle -- la reprise avec un autre
-            # batch_size est licite (même moyenne de gradients) et le
-            # chargeur ne le contrôle donc pas. Idem completion_only :
-            # reprendre un état tous-jetons en completion-only (ou
-            # l'inverse) est un choix d'entraînement licite, tracé ici.
-            "batch_size": int(batch_size),
-            "completion_only": bool(completion_only),
-            "dataset_sha256": str(dataset_sha256)}
+        grad = (accum_grads or {}).get(name)
+        arrays["grad::" + name] = (to_numpy(grad).astype(_np.float32)
+                                   if grad is not None
+                                   else _np.zeros(arr.shape, dtype=_np.float32))
+    meta = {"config": asdict(config), "run": dict(run_meta or {}),
+            "sampler_state": sampler_state}
+    if rng is not None:
+        # État du tirage des lots (PCG64) : sans lui, la reprise rejoue
+        # les premiers lots au lieu de continuer la suite.
+        meta["rng_state"] = rng.bit_generator.state
     arrays["meta_json"] = _np.array([json.dumps(meta)])
     tmp = path + ".tmp.npz"
     _np.savez(tmp, **arrays)
     os.replace(tmp, path)
 
 
-def _load_training_state(path, params, opt, config,
-                         resume_mode=None,
-                         dataset_sha256: str = "") -> int:
-    # Mode de reprise explicite (revue Ylan PR #12, 6422481057) :
-    # "phase" = transition déclarée vers un nouveau corpus (v5->v8),
-    # "exact" = reprise de la MÊME phase, empreinte de dataset
-    # identique exigée ; un état hérité sans empreinte ne peut pas
-    # prouver la même phase et est refusé en exact. None = chemin
-    # historique des anciens lanceurs (aucun contrôle de corpus).
-    if resume_mode not in (None, "phase", "exact"):
-        raise ValueError("resume_mode inconnu : %r" % (resume_mode,))
+def _load_training_state(path, params, opt, config, *, rng=None,
+                         expected_run=None):
+    """Charge un état de reprise en vérifiant TOUT ce qui doit l'être.
+
+    - Config complète pertinente (tous les champs de ShionConfig, dont
+      n_head et rope_theta : un checkpoint entraîné avec une autre
+      topologie ou un autre theta ne doit jamais être repris en silence).
+    - Identité du corpus/tokenizer et paramètres d'entraînement
+      (`expected_run`) : en mode exact, tout écart est refusé ; en mode
+      prolongation, seuls l'identité (corpus, seq_len) est exigée, le
+      calendrier peut changer explicitement.
+    - Un état ancien/incomplet (sans état RNG ni gradients partiels) est
+      refusé : il ne permet pas une reprise exacte et ne doit pas la
+      promettre.
+
+    Retourne (pas, gradients partiels restaurés, compteur, meta run)."""
     import numpy as _np
     with _np.load(path) as data:
         meta = json.loads(str(data["meta_json"][0]))
-        for key in ("name", "vocab_size", "d_model", "n_layer", "use_rope", "tokenizer", "tokenizer_merges_sha256"):
-            expected = getattr(config, key, None)
-            if meta.get(key) != expected:
+        saved_config = meta.get("config")
+        if not isinstance(saved_config, dict) or "rng_state" not in meta \
+                or "accum_count" not in data.files:
+            raise ValueError(
+                "Reprise impossible : état d'entraînement ancien ou "
+                "incomplet (config complète, état du tirage et gradients "
+                "partiels requis pour une reprise exacte)")
+        for key, expected in asdict(config).items():
+            if saved_config.get(key) != expected:
                 raise ValueError(
                     "Reprise incompatible : %s=%r dans l'état, %r dans la config"
-                    % (key, meta.get(key), expected))
-        if resume_mode == "exact":
-            saved_sha = str(meta.get("dataset_sha256") or "")
-            if not saved_sha or saved_sha != dataset_sha256:
+                    % (key, saved_config.get(key), expected))
+        run_meta = meta.get("run") or {}
+        # Compatibilité ascendante (revue Ylan PR #8) : un état produit
+        # par PR #7 finale ne contient ni completion_only ni bucketing
+        # -- le mode n'existait pas, donc False par construction. La
+        # transition tous-jetons -> completion-only passe alors par
+        # resume_mode="phase" (nouvelle phase déclarée), jamais par une
+        # reprise exacte qui prétendrait continuer le même run.
+        run_meta.setdefault("completion_only", False)
+        run_meta.setdefault("completion_length_bucket", False)
+        # État antérieur à PR #9 : l'échantillonnage par époques
+        # n'existait pas dans le format persisté (le run v4
+        # historique tirait par époques SANS persister le parcours :
+        # son état ne prouve pas la suite, revue Ylan PR #9). False
+        # par construction : exact/extend vers epoch_sampling=True
+        # sont refusés, phase explicite reste possible.
+        run_meta.setdefault("completion_epoch_sampling", False)
+        # Compatibilité ascendante (rejeu Ylan PR #7) : un état produit
+        # par PR #6 ne contient pas batch_size — le champ n'existait
+        # pas, et le seul chemin possible était batch_size=1. L'absence
+        # vaut donc 1 par construction (pas une valeur devinée) : la
+        # reprise exacte/prolongation en batch 1 est licite, tout
+        # batch > 1 reste refusé par la vérification ci-dessous.
+        if "batch_size" not in run_meta:
+            run_meta["batch_size"] = 1
+        elif not isinstance(run_meta["batch_size"], int) \
+                or run_meta["batch_size"] < 1:
+            raise ValueError(
+                "Reprise impossible : batch_size incohérent dans l'état "
+                "(%r)" % (run_meta["batch_size"],))
+        for key, expected in (expected_run or {}).items():
+            if key in ("train_records_sha256", "val_records_sha256") \
+                    and key not in run_meta \
+                    and not run_meta.get("completion_only"):
+                # État PR #7 (tous-jetons) : la séparation train/val
+                # n'était pas épinglée par empreinte. corpus_sha256 +
+                # val_fraction ne fixent PAS la partition (la seed du
+                # split n'est pas dans l'état : changer de seed change
+                # le split et diverge, revue Ylan PR #8). Tolérance
+                # uniquement si la séparation est DÉDUCTIBLE : train =
+                # corpus entier et validation vide (val_fraction=0,
+                # pas de split externe), ou chemin corpus_text (pas
+                # d'empreintes attendues). Sinon refus : pas de
+                # reprise exacte/prolongation sans preuve du split
+                # historique ; resume_mode="phase" reste possible.
+                expected_all = (expected_run or {})
+                deducible = (
+                    expected_all.get("train_records_sha256") is None
+                    or (expected_all.get("val_fraction") == 0
+                        and expected_all.get("val_records_sha256")
+                        == _corpus_identity("")))
+                if deducible:
+                    continue
                 raise ValueError(
-                    "Reprise exact refusée : empreinte dataset de "
-                    "l'état %r != %r (même phase non prouvée ; "
-                    "déclarer resume_mode='phase' pour une "
-                    "transition de corpus)"
-                    % (saved_sha, dataset_sha256))
+                    "Reprise impossible : état legacy sans empreintes "
+                    "de séparation train/val et partition non "
+                    "déductible (val_fraction/seed du split historique "
+                    "non attestés) ; utiliser resume_mode='phase' "
+                    "pour une transition explicite.")
+            if run_meta.get(key) != expected:
+                raise ValueError(
+                    "Reprise incompatible : %s=%r dans l'état, %r demandé "
+                    "(reprendre avec les mêmes paramètres, ou "
+                    "resume_mode='extend' pour prolonger avec un autre "
+                    "calendrier)" % (key, run_meta.get(key), expected))
+        saved_names = {k[len("param::"):] for k in data.files
+                       if k.startswith("param::")}
+        if saved_names != set(params):
+            raise ValueError(
+                "Reprise incompatible : tenseurs de l'état %s != config %s"
+                % (sorted(saved_names), sorted(params)))
+        accum_grads = {}
         for name in params:
-            saved = data["param::" + name]
-            if saved.shape != params[name].shape:
-                raise ValueError("Reprise incompatible : forme de %s" % name)
-            params[name][:] = saved
-            opt.m[name][:] = data["m::" + name]
-            opt.v[name][:] = data["v::" + name]
+            for prefix, target in (("param::", params), ("m::", opt.m),
+                                   ("v::", opt.v)):
+                saved = data[prefix + name]
+                if saved.shape != target[name].shape:
+                    raise ValueError("Reprise incompatible : forme de %s%s"
+                                     % (prefix, name))
+                target[name][:] = saved
+            grad = data["grad::" + name]
+            if grad.shape != params[name].shape:
+                raise ValueError("Reprise incompatible : forme de grad::%s" % name)
+            # Sur le backend actif : en GPU, accumuler un gradient CuPy
+            # dans un tableau NumPy hôte échouerait.
+            accum_grads[name] = to_device(grad.astype(params[name].dtype))
         opt.t = int(data["opt_t"][0])
-        return int(data["step"][0])
+        step = int(data["step"][0])
+        accum_count = int(data["accum_count"][0])
+        origin = run_meta.get("schedule_start_opt_t")
+        if origin is not None and (not isinstance(origin, int)
+                                   or not 0 <= origin <= opt.t):
+            raise ValueError(
+                "Reprise impossible : origine du calendrier LR "
+                "incohérente (schedule_start_opt_t=%r, opt_t=%r)"
+                % (origin, opt.t))
+        planned = run_meta.get("planned_total_steps")
+        accum_steps = run_meta.get("grad_accum_steps")
+        if not isinstance(planned, int) or not 0 <= step <= planned \
+                or not isinstance(accum_steps, int) \
+                or not 0 <= accum_count < accum_steps:
+            raise ValueError(
+                "Reprise impossible : état incohérent (pas=%r, "
+                "longueur prévue=%r, accumulation=%r/%r)"
+                % (step, planned, accum_count, accum_steps))
+        if rng is not None:
+            rng.bit_generator.state = meta["rng_state"]
+        sampler_state = meta.get("sampler_state")
+        if sampler_state is not None \
+                and not isinstance(sampler_state, dict):
+            raise ValueError(
+                "Reprise impossible : sampler_state incohérent (%r)."
+                % (sampler_state,))
+        run_meta["sampler_state"] = sampler_state
+        return step, accum_grads, accum_count, run_meta
 
 
 def train(
@@ -733,7 +1102,7 @@ def train(
     val_every: Optional[int] = None,
     val_batches: int = 4,
     resume_from: Optional[str] = None,
-    resume_mode: Optional[str] = None,
+    resume_mode: str = "exact",
     tokenizer_kind: Optional[str] = None,
     merges_path: Optional[str] = None,
     dataset_jsonl: Optional[str] = None,
@@ -768,10 +1137,57 @@ def train(
       de validation déterministe tous les `val_every` micro-pas
       (défaut : log_every). val_fraction=0 désactive.
     - Reprise : `resume_from` pointe sur un training_state.npz écrit par
-      un appel précédent (paramètres FP32 + moments Adam + pas) ; les
-      `steps` demandés s'ajoutent alors au pas repris. L'état est réécrit
-      à chaque checkpoint intermédiaire et à la fin, dans
-      <out_dir>/training_state.npz.
+      un appel précédent ; les `steps` demandés s'ajoutent au pas repris.
+      Deux modes explicites (revue PR #4) :
+      * resume_mode="exact" (défaut) : continuation du run PRÉVU —
+        état du tirage des lots, gradients partiels, calendrier LR
+        global et longueur prévue sont restaurés, donc interrompre puis
+        reprendre donne exactement les mêmes poids qu'un run
+        ininterrompu de même longueur. Corpus, seq_len, accumulation,
+        LR/warmup/min_lr_ratio et clipping doivent être identiques à
+        ceux de l'état (refus sinon), et on ne peut pas dépasser la
+        longueur prévue. La graine `seed` ne sert qu'à l'initialisation
+        fraîche : à la reprise, c'est l'état RNG sauvegardé qui fait foi.
+      * resume_mode="extend" : prolongation assumée — poids, moments,
+        tirage et gradients partiels continuent, mais un NOUVEAU
+        calendrier (warmup + cosinus sur les `steps` demandés) démarre ;
+        ce n'est pas la continuation exacte du run initial. L'identité
+        du corpus, seq_len et batch_size restent exigées (changer
+        batch_size = nouveau protocole, pas une reprise). L'origine du calendrier
+        (schedule_start_opt_t) est persistée : interrompre la
+        prolongation puis la continuer en mode exact reproduit la
+        prolongation ininterrompue bit à bit. L'origine du nouveau
+        calendrier (`schedule_start_opt_t` = opt.t au lancement) est
+        persistée dans l'état : interrompre la prolongation puis la
+        continuer en mode exact reproduit donc exactement la
+        prolongation ininterrompue. Un état ancien sans origine
+        connue est refusé en mode exact (impossible de savoir si son
+        calendrier partait de 0 ou d'une prolongation) ; extend reste
+        possible, avec une nouvelle origine.
+      * resume_mode="phase" : transition de phase explicitement
+        déclarée (ex. tous-jetons PR #7 -> completion-only sur un
+        nouveau dataset, autre seq_len/batch) — poids, moments Adam et
+        compteur continuent, nouveau calendrier LR, mais ce n'est ni
+        une reprise exacte ni une prolongation du même protocole :
+        dataset, mode completion-only/bucketing et séparation
+        train/val peuvent changer, et sont épinglés dans le nouvel
+        état. Refusée si un groupe d'accumulation est en cours
+        (gradients de l'ancien objectif). Seule la config complète du
+        modèle (dont l'empreinte des fusions BPE) doit correspondre.
+        En modes exact/extend, completion_only, bucketing,
+        échantillonnage par époques et les empreintes train/val font
+        partie de l'identité du run. Avec
+        `completion_epoch_sampling=True` (completion-only uniquement),
+        chaque époque est une permutation complète sans remise
+        (bucketing par longueur dans la permutation si activé, lot
+        partiel final conservé) et le parcours d'époque (lots +
+        curseur + indice) est persisté dans l'état : reprise exacte
+        bit à bit avant/après frontière d'époque, lot partiel et
+        milieu d'accumulation. Un état sans parcours persisté (run
+        v4 historique) est refusé en exact/extend ; phase explicite
+        uniquement.
+      L'état est réécrit à chaque checkpoint intermédiaire et à la fin,
+      dans <out_dir>/training_state.npz.
     - `save_every` : checkpoint intermédiaire tous les N micro-pas.
     - Tokenizer : `tokenizer_kind` (défaut : config.tokenizer) vaut
       "byte" (historique, vocab 260) ou "bpe" (fusions `merges_path`
@@ -810,6 +1226,11 @@ def train(
             "train() : completion_only exige dataset_jsonl "
             "(enregistrements user/assistant) ; un corpus_text brut n'a "
             "pas de frontière prompt/complétion.")
+    if completion_epoch_sampling and not completion_only:
+        raise ValueError(
+            "train() : completion_epoch_sampling exige "
+            "completion_only (l'unité d'époque est un "
+            "enregistrement).")
     config, encode, bpe = resolve_tokenizer(config, tokenizer_kind,
                                             merges_path)
     rng = np.random.default_rng(seed)
@@ -831,7 +1252,17 @@ def train(
         else:
             train_records, val_records = split_records(
                 records, val_fraction=val_fraction or 0.0, seed=seed)
+        _assert_split_disjoint(train_records, val_records)
         n_train_records, n_val_records = len(train_records), len(val_records)
+        # Identité du run : le dataset exact (enregistrements formatés)
+        # et la séparation train/val exacte, pas seulement les chemins
+        # (revue Ylan PR #8 : épingler la séparation à la reprise).
+        corpus_identity = _corpus_identity("\n".join(
+            format_record_text(r) for r in records))
+        train_records_identity = _corpus_identity("\n".join(
+            format_record_text(r) for r in train_records))
+        val_records_identity = _corpus_identity("\n".join(
+            format_record_text(r) for r in val_records))
         if completion_only:
             encode_raw = _raw_encoder(bpe)
             train_examples, train_stats = build_completion_examples(
@@ -869,36 +1300,142 @@ def train(
         if corpus_text is None:
             raise ValueError(
                 "train() : fournir corpus_text ou dataset_jsonl.")
-        # Texte brut : BOS/EOS encadrent le flux entier une seule fois
-        # (comportement historique sans BOS conservé pour l'octet).
         if bpe is None:
             corpus_ids = np.array(
                 tokenizer.encode(corpus_text, add_bos=False), dtype=np.int64)
         else:
             corpus_ids = np.array(encode(corpus_text), dtype=np.int64)
-        # Tranche de validation contiguë en fin de corpus : des fenêtres
-        # aléatoires train/val se recouvriraient et la validation mentirait.
+        # Tranche de validation contiguë en fin de corpus.
         val_ids = None
         train_ids = corpus_ids
         if val_fraction and val_fraction > 0:
             cut = int(len(corpus_ids) * (1.0 - val_fraction))
             if cut > seq_len + 1 and len(corpus_ids) - cut > seq_len + 1:
                 train_ids, val_ids = corpus_ids[:cut], corpus_ids[cut:]
+        corpus_identity = _corpus_identity(corpus_text)
+        train_records_identity = val_records_identity = None
 
+    if steps <= 0:
+        raise ValueError("steps doit être > 0")
+    if resume_mode not in ("exact", "extend", "phase"):
+        raise ValueError(
+            "resume_mode inconnu : %r (exact|extend|phase)" % resume_mode)
     params = init_params(config, rng)
     state_dir = state_dir or os.path.join(out_dir, "_optimizer_state")
     opt = OffloadedAdam({k: v.shape for k, v in params.items()}, state_dir, lr=lr)
     os.makedirs(out_dir, exist_ok=True)
     state_path = os.path.join(out_dir, "training_state.npz")
+    # Identité du run : tout ce qui détermine la suite du calcul.
+    run_meta = {
+        "corpus_sha256": corpus_identity,
+        "seq_len": seq_len,
+        "grad_accum_steps": grad_accum_steps,
+        # batch_size fait partie de l'identité du run (revue Ylan PR #7) :
+        # il détermine les tirages groupés et la pondération des
+        # gradients partiels ; en changer n'est pas une reprise exacte
+        # (ni une prolongation du même protocole), c'est un nouveau run.
+        "batch_size": batch_size,
+        "lr": lr, "warmup_steps": warmup_steps,
+        "min_lr_ratio": min_lr_ratio, "max_grad_norm": max_grad_norm,
+        "val_fraction": val_fraction,
+        "adam_beta1": opt.beta1, "adam_beta2": opt.beta2, "adam_eps": opt.eps,
+        # L'égalité bit à bit n'est promise que sur le même backend :
+        # CPU (NumPy) et GPU (CuPy) n'arrondissent pas pareil.
+        "backend": "gpu" if GPU else "cpu",
+        # Mode d'objectif et séparation train/val : identité du run
+        # (revue Ylan PR #8). En changer = nouvelle phase déclarée
+        # (resume_mode="phase"), pas une reprise exacte/prolongation.
+        "completion_only": bool(completion_only),
+        "completion_length_bucket": bool(completion_length_bucket),
+        # Mode d'échantillonnage : identité du run (revue Ylan
+        # PR #9) ; en changer = nouvelle phase, pas une reprise.
+        "completion_epoch_sampling": bool(completion_epoch_sampling),
+        "train_records_sha256": train_records_identity,
+        "val_records_sha256": val_records_identity,
+    }
     start_step = 0
-    dataset_sha256 = _dataset_fingerprint(
-        dataset_jsonl, val_dataset_jsonl)
+    accum_grads = zero_like_params(params)
+    accum_count = 0
+    # Origine du calendrier LR (opt.t au lancement du segment courant) :
+    # 0 sur un run neuf, opt.t au lancement d'une prolongation, valeur
+    # restaurée en reprise exacte. Persistée dans l'état : sans elle,
+    # une prolongation interrompue puis continuée en exact indexerait
+    # le cosinus sur opt.t absolu au lieu de l'indice dans le segment
+    # (revue PR #4, rejeu du 18 déc.).
+    schedule_start_opt_t = 0
+    # Longueur prévue du run (micro-pas) et horizon du calendrier LR.
+    planned_total = steps
+    total_opt_steps = max(1, math.ceil(steps / grad_accum_steps))
     if resume_from:
-        start_step = _load_training_state(
-            resume_from, params, opt, config,
-            resume_mode=resume_mode, dataset_sha256=dataset_sha256)
-        print("Reprise depuis %s au pas %d" % (resume_from, start_step))
-
+        if resume_mode == "exact":
+            expected = dict(run_meta)
+        elif resume_mode == "extend":
+            # Prolongation : identité exigée (dont mode completion-only,
+            # bucketing et séparation train/val), calendrier libre.
+            expected = {k: run_meta[k] for k in
+                        ("corpus_sha256", "seq_len", "batch_size",
+                         "val_fraction", "completion_only",
+                         "completion_length_bucket",
+                         "completion_epoch_sampling",
+                         "train_records_sha256", "val_records_sha256",
+                         "adam_beta1", "adam_beta2", "adam_eps",
+                         "backend")}
+        else:  # phase : nouveau protocole déclaré, config seule exigée
+            expected = {"backend": run_meta["backend"]}
+        start_step, accum_grads, accum_count, saved_run = _load_training_state(
+            resume_from, params, opt, config, rng=rng,
+            expected_run=expected)
+        saved_sampler_state = saved_run.pop("sampler_state", None)
+        if resume_mode == "exact":
+            if "schedule_start_opt_t" not in saved_run:
+                # État écrit avant la persistance de l'origine : on ne
+                # peut pas distinguer un run initial (origine 0) d'une
+                # prolongation (origine > 0), donc pas de promesse
+                # d'exactitude. Une prolongation explicite reste
+                # possible : elle démarre un nouveau calendrier.
+                raise ValueError(
+                    "Reprise exacte impossible : état sans origine du "
+                    "calendrier LR (schedule_start_opt_t absent) ; "
+                    "utiliser resume_mode='extend' pour repartir sur "
+                    "un nouveau calendrier")
+            schedule_start_opt_t = int(saved_run["schedule_start_opt_t"])
+            planned_total = int(saved_run["planned_total_steps"])
+            total_opt_steps = int(saved_run["total_opt_steps"])
+            if start_step + steps > planned_total:
+                raise ValueError(
+                    "Reprise exacte impossible : %d + %d pas dépassent la "
+                    "longueur prévue du run (%d) ; utiliser "
+                    "resume_mode='extend' pour prolonger"
+                    % (start_step, steps, planned_total))
+        elif resume_mode == "extend":
+            planned_total = start_step + steps
+            schedule_start_opt_t = opt.t
+        else:  # phase
+            if accum_count:
+                raise ValueError(
+                    "Transition de phase impossible : groupe "
+                    "d'accumulation en cours (%d gradients de "
+                    "l'ancien objectif) ; terminer le run précédent "
+                    "ou reprendre en exact/extend d'abord."
+                    % accum_count)
+            planned_total = start_step + steps
+            schedule_start_opt_t = opt.t
+            # Nouveau tirage de phase : le pool de bucketing de
+            # l'ancien protocole ne concerne pas le nouveau dataset.
+            saved_sampler_state = None
+            print("Transition de phase déclarée : completion_only "
+                  "%r -> %r, bucketing %r -> %r, époques %r -> %r "
+                  "(nouveau calendrier, pas une reprise exacte)."
+                  % (saved_run.get("completion_only"), completion_only,
+                     saved_run.get("completion_length_bucket"),
+                     completion_length_bucket,
+                     saved_run.get("completion_epoch_sampling"),
+                     completion_epoch_sampling))
+        print("Reprise (%s) depuis %s au pas %d"
+              % (resume_mode, resume_from, start_step))
+    run_meta["planned_total_steps"] = planned_total
+    run_meta["total_opt_steps"] = total_opt_steps
+    run_meta["schedule_start_opt_t"] = schedule_start_opt_t
     has_val = val_ids is not None or val_examples is not None
 
     def evaluate_val():
@@ -916,19 +1453,9 @@ def train(
         print("  validation initiale%s : perte=%.4f"
               % (" (completion-only)" if completion_only else "",
                  initial_val))
-    total_opt_steps = max(1, math.ceil(steps / grad_accum_steps))
-    # Le planning LR est relatif à CE segment d'entraînement : à la
-    # reprise, opt.t compte les pas des segments précédents et le
-    # cosinus repart sur la durée du segment (warmup inclus). Sans ce
-    # décalage, une reprise au pas >= total_opt_steps restait collée au
-    # LR plancher pendant tout le segment (mesuré : 5e-05 constant au
-    # lieu du pic 5e-04 demandé, run conditioning phase 1).
-    initial_opt_t = opt.t
     losses = []
     val_losses = []
     clipped = 0
-    accum_grads = zero_like_params(params)
-    accum_count = 0
     t0 = time.time()
     val_every = val_every or log_every
 
@@ -938,7 +1465,12 @@ def train(
             accum_grads[name] /= accum_count
         if clip_grads(accum_grads, max_grad_norm) > max_grad_norm > 0:
             clipped += 1
-        opt.lr = lr_at_step(opt.t - initial_opt_t + 1, total_opt_steps, lr,
+        # Indice dans le segment courant, uniformément : run neuf
+        # (origine 0), prolongation (origine = opt.t au lancement) et
+        # reprise exacte d'une prolongation interrompue (origine
+        # restaurée) partagent la même formule.
+        schedule_step = opt.t - schedule_start_opt_t + 1
+        opt.lr = lr_at_step(schedule_step, total_opt_steps, lr,
                             warmup_steps=warmup_steps, min_lr_ratio=min_lr_ratio)
         opt.step(params, accum_grads)
         for name in accum_grads:  # réutilisé en place (pas de réallocation)
@@ -952,11 +1484,21 @@ def train(
     # l'accumulation partielle finale. Completion-only : mêmes garanties,
     # l'unité tirée est un enregistrement et le masque voyage avec le lot
     # (None sur le chemin historique).
+    sampler = None
     if completion_only:
-        lots = iter_completion_batches(
-            train_examples, steps, rng, batch_size,
+        sampler = CompletionBatchSampler(
+            train_examples, batch_size,
             length_bucket=completion_length_bucket,
             epoch_sampling=completion_epoch_sampling)
+        if resume_from and resume_mode in ("exact", "extend"):
+            # Restaure pool/ordre/curseur du bucketing ou le
+            # parcours d'époque (lots + curseur), ou vérifie
+            # l'absence d'état incompatible : sans cela la reprise
+            # retire un nouveau pool / repart au premier lot de
+            # l'époque et diverge du run ininterrompu (revues Ylan
+            # PR #8 et PR #9).
+            sampler.load_state(saved_sampler_state)
+        lots = sampler.batches(steps, rng)
     elif batch_size == 1:
         lots = ((ids, targets, None) for ids, targets in
                 iter_microbatches(train_ids, seq_len, steps, rng))
@@ -966,8 +1508,12 @@ def train(
     supervised_seen = 0
     positions_seen = 0
     for step, (ids, targets, loss_mask) in enumerate(lots, start=1):
-        loss, dlogits, cache = forward_loss(params, config, ids, targets,
-                                            loss_mask=loss_mask)
+        if loss_mask is None:
+            loss, dlogits, cache = forward_loss(params, config, ids,
+                                                targets)
+        else:
+            loss, dlogits, cache = forward_loss(
+                params, config, ids, targets, loss_mask=loss_mask)
         positions_seen += int(ids.size)
         if loss_mask is not None:
             supervised_seen += int(round(float(loss_mask.sum())))
@@ -1006,20 +1552,28 @@ def train(
 
         if save_every and (step % save_every == 0) and step != steps:
             save_checkpoint(out_dir, {k: to_numpy(v) for k, v in params.items()}, config, bpe_merges=bpe)
-            _save_training_state(state_path, params, opt, start_step + step, config,
-                             dataset_sha256=dataset_sha256,
-                                 batch_size=batch_size,
-                                 completion_only=completion_only)
+            _save_training_state(
+                state_path, params, opt, start_step + step, config,
+                rng=rng, accum_grads=accum_grads,
+                accum_count=accum_count, run_meta=run_meta,
+                sampler_state=(sampler.state_dict()
+                               if sampler is not None else None))
             print("  -- checkpoint intermédiaire écrit (pas %d)" % (start_step + step))
 
-    if accum_count > 0:
+    # Fin de segment : on ne vide un groupe partiel que si le run prévu
+    # est terminé (ou en prolongation). En reprise exacte partielle, les
+    # gradients partiels sont conservés dans l'état pour la suite.
+    if accum_count > 0 and (resume_mode in ("extend", "phase")
+                            or start_step + steps >= planned_total):
         optimizer_step()
     opt.flush()
     save_checkpoint(out_dir, {k: to_numpy(v) for k, v in params.items()}, config, bpe_merges=bpe)
-    _save_training_state(state_path, params, opt, start_step + steps, config,
-                         dataset_sha256=dataset_sha256,
-                         batch_size=batch_size,
-                         completion_only=completion_only)
+    _save_training_state(
+        state_path, params, opt, start_step + steps, config, rng=rng,
+        accum_grads=accum_grads, accum_count=accum_count,
+        run_meta=run_meta,
+        sampler_state=(sampler.state_dict()
+                       if sampler is not None else None))
 
     derniers = losses[-log_every:]
     if completion_only:
@@ -1041,6 +1595,8 @@ def train(
               "batch_size": float(batch_size),
               "seq_len": float(seq_len),
               "completion_only": float(completion_only),
+              "completion_epoch_sampling":
+                  float(completion_epoch_sampling),
               # Positions réellement traitées (padding restant inclus ;
               # inférieur à steps*batch*seq_len en length-bucket).
               "jetons_vus": float(positions_seen)}
@@ -1061,14 +1617,51 @@ def train(
     return resume
 
 
+def _assert_not_historical(path: str, data: Optional[bytes] = None,
+                           fingerprints=None) -> str:
+    """Contrôle PR #5 (shion_data.tokenizer_hookup.assert_not_historical :
+    chemin sous shion/corpus/, nom historique, empreinte SHA-256),
+    converti en ValueError testable. Fail-closed : module ou manifeste
+    corpus illisible => refus, rien n'est entraîné."""
+    try:
+        from shion_data.tokenizer_hookup import assert_not_historical
+    except ImportError as exc:
+        raise ValueError(
+            "Corpus refusé : contrôle du corpus historique "
+            "indisponible (%s), rien n'est entraîné." % exc) from exc
+    try:
+        return assert_not_historical(path, data, fingerprints)
+    except SystemExit as exc:
+        raise ValueError(str(exc)) from None
+
+
 def _corpus_from_dir(corpus_dir: str) -> str:
+    # --corpus-dir explicite ne contourne pas la politique corpus
+    # (décision d'Axel, 18 déc. 2026) : le dossier ET chaque fichier
+    # .txt passent le contrôle PR #5 avant tout entraînement, et le
+    # dossier est vérifié avant même de lister/lire son contenu.
+    # Empreintes chargées une fois, fail-closed si le manifeste corpus
+    # est illisible.
+    try:
+        from shion_data.tokenizer_hookup import historical_fingerprints
+        fingerprints = historical_fingerprints()
+    except ImportError as exc:
+        raise ValueError(
+            "Corpus refusé : contrôle du corpus historique "
+            "indisponible (%s), rien n'est entraîné." % exc) from exc
+    except SystemExit as exc:
+        raise ValueError(str(exc)) from None
+    _assert_not_historical(corpus_dir, data=b"", fingerprints=fingerprints)
     textes = []
     if os.path.isdir(corpus_dir):
         for nom in sorted(os.listdir(corpus_dir)):
             chemin = os.path.join(corpus_dir, nom)
             if nom.endswith(".txt") and os.path.isfile(chemin):
-                with open(chemin, "r", encoding="utf-8") as f:
-                    textes.append(f.read())
+                with open(chemin, "rb") as f:
+                    data = f.read()
+                _assert_not_historical(chemin, data=data,
+                                       fingerprints=fingerprints)
+                textes.append(data.decode("utf-8"))
     if not textes:
         raise FileNotFoundError(
             "Aucun corpus .txt trouvé dans %r. Le corpus historique "
@@ -1087,10 +1680,12 @@ if __name__ == "__main__":
     parser.add_argument("--preset", default="shion-nano", choices=sorted(PRESETS),
                          help="Palier à entraîner (voir config.py).")
     parser.add_argument("--corpus-dir", default=None,
-                         help="Dossier de .txt explicite. Sans défaut : le "
-                              "corpus historique shion/corpus/ est déprécié "
-                              "(motifs UVI dépassés) et ne doit pas être "
-                              "entraîné ; préférer --dataset-jsonl.")
+                         help="Dossier de .txt explicite, contrôlé contre le "
+                              "corpus historique (chemin, nom, empreinte : "
+                              "refus fail-closed). Sans défaut : le corpus "
+                              "historique shion/corpus/ est déprécié et ne "
+                              "doit pas être entraîné ; préférer "
+                              "--dataset-jsonl.")
     parser.add_argument("--out", default=None,
                          help="Dossier de sortie. Défaut : shion/weights/<preset>.")
     parser.add_argument("--steps", type=int, default=4000)
@@ -1111,17 +1706,26 @@ if __name__ == "__main__":
     parser.add_argument("--val-fraction", type=float, default=0.1)
     parser.add_argument("--resume", default=None,
                          help="training_state.npz d'un entraînement précédent.")
+    parser.add_argument("--resume-mode", default="exact",
+                         choices=("exact", "extend", "phase"),
+                         help="exact : continuation du run prévu (mêmes poids "
+                              "qu'ininterrompu) ; extend : prolongation avec "
+                              "un nouveau calendrier LR ; phase : transition "
+                              "de protocole déclarée (ex. tous-jetons -> "
+                              "completion-only, nouveau dataset).")
     parser.add_argument("--tokenizer", default=None, choices=["byte", "bpe"],
                          help="Défaut : celui de la config du preset (byte).")
     parser.add_argument("--merges", default=None,
-                         help="bpe_merges.json (obligatoire avec --tokenizer bpe).")
+                         help="bpe_merges.json (obligatoire avec --tokenizer bpe ; "
+                              "anciennes fusions mixtes refusées par empreinte).")
     parser.add_argument("--rope", action="store_true",
                          help="Active RoPE (opt-in, défaut désactivé).")
     parser.add_argument("--dataset-jsonl", default=None,
                          help="JSONL synthétique user/assistant ; remplace "
                               "--corpus-dir. Le corpus historique "
-                              "shion/corpus/*.txt (provenance inconnue) "
-                              "n'est jamais utilisé par ce chemin.")
+                              "shion/corpus/ (déprécié, interdit "
+                              "d'entraînement) n'est jamais utilisé "
+                              "par ce chemin.")
     parser.add_argument("--completion-only", action="store_true",
                          help="Perte uniquement sur la complétion "
                               "(\" réponse\\n\\n\" + EOS), un enregistrement "
@@ -1130,6 +1734,16 @@ if __name__ == "__main__":
                               "--dataset-jsonl ; enregistrements trop "
                               "longs écartés et comptés, jamais tronqués. "
                               "Perte non comparable au tous-jetons.")
+    parser.add_argument("--completion-length-bucket", action="store_true",
+                         help="Completion-only : lots homogènes en "
+                              "longueur (pools triés), état du pool "
+                              "persisté pour la reprise exacte.")
+    parser.add_argument("--completion-epoch-sampling",
+                         action="store_true",
+                         help="Completion-only : époques complètes sans "
+                              "remise (permutation par époque, lot "
+                              "partiel conservé), parcours d'époque "
+                              "persisté pour la reprise exacte.")
     parser.add_argument("--regenerate-dataset", action="store_true",
                          help="Régénère le JSONL synthétique (déterministe) "
                               "avant entraînement.")
@@ -1156,6 +1770,9 @@ if __name__ == "__main__":
     if args.completion_only and not args.dataset_jsonl:
         parser.error("--completion-only exige --dataset-jsonl "
                      "(enregistrements user/assistant).")
+    if args.completion_epoch_sampling and not args.completion_only:
+        parser.error("--completion-epoch-sampling exige "
+                     "--completion-only.")
     texte = None
     if not args.dataset_jsonl:
         if not args.corpus_dir:
@@ -1176,10 +1793,13 @@ if __name__ == "__main__":
           log_every=args.log_every, save_every=args.save_every,
           warmup_steps=args.warmup_steps, min_lr_ratio=args.min_lr_ratio,
           max_grad_norm=args.max_grad_norm, val_fraction=args.val_fraction,
-          val_batches=args.val_batches, resume_from=args.resume,
+          val_batches=args.val_batches,
+          resume_from=args.resume, resume_mode=args.resume_mode,
           tokenizer_kind=args.tokenizer, merges_path=args.merges,
           dataset_jsonl=args.dataset_jsonl,
           val_dataset_jsonl=args.val_dataset_jsonl,
           completion_only=args.completion_only,
+          completion_length_bucket=args.completion_length_bucket,
+          completion_epoch_sampling=args.completion_epoch_sampling,
           regenerate_dataset=args.regenerate_dataset,
           dataset_seed=args.dataset_seed, eval_tasks_path=args.eval_tasks)

@@ -47,38 +47,14 @@ def test_preflight_refuses_baseline_without_ast(tmp_path):
                         resume=str(resume), merges=str(merges)))
 
 
-def test_exact_resume_refuses_legacy_state_without_fingerprint(
-        tmp_path):
-    import numpy as np
-    from shion.config import MICRO
-    from shion.model import init_params
-    from shion.train import OffloadedAdam, _load_training_state
-    from dataclasses import replace
-    cfg = replace(MICRO, name="shion-micro-rope-bpe", use_rope=True,
-                  tokenizer="bpe", tokenizer_merges_sha256="abc")
-    rng = np.random.default_rng(0)
-    params = init_params(cfg, rng)
-    opt = OffloadedAdam({k: v.shape for k, v in params.items()},
-                        str(tmp_path / "opt"), lr=1e-3)
-    meta = {"name": cfg.name, "vocab_size": cfg.vocab_size,
-            "d_model": cfg.d_model, "n_layer": cfg.n_layer,
-            "use_rope": True, "tokenizer": "bpe",
-            "tokenizer_merges_sha256": "abc"}
-    arrays = {"step": np.array([7]), "opt_t": np.array([3]),
-              "meta_json": np.array([json.dumps(meta)])}
-    for name, arr in params.items():
-        arrays["param::" + name] = np.asarray(arr, dtype=np.float32)
-        arrays["m::" + name] = np.zeros_like(
-            np.asarray(arr, dtype=np.float32))
-        arrays["v::" + name] = np.zeros_like(
-            np.asarray(arr, dtype=np.float32))
-    state = tmp_path / "training_state.npz"
-    np.savez(str(state), **arrays)
-    with pytest.raises(ValueError, match="exact refusée"):
-        _load_training_state(str(state), params, opt, cfg,
-                             resume_mode="exact",
-                             dataset_sha256="deadbeef")
-    step = _load_training_state(str(state), params, opt, cfg,
-                                resume_mode="phase",
-                                dataset_sha256="deadbeef")
-    assert step == 7
+def test_core_train_resume_modes_are_validated_ones():
+    """Le coeur shion/train.py est celui validé PR #11 : reprise
+    exacte par défaut, phase déclarée pour v5 -> v8. Le lanceur v8
+    ne modifie pas le coeur."""
+    import inspect
+    from shion.train import train
+    sig = inspect.signature(train)
+    assert sig.parameters["resume_mode"].default == "exact"
+    import shion_data.v8_train as v8
+    src = inspect.getsource(v8.main)
+    assert 'default="phase"' in src

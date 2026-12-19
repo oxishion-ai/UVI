@@ -62,6 +62,77 @@ def checkpoint_merges_sha256(state_path: str):
     return from_config or from_root
 
 
+def migrate_legacy_state(state_path: str, out_path: str,
+                         merges_path: str) -> dict:
+    """Migration déclarée d'un état hérité plat (v5 historique).
+
+    Le chargeur validé PR #11 exige ``meta['config']`` complète,
+    état RNG et gradients partiels ; l'état v5 historique (meta
+    plate, aucun de ces champs) est refusé tel quel, même en
+    ``phase``. La migration, dans le lanceur uniquement (cœur
+    intact), transporte poids FP32 + moments Adam + pas/opt_t
+    tels quels, et DÉCLARE ce qui n'existait pas : RNG frais
+    (graine 0), gradients partiels nuls (accum_count=0), nouveau
+    calendrier. Ce n'est pas une reprise exacte et ne la promet
+    pas : c'est l'initialisation de phase v5 -> v8.
+    """
+    import numpy as np
+    from dataclasses import asdict, replace
+
+    from shion.config import MICRO
+    from shion.train import resolve_tokenizer
+
+    with np.load(state_path) as data:
+        meta = json.loads(str(data["meta_json"][0]))
+        if isinstance(meta.get("config"), dict):
+            return {"migrated": False, "path": state_path}
+        arrays = {name: data[name] for name in data.files
+                  if name != "meta_json"}
+    cfg = replace(MICRO, name="shion-micro-rope-bpe", use_rope=True)
+    cfg, _, _ = resolve_tokenizer(cfg, "bpe", merges_path)
+    for key in ("name", "vocab_size", "d_model", "n_layer",
+                "use_rope", "tokenizer", "tokenizer_merges_sha256"):
+        if meta.get(key) != getattr(cfg, key):
+            raise ValueError(
+                "état hérité incompatible : %s=%r != config %r"
+                % (key, meta.get(key), getattr(cfg, key)))
+    step = int(arrays["step"][0])
+    opt_t = int(arrays["opt_t"][0])
+    for name in list(arrays):
+        if name.startswith("param::"):
+            arrays["grad::" + name[len("param::"):]] = np.zeros_like(
+                arrays[name], dtype=np.float32)
+    arrays["accum_count"] = np.array([0])
+    new_meta = {
+        "config": asdict(cfg),
+        "run": {"backend": "cpu",
+                "completion_only": bool(meta.get("completion_only")),
+                "completion_length_bucket": False,
+                "completion_epoch_sampling": False,
+                "batch_size": int(meta.get("batch_size") or 1),
+                "planned_total_steps": step,
+                "grad_accum_steps": 2,
+                "schedule_start_opt_t": opt_t,
+                "legacy_migration": {
+                    "source": state_path,
+                    "source_sha256": _sha256_file(state_path),
+                    "flat_meta": meta,
+                    "declared_resets": ["rng_state (graine 0)",
+                                        "gradients partiels nuls",
+                                        "nouveau calendrier LR"]}},
+        "sampler_state": None,
+        "rng_state": np.random.default_rng(0).bit_generator.state,
+    }
+    arrays["meta_json"] = np.array([json.dumps(new_meta)])
+    os.makedirs(os.path.dirname(out_path), exist_ok=True)
+    tmp = out_path + ".tmp.npz"
+    np.savez(tmp, **arrays)
+    os.replace(tmp, out_path)
+    return {"migrated": True, "path": out_path, "step": step,
+            "opt_t": opt_t,
+            "source_sha256": _sha256_file(state_path)}
+
+
 def group_split(records, val_fraction=0.1, seed=0):
     """Découpage train/val par groupe entier (jamais par index)."""
     groups = {}
@@ -112,6 +183,15 @@ def preflight(args) -> dict:
                 "mesure dev de référence sans score AST/fidélité "
                 "VM séparés (%s) : remesurer v5 avant entraînement"
                 % label)
+    if args.resume_mode == "exact":
+        import numpy as _np
+        with _np.load(args.resume) as _data:
+            _meta = json.loads(str(_data["meta_json"][0]))
+        if not isinstance(_meta.get("config"), dict):
+            raise ValueError(
+                "reprise exact impossible depuis un état hérité "
+                "plat (meta sans config complète) : déclarer "
+                "phase pour la transition v5 -> v8")
     merges_sha = ByteBPE.load(args.merges).merges_sha256()
     declared = checkpoint_merges_sha256(args.resume)
     if declared and declared != merges_sha:
@@ -230,6 +310,15 @@ def main(argv=None) -> int:
     print("Pool v8:", json.dumps(manifest, ensure_ascii=False),
           flush=True)
 
+    migration = migrate_legacy_state(
+        args.resume,
+        os.path.join(args.out, "v5_legacy_state_migrated.npz"),
+        args.merges)
+    manifest["legacy_migration"] = migration
+    with open(os.path.join(args.out, "v8_manifest.json"), "w",
+              encoding="utf-8") as handle:
+        json.dump(manifest, handle, ensure_ascii=False, indent=2)
+    print("Migration état hérité:", migration, flush=True)
     cfg = replace(MICRO, name="shion-micro-rope-bpe", use_rope=True)
     summary = train(
         cfg, None, args.out, steps=plan["micro_steps"],
@@ -237,7 +326,8 @@ def main(argv=None) -> int:
         lr=args.lr, seed=0, log_every=50, save_every=100,
         warmup_steps=25, min_lr_ratio=0.1, max_grad_norm=1.0,
         val_fraction=0.0, val_every=250, val_batches=4,
-        resume_from=args.resume, resume_mode=args.resume_mode,
+        resume_from=migration["path"],
+        resume_mode=args.resume_mode,
         tokenizer_kind="bpe", merges_path=args.merges,
         dataset_jsonl=paths["train"], val_dataset_jsonl=paths["val"],
         completion_only=True, completion_length_bucket=True,
