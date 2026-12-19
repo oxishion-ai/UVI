@@ -3,8 +3,11 @@
 Plan seulement (Ylan 7873872605) : ce module génère et fige les
 cas, il ne charge aucun modèle et ne lance aucune génération.
 24 cas, 4 familles, tous à nom exact imposé et construction
-imposée. Le critère principal préenregistré est l'intersection
-VM fidèle + structure + nom exact sur le même cas.
+imposée. Aucune génération n'ayant eu lieu, le critère principal
+est figé avant mesure sous ``full_compliance`` : VM fidèle +
+structure scopée à la fonction imposée + nom exact + signature
+exacte, même cas (Ylan 6426155594). Le triple original
+(VM + structure globale + nom) est conservé en diagnostic.
 """
 from __future__ import annotations
 
@@ -29,7 +32,7 @@ REQUIRED = {
     "def_while_named": ("function", "while_loop"),
     "def_nested_named": ("function", "nested_loops"),
     "def_condition_loop_named": (
-        "function", "loop", "condition_in_function"),
+        "function", "loop", "condition_in_loop"),
     "diagnostic_def_named": ("function", "condition_in_function"),
 }
 _NAMES = [
@@ -58,12 +61,21 @@ PROTOCOL = {
     "cases": 24,
     "generations_per_backend": 24,
     "total_generations_max": 48,
-    "primary_metric": "vm_faithful_dev AND structural_compliance "
-                      "AND imposed_name_compliance (same case)",
+    "primary_metric": "full_compliance = vm_faithful_dev AND "
+                      "structural_scoped_imposed AND "
+                      "imposed_name_compliance AND "
+                      "signature_compliance (same case)",
+    "diagnostic_metric": "triple_intersection = vm_faithful_dev "
+                         "AND structural_compliance AND "
+                         "imposed_name_compliance (same case); "
+                         "original three criteria, diagnostic only",
     "secondary_metrics": ["parse", "run", "vm_faithful_dev",
                           "structural_compliance",
+                          "structural_scoped_imposed",
                           "imposed_name_compliance",
-                          "semantic_check_passed"],
+                          "signature_compliance",
+                          "semantic_check_passed",
+                          "triple_intersection"],
     "prompt": {
         "micro": "user instruction only, historical Q/R format",
         "qwen": "SYSTEM_PROMPT + same user instruction through "
@@ -99,6 +111,25 @@ PROTOCOL = {
         "wall_clock_max_minutes": 90,
         "retries": 0, "repairs": 0, "training": 0,
         "frozen_bench_access": 0,
+    },
+    "execution_topology": {
+        "separate_executions": True,
+        "micro_v5_environment": "Piko environment (private "
+                                "checkpoint stays there)",
+        "qwen_environment": "review environment (public GGUF "
+                            "there; no private weights transfer)",
+        "shared_before_generation": ["manifest_sha256",
+                                     "scorer code SHA",
+                                     "case IDs and order",
+                                     "declared settings per backend"],
+        "shared_after_generation": "per-ID metric rows and "
+                                   "aggregates only; no raw "
+                                   "outputs, prompts or weights",
+        "infra_failure_vs_generation_failure": "distinguished "
+            "per case (infra_failure); an infra failure is not "
+            "scored as a model generation failure and voids "
+            "comparability until rerun under a new amendment",
+        "speed_comparison_between_machines": False,
     },
     "preflight": {
         "qwen_weights_present_and_hash_pinned": True,
@@ -319,6 +350,7 @@ def panel_manifest(records):
             normalized_signature(r["messages"][1]["content"])
             for r in records}),
         "primary_metric": PROTOCOL["primary_metric"],
+        "diagnostic_metric": PROTOCOL["diagnostic_metric"],
         "protocol_sha256": hashlib.sha256(json.dumps(
             PROTOCOL, sort_keys=True, ensure_ascii=False
         ).encode()).hexdigest(),

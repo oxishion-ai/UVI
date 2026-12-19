@@ -38,7 +38,9 @@ Aucun téléchargement n'a été fait pour cette fiche.
 
 `shion_data/qwen_micro_comparison_panel.py`, manifeste hashes
 seuls `data/qwen_micro_comparison_panel_manifest.json`, ancre
-`a7b0801f…` :
+`98afe88c…` (actualisée avant toute génération, Ylan
+6426155594 ; l'ancienne ancre `a7b0801f…` décrivait l'ancien
+score à trois critères) :
 
 - 24 cas, 4 familles × 6 : DEF+WHILE nommé, DEF+imbrication
   nommé, DEF+boucle+condition nommé, diagnostic DEF nommé.
@@ -84,12 +86,32 @@ seuls `data/qwen_micro_comparison_panel_manifest.json`, ancre
 
 ## Métriques et lecture préenregistrées
 
-Critère principal, par cas puis agrégé /24 : **fidélité VM dev
-ET structure AST ET nom exact défini+appelé**, sur le même cas.
+Critère principal, par cas puis agrégé /24, figé avant toute
+génération sous **`full_compliance`** : **fidélité VM dev ET
+structure scopée à la fonction imposée ET nom exact
+défini+appelé ET signature exacte**, sur le même cas. Le
+triple original (VM + structure globale + nom) est conservé
+en diagnostic seulement (`triple_intersection`). Pour
+DEF+boucle+condition, la condition doit être réellement
+imbriquée dans la répétition (`condition_in_loop`), pas
+seulement présente dans la fonction ; répétitions imbriquées
+spécifiées de même par constats AST nommés (`nested_loops`).
 Rapportés séparément, jamais fusionnés : parse, run, fidélité
-VM, structure, nom exact, contrôle sémantique, intersection
-triple ; agrégats appariés par famille et perdus/gagnés
-Micro→Qwen. Aucun prompt, corrigé, poids ou sortie brute publié.
+VM, structure globale et scopée, nom exact, signature,
+contrôle sémantique, triple diagnostic, `full_compliance` ;
+agrégats appariés par famille et perdus/gagnés Micro→Qwen.
+Aucun prompt, corrigé, poids ou sortie brute publié.
+
+Exécutions séparées sans transférer de poids privés : Micro
+chez Piko, Qwen dans l'environnement de revue, même
+manifeste/scorer/réglages déclarés, rapports par ID sans
+texte brut pour agrégation (`run_backend` +
+`merge_separate_reports`, fail-closed). Prévol des deux
+environnements avant démarrage ; panne d'infrastructure
+distinguée d'un échec de génération (`infra_failure`, rend le
+comparatif non comparable) ; pas de comparaison de vitesse
+entre machines. Lanceurs réels et prévol des deux
+environnements restent à prouver avant génération.
 
 Lecture : ce comparatif dit seulement si une base code externe
 quantifiée, avec le contexte UVI déclaré, dépasse la baseline

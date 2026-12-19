@@ -64,6 +64,20 @@ def test_manifest_anchor_and_protocol_frozen():
     assert PROTOCOL["budget"]["frozen_bench_access"] == 0
     assert PROTOCOL["preflight"][
         "mem_available_min_gib_before_qwen_load"] == 6.0
+    # Ylan 6426155594 : full_compliance principal, triple
+    # original en diagnostic, condition dans la boucle.
+    assert manifest["primary_metric"].startswith(
+        "full_compliance =")
+    assert "signature_compliance" in manifest["primary_metric"]
+    assert manifest["diagnostic_metric"].startswith(
+        "triple_intersection =")
+    assert REQUIRED["def_condition_loop_named"] == (
+        "function", "loop", "condition_in_loop")
+    assert REQUIRED["def_nested_named"] == (
+        "function", "nested_loops")
+    topo = PROTOCOL["execution_topology"]
+    assert topo["separate_executions"] is True
+    assert topo["speed_comparison_between_machines"] is False
 
 
 def test_disjoint_v10_and_contract_normalized():

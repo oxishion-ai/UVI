@@ -12,8 +12,9 @@
     "imposed_name_cases": 24,
     "distinct_prompts": 24,
     "normalized_prompt_templates": 4,
-    "primary_metric": "vm_faithful_dev AND structural_compliance AND imposed_name_compliance (same case)",
-    "protocol_sha256": "e7ddc1d0a348187e55cc408cd8a8f1256857a26cd6a323fb6ba968bcecc7aa0e",
+    "primary_metric": "full_compliance = vm_faithful_dev AND structural_scoped_imposed AND imposed_name_compliance AND signature_compliance (same case)",
+    "diagnostic_metric": "triple_intersection = vm_faithful_dev AND structural_compliance AND imposed_name_compliance (same case); original three criteria, diagnostic only",
+    "protocol_sha256": "2157c53fc4bd1882451c24b77f65086ade8d6e037eea22d9078329cfbf9fbdda",
     "scope": "lot dev distinct figé avant génération; mesure ciblée, pas de généralisation; ancien 3/12 non comparable",
     "cases": [
       {
@@ -206,7 +207,7 @@
         "required_constructs": [
           "function",
           "loop",
-          "condition_in_function"
+          "condition_in_loop"
         ],
         "imposed_name_applicable": true,
         "semantic_check_type": "extra_call",
@@ -222,7 +223,7 @@
         "required_constructs": [
           "function",
           "loop",
-          "condition_in_function"
+          "condition_in_loop"
         ],
         "imposed_name_applicable": true,
         "semantic_check_type": "extra_call",
@@ -238,7 +239,7 @@
         "required_constructs": [
           "function",
           "loop",
-          "condition_in_function"
+          "condition_in_loop"
         ],
         "imposed_name_applicable": true,
         "semantic_check_type": "extra_call",
@@ -254,7 +255,7 @@
         "required_constructs": [
           "function",
           "loop",
-          "condition_in_function"
+          "condition_in_loop"
         ],
         "imposed_name_applicable": true,
         "semantic_check_type": "extra_call",
@@ -270,7 +271,7 @@
         "required_constructs": [
           "function",
           "loop",
-          "condition_in_function"
+          "condition_in_loop"
         ],
         "imposed_name_applicable": true,
         "semantic_check_type": "extra_call",
@@ -286,7 +287,7 @@
         "required_constructs": [
           "function",
           "loop",
-          "condition_in_function"
+          "condition_in_loop"
         ],
         "imposed_name_applicable": true,
         "semantic_check_type": "extra_call",
@@ -384,5 +385,5 @@
       }
     ]
   },
-  "manifest_sha256": "a7b0801fe648a9083734b74def88ef95cc1c60130d66f0ea3b848934099bffa8"
+  "manifest_sha256": "98afe88c22d86515e710045de46d809d9cd5988578a2e269861eeba8a509b0d9"
 }

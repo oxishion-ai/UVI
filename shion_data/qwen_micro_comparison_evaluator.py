@@ -26,11 +26,26 @@ Contrôles séparés, jamais fusionnés dans le rapport :
 - fidélité VM dev : parse + exécution interpréteur/VM + trace
   nominale exacte + appel hors exemples conforme. Une sortie
   mémorisée sur les valeurs nominales ne passe donc pas.
-Score conjoint (triple) resserré avant inférence : VM +
-structure scopée à la fonction imposée + nom exact +
-signature exacte, même cas. Un paramètre renommé ou une
-boucle reléguée dans une auxiliaire ne le conserve donc pas ;
-les métriques séparées restent rapportées telles quelles.
+Scores figés avant inférence (Ylan 6426155594, aucune
+génération n'a eu lieu) : critère principal ``full_compliance``
+= VM + structure scopée à la fonction imposée + nom exact +
+signature exacte, même cas ; ``triple_intersection`` conserve
+sa définition originale à trois critères (VM + structure
+globale + nom) en diagnostic seulement. Un paramètre renommé
+ou une boucle reléguée dans une auxiliaire conserve donc le
+triple diagnostic mais pas ``full_compliance`` ; les métriques
+séparées restent rapportées telles quelles. Pour
+``def_condition_loop_named``, la condition doit être
+réellement imbriquée dans la répétition
+(``condition_in_loop``), pas seulement dans la fonction.
+
+Exécutions séparées possibles sans transférer de poids
+privés : Micro chez Piko, Qwen dans l'environnement de
+revue, même manifeste/scorer/réglages déclarés, rapports par
+ID sans texte brut pour agrégation (``run_backend`` +
+``merge_separate_reports``). Panne d'infrastructure distinguée
+d'un échec de génération ; pas de comparaison de vitesse
+entre machines.
 """
 from __future__ import annotations
 
@@ -277,7 +292,10 @@ def score(record, text):
             "imposed_name_compliance": imposed_ok,
             "signature_compliance": signature_ok,
             "semantic_check_passed": bool(semantic_ok),
+            "infra_failure": False,
             "triple_intersection": bool(
+                vm and structural and imposed_ok),
+            "full_compliance": bool(
                 vm and structural_scoped and imposed_ok
                 and signature_ok)}
 
@@ -286,11 +304,13 @@ _KEYS = ("parse", "run", "vm_faithful_dev",
          "structural_compliance", "structural_scoped_imposed",
          "imposed_name_compliance",
          "signature_compliance", "semantic_check_passed",
-         "triple_intersection")
+         "triple_intersection", "full_compliance")
 
 
 def _core(rows):
     out = {k: sum(1 for r in rows if r[k]) for k in _KEYS}
+    out["infra_failure"] = sum(
+        1 for r in rows if r.get("infra_failure"))
     out["n"] = len(rows)
     return out
 
@@ -328,39 +348,114 @@ def paired_aggregate(before_rows, after_rows):
                                  for b in before_rows})}}
 
 
+def run_backend(records, label, backend):
+    """Une exécution séparée : 24 générations, un seul backend.
+
+    Permet Micro chez Piko et Qwen dans l'environnement de
+    revue sans transférer de poids privés : même manifeste,
+    même scorer, réglages déclarés. Une exception backend est
+    une panne d'infrastructure du cas (``infra_failure``),
+    distinguée d'un échec de génération, sans relance.
+    """
+    if label not in BACKENDS:
+        raise ValueError("backend inconnu: %r" % (label,))
+    if len(records) != 24:
+        raise ValueError("panel != 24 cas (fail-closed)")
+    settings = backend_settings(label)
+    rows = []
+    for record in records:
+        prompt = format_prompt(label, record)
+        infra = False
+        try:
+            text = backend(prompt, dict(settings))
+        except Exception:
+            text, infra = "", True
+        row = score(record, text)
+        row["infra_failure"] = infra
+        rows.append(row)
+    return {"label": label, "rows": rows,
+            "aggregate": aggregate(rows),
+            "generations": len(rows), "settings": settings}
+
+
+_ROW_KEYS = frozenset(("id", "category", "infra_failure") + _KEYS)
+
+
+def merge_separate_reports(records, manifest_sha, reports):
+    """Agrège deux rapports séparés, fail-closed.
+
+    Chaque rapport : label attendu exactement une fois,
+    manifeste identique, 24 lignes par ID dans l'ordre du lot,
+    réglages déclarés exacts, métriques booléennes strictes,
+    aucun champ de texte brut. Un ``infra_failure`` rend le
+    comparatif non comparable (signalé, pas masqué en échec
+    de génération).
+    """
+    if len(records) != 24:
+        raise ValueError("panel != 24 cas (fail-closed)")
+    if sorted(r.get("label") for r in reports) != \
+            sorted(BACKENDS):
+        raise ValueError("rapports séparés: labels attendus "
+                         "exactement %s" % (BACKENDS,))
+    results = {}
+    for report in reports:
+        label = report["label"]
+        if report.get("manifest_sha256") != manifest_sha:
+            raise ValueError("rapport %s: manifeste divergent "
+                             "(fail-closed)" % label)
+        if report.get("generations") != 24:
+            raise ValueError("rapport %s: générations != 24"
+                             % label)
+        if report.get("settings") != backend_settings(label):
+            raise ValueError("rapport %s: réglages divergents"
+                             % label)
+        rows = report.get("rows") or []
+        if [r.get("id") for r in rows] != \
+                [r["id"] for r in records]:
+            raise ValueError("rapport %s: IDs non appariés"
+                             % label)
+        for row, record in zip(rows, records):
+            if set(row) != _ROW_KEYS or \
+                    row["category"] != record["category"] or \
+                    any(type(row[k]) is not bool
+                        for k in _KEYS + ("infra_failure",)):
+                raise ValueError(
+                    "rapport %s: ligne %s non conforme "
+                    "(métriques booléennes seules, aucun texte "
+                    "brut)" % (label, row.get("id")))
+        results[label] = {"rows": rows,
+                          "aggregate": aggregate(rows),
+                          "generations": 24,
+                          "settings": report["settings"]}
+    results["paired_micro_to_qwen"] = paired_aggregate(
+        results["micro_v5"]["rows"],
+        results["qwen2_5_coder_7b"]["rows"])
+    results["comparable"] = not any(
+        r["infra_failure"]
+        for label in BACKENDS
+        for r in results[label]["rows"])
+    return results
+
+
 def run_comparison(records, backends):
     """24 générations par backend, même ordre, aucun réessai.
 
     ``backends`` : {label: callable(prompt, settings) -> text}.
-    Une exception backend compte comme échec du cas, sans relance.
     """
     if set(backends) != set(BACKENDS):
         raise ValueError("backends attendus exactement: %s"
                          % (BACKENDS,))
-    if len(records) != 24:
-        raise ValueError("panel != 24 cas (fail-closed)")
-    results = {}
+    results = {label: run_backend(records, label, backends[label])
+               for label in BACKENDS}
     for label in BACKENDS:
-        settings = backend_settings(label)
-        rows, calls = [], 0
-        for record in records:
-            prompt = format_prompt(label, record)
-            calls += 1
-            try:
-                text = backends[label](prompt, dict(settings))
-            except Exception:
-                text = ""
-            rows.append(score(record, text))
-        if calls != 24:
-            raise SystemExit("qwen_micro: %s != 24 générations"
-                             % label)
-        results[label] = {"rows": rows,
-                          "aggregate": aggregate(rows),
-                          "generations": calls,
-                          "settings": settings}
+        results[label].pop("label")
     results["paired_micro_to_qwen"] = paired_aggregate(
         results["micro_v5"]["rows"],
         results["qwen2_5_coder_7b"]["rows"])
+    results["comparable"] = not any(
+        r["infra_failure"]
+        for label in BACKENDS
+        for r in results[label]["rows"])
     return results
 
 
