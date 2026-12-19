@@ -39,10 +39,11 @@ n'a été fait dans l'environnement Piko.
 
 `shion_data/qwen_micro_comparison_panel.py`, manifeste hashes
 seuls `data/qwen_micro_comparison_panel_manifest.json`, ancre
-`6c7cbf49…` (actualisée avant toute génération, Ylan
-6426155594 puis 7874170020/7874181765 ; les anciennes ancres
-décrivaient le score à trois critères puis le protocole sans
-artefact/runtime épinglés) :
+`ce1c7841…` (actualisée avant toute génération, Ylan
+6426155594, 7874170020/7874181765 puis
+7874278462/7874326465 ; les anciennes ancres décrivaient le
+score à trois critères, puis le protocole sans artefact/runtime
+épinglés, puis sans les paramètres réels finaux) :
 
 - 24 cas, 4 familles × 6 : DEF+WHILE nommé, DEF+imbrication
   nommé, DEF+boucle+condition nommé, diagnostic DEF nommé.
@@ -75,15 +76,32 @@ artefact/runtime épinglés) :
   ngram 0, 160 tokens max, graine 1234.
 - Qwen2.5-Coder-7B-Instruct GGUF Q4_K_M épinglé ci-dessus,
   `llama-server` CPU b13525/a902b6a89 sur `127.0.0.1`, port
-  local éphémère ou explicite, GPU désactivé : T=0, top_p=1,
+  local éphémère ou explicite, GPU désactivé, **un seul slot
+  (`--parallel 1`) de 2 048 tokens, pas de warmup
+  (`--no-warmup`)** — paramètres réels du prévol Qwen côté
+  revue (Ylan 7874326465 : journal 1 slot de 2 048 tokens,
+  `/health` OK, alias annoncé en 8,1 s, serveur arrêté, aucune
+  requête de génération) : T=0, top_p=1,
   top_k=1, pénalité de répétition 1,0, 192 tokens max,
   graine 1234, contexte 2 048, 4 threads, timeout 180 s par
   cas. Messages système et utilisateur distincts transmis à
   `/v1/chat/completions`, réglages du manifeste à chaque cas,
   journal par ID/statut seulement, aucun texte publié.
-- Budget mural total : 90 minutes maximum. Un timeout compte
-  comme échec du cas, sans relance. Si un prévol échoue, arrêt
-  sans score partiel comparable.
+- Budget mural : **90 minutes maximum par exécution séparée**,
+  appliqué par le lanceur avant chaque cas : au-delà, aucun cas
+  supplémentaire n'est généré, les cas restants comptent en
+  panne d'infrastructure et le comparatif est non comparable.
+  La durée murale et la limite sont dans le rapport scellé ;
+  l'agrégateur refuse une durée déclarée hors limite. Un
+  timeout compte comme échec du cas, sans relance. Si un
+  prévol échoue, arrêt sans score partiel comparable.
+- **Même checkout complet des deux côtés** : empreinte SHA-256
+  sur le chemin et le contenu de chaque fichier suivi du
+  checkout, portée par la provenance des deux rapports et
+  exigée identique par l'agrégateur ; les entrées réelles
+  refusent un arbre suivi non propre (modifications ou
+  fichiers non suivis) avant tout chargement. Pas de copie
+  partielle de fichiers.
 - Prévols fail-closed avant chargement : ancre du lot,
   identité Micro, SHA-256 des poids Qwen, version llama.cpp,
   RAM disponible ≥ 6,0 Gio pour Qwen (swap exclu), aucun accès
@@ -144,9 +162,19 @@ Entrées réelles préparées (Ylan 7874170020/7874181765),
 testées sans modèle : `--run-micro` vérifie l'identité v5
 exacte avant construction du moteur ; `--run-qwen` vérifie
 nom/taille/SHA/magic du GGUF, version `llama-server` et RAM
-avant démarrage local. `--merge` agrège les deux rapports
+avant démarrage local, avec `--parallel 1 --ctx-size 2048
+--no-warmup`. `--merge` agrège les deux rapports
 réels séparés. Sans `--confirm-real-generation`, les entrées
 réelles refusent avant tout chargement.
+
+Prévol Micro réel sans génération (`--preflight-micro
+--confirm-real-preflight`, Ylan 7874326465) : même checkout
+complet propre, identité checkpoint/tokenizer exacte, moteur
+construit (poids globaux + fusions BPE chargés/vérifiés),
+config épinglée, chaque couche lue une fois, réglages du
+manifeste exacts, puis arrêt — aucune génération, aucun
+forward, aucun prompt. Le lanceur final est ainsi épinglé ;
+le comparatif attend le feu vert séparé.
 
 Contrôles séparés dans le scoring, testés hors exemples :
 nom imposé défini+appelé, signature exacte (paramètres et

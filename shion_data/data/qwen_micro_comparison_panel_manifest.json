@@ -14,7 +14,7 @@
     "normalized_prompt_templates": 4,
     "primary_metric": "full_compliance = vm_faithful_dev AND structural_scoped_imposed AND imposed_name_compliance AND signature_compliance (same case)",
     "diagnostic_metric": "triple_intersection = vm_faithful_dev AND structural_compliance AND imposed_name_compliance (same case); original three criteria, diagnostic only",
-    "protocol_sha256": "2adec139a53c2369dcaea90eb2ca887e01e3916a9fc8c43efb75bea643931ddf",
+    "protocol_sha256": "5e15b1c0fe9e28031c7bacbf62c240502f288920edceebfb7e6a94932ea0b76c",
     "scope": "lot dev distinct figé avant génération; mesure ciblée, pas de généralisation; ancien 3/12 non comparable",
     "cases": [
       {
@@ -385,5 +385,5 @@
       }
     ]
   },
-  "manifest_sha256": "6c7cbf493bbc778b1562abe1930d3f537d9bb4240d313c41827f89daf7c178de"
+  "manifest_sha256": "ce1c7841c4c0e04027ab234f09524928054f2dc879e21ff62ecc0c865f1ae3da"
 }

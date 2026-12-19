@@ -115,6 +115,13 @@ PROTOCOL = {
             "host": "127.0.0.1", "port": "local ephemeral or "
                                           "explicit local port",
             "endpoint": "/v1/chat/completions",
+            # Paramètres réels épinglés après prévol Qwen sans
+            # génération côté revue (Ylan 7874278462/7874326465) :
+            # un seul slot, 2 048 tokens pour ce slot, pas de
+            # warmup. La commande du lanceur doit les transmettre.
+            "parallel_slots": 1,
+            "context_tokens_per_slot": 2048,
+            "warmup": False,
             "messages": "distinct system and user messages; "
                         "manifest settings transmitted per case",
             "journal": "per case ID and status only; no prompt "
@@ -127,6 +134,8 @@ PROTOCOL = {
     },
     "budget": {
         "wall_clock_max_minutes": 90,
+        "wall_clock_max_seconds_per_separate_execution": 5400,
+        "wall_clock_enforced_before_each_case": True,
         "retries": 0, "repairs": 0, "training": 0,
         "frozen_bench_access": 0,
     },
@@ -136,7 +145,16 @@ PROTOCOL = {
                                 "checkpoint stays there)",
         "qwen_environment": "review environment (public GGUF "
                             "there; no private weights transfer)",
+        "same_complete_checkout": True,
+        "checkout_identity": "SHA-256 over every tracked file "
+                             "of the complete checkout; both "
+                             "separate executions and the "
+                             "aggregator must report the same "
+                             "checkout_sha256; partial file "
+                             "copies and dirty tracked trees "
+                             "are refused for real entries",
         "shared_before_generation": ["manifest_sha256",
+                                     "checkout_sha256",
                                      "scorer code SHA",
                                      "case IDs and order",
                                      "declared settings per backend"],
@@ -150,6 +168,13 @@ PROTOCOL = {
         "speed_comparison_between_machines": False,
     },
     "preflight": {
+        "qwen_real_preflight_no_generation": "done in review "
+            "environment (Ylan 7874326465): one slot, 2048 "
+            "tokens, no warmup, health/model alias OK, server "
+            "stopped, no generation request",
+        "micro_real_preflight_no_generation": "load/check "
+            "identity, config, tokenizer and manifest settings "
+            "only, then stop; no generation",
         "qwen_weights_present_and_hash_pinned": True,
         "llama_cpp_present_and_version_recorded": True,
         "mem_available_min_gib_before_qwen_load": 6.0,

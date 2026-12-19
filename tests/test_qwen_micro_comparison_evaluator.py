@@ -6,8 +6,9 @@ from shion_data.qwen_micro_comparison_evaluator import (
     BACKENDS, EXPECTED_MICRO_IDENTITY, QWEN_ARTIFACT,
     backend_request, backend_settings, expected_provenance,
     format_prompt, imposed_signature, llama_server_backend,
-    load_panel, main, merge_separate_reports, preflight_micro,
-    preflight_qwen, real_micro_backend, run_backend,
+    checkout_identity, load_panel, main, merge_separate_reports,
+    preflight_micro, preflight_micro_real, preflight_qwen,
+    real_micro_backend, require_complete_checkout, run_backend,
     run_comparison, score, validate_row_implications)
 from shion_data.synthetic import SYSTEM_PROMPT
 
@@ -424,7 +425,9 @@ def test_real_micro_entry_preflight_before_engine_and_settings():
     backend = real_micro_backend(
         "/checkpoint-v5", identity_fn=identity,
         engine_factory=engine_factory,
-        backend_factory=backend_factory)
+        backend_factory=backend_factory,
+        checkout_fn=lambda: {"checkout_sha256": "a" * 64,
+                             "tracked_files": 1, "clean": True})
     assert order[:2] == [("identity", "/checkpoint-v5"),
                          ("engine", "/checkpoint-v5")]
     records = _records()
@@ -453,7 +456,10 @@ def test_real_micro_entry_preflight_before_engine_and_settings():
                 "weights_sha256": "0" * 64,
                 "tokenizer_sha256": "0" * 64,
                 "weight_files": 1},
-            engine_factory=lambda path: built.append(path))
+            engine_factory=lambda path: built.append(path),
+            checkout_fn=lambda: {"checkout_sha256": "a" * 64,
+                                 "tracked_files": 1,
+                                 "clean": True})
     assert built == []
     assert preflight_micro(
         "/checkpoint-v5", identity_fn=identity) == \
@@ -540,7 +546,10 @@ def test_llama_server_backend_local_distinct_messages_journal(
             version_runner=lambda path: "b13525 a902b6a89",
             mem_reader=lambda: 9 << 30,
             hash_fn=lambda path: QWEN_ARTIFACT["sha256"],
-            popen=popen, request_json=request_json) as backend:
+            popen=popen, request_json=request_json,
+            checkout_fn=lambda: {"checkout_sha256": "a" * 64,
+                                 "tracked_files": 1,
+                                 "clean": True}) as backend:
         report = run_backend(
             records, "qwen2_5_coder_7b", backend,
             manifest_sha256=_manifest_sha(),
@@ -550,6 +559,12 @@ def test_llama_server_backend_local_distinct_messages_journal(
     assert command[command.index("--host") + 1] == "127.0.0.1"
     assert command[command.index("--port") + 1] == "18081"
     assert command[command.index("--ctx-size") + 1] == "2048"
+    # Ylan 7874278462/7874326465 : un slot, pas de warmup.
+    assert command[command.index("--parallel") + 1] == "1"
+    assert "--no-warmup" in command
+    assert report["provenance"]["parallel_slots"] == 1
+    assert report["provenance"]["context_tokens_per_slot"] == 2048
+    assert report["provenance"]["warmup"] is False
     assert command[command.index("--threads") + 1] == "4"
     assert command[command.index("--n-gpu-layers") + 1] == "0"
     assert "--offline" in command and "--jinja" in command
@@ -579,3 +594,132 @@ def test_llama_server_backend_local_distinct_messages_journal(
                for entry in transmitted)
     assert all("content" not in entry for entry in report["journal"])
     assert seen["ended"] is True
+
+
+def test_wall_clock_90min_enforced_and_aggregator_refuses_over():
+    records, anchor = load_panel()
+    sha = anchor["manifest_sha256"]
+    clock = {"t": 0.0}
+    calls = []
+
+    def backend(request, settings):
+        calls.append(request["id"])
+        clock["t"] += 1000.0  # 6 cas = 6000 s > 90 min
+        return "```uvi\n@UVI\n@SYNTAX INDENT\n! 0\n```"
+
+    report = run_backend(
+        records, "micro_v5", backend, manifest_sha256=sha,
+        provenance=expected_provenance("micro_v5"),
+        monotonic=lambda: clock["t"])
+    # Aucune génération au-delà de la limite : les cas restants
+    # sont des pannes d'infrastructure, comparatif non comparable.
+    assert len(calls) == 6
+    assert report["wall_clock_max_seconds"] == 5400
+    assert report["aggregate"]["infra_failure"] == 18
+    assert [entry["status"] for entry in report["journal"][6:]] == \
+        ["infra_failure"] * 18
+    # Durée déclarée hors limite, même rescellée : refusée.
+    import copy
+    from shion_data.qwen_micro_comparison_evaluator import (
+        _seal_report)
+    qwen = _real_report(
+        records, "qwen2_5_coder_7b",
+        lambda request, settings: "```uvi\n! 0\n```")
+    bad = copy.deepcopy(report)
+    bad["wall_clock_seconds"] = 5400.001
+    bad = _seal_report(bad)
+    with pytest.raises(ValueError, match="durée murale"):
+        merge_separate_reports(records, sha, [bad, qwen])
+
+
+def test_same_complete_checkout_in_provenance_and_dirty_refused():
+    records, anchor = load_panel()
+    sha = anchor["manifest_sha256"]
+    identity = checkout_identity()
+    assert identity["tracked_files"] > 100
+    assert len(identity["checkout_sha256"]) == 64
+    micro = expected_provenance("micro_v5")
+    qwen = expected_provenance("qwen2_5_coder_7b", port=18080)
+    assert micro["checkout_sha256"] == \
+        qwen["checkout_sha256"] == identity["checkout_sha256"]
+    # Checkout différent déclaré : provenance refusée.
+    fake = lambda request, settings: "```uvi\n! 0\n```"
+    reports = [_real_report(records, label, fake)
+               for label in BACKENDS]
+    import copy
+    bad = copy.deepcopy(reports)
+    bad[0]["provenance"]["checkout_sha256"] = "0" * 64
+    with pytest.raises(ValueError, match="provenance divergente"):
+        merge_separate_reports(records, sha, bad)
+    # Arbre suivi non propre : entrée réelle refusée avant
+    # tout chargement.
+    with pytest.raises(SystemExit, match="checkout non propre"):
+        require_complete_checkout(
+            lambda: {"checkout_sha256": "a" * 64,
+                     "tracked_files": 1, "clean": False})
+
+
+def test_preflight_micro_real_no_generation_injected():
+    order = []
+
+    class Config:
+        vocab_size = 2048
+        d_model = 384
+        n_layer = 8
+        n_head = 6
+        window = 256
+        tokenizer = "bpe"
+        use_rope = True
+        tokenizer_merges_sha256 = (
+            "e16c26f23f27eff5215a9b535400c0173340c4fe40ec44726d7"
+            "b4c37fd491a09")
+
+    class Cache:
+        def get_layer(self, index):
+            order.append(("layer", index))
+            return {}
+
+    class Engine:
+        config = Config()
+        cache = Cache()
+        _bpe = object()
+
+        def chat(self, *args, **kwargs):
+            raise AssertionError("génération interdite au prévol")
+
+    def identity(path):
+        order.append(("identity", path))
+        return dict(EXPECTED_MICRO_IDENTITY)
+
+    def engine_factory(path):
+        order.append(("engine", path))
+        return Engine()
+
+    result = preflight_micro_real(
+        "/checkpoint-v5", identity_fn=identity,
+        engine_factory=engine_factory,
+        checkout_fn=lambda: {"checkout_sha256": "b" * 64,
+                             "tracked_files": 625,
+                             "clean": True})
+    assert result["generation_performed"] is False
+    assert result["layers_loaded_checked"] == 8
+    assert result["settings"] == backend_settings("micro_v5")
+    assert result["wall_clock_max_seconds"] == 5400
+    assert order[:2] == [("identity", "/checkpoint-v5"),
+                         ("engine", "/checkpoint-v5")]
+    assert [entry for entry in order
+            if entry[0] == "layer"] == \
+        [("layer", i) for i in range(8)]
+    # Checkout sale : refus avant identité et chargement.
+    order.clear()
+    with pytest.raises(SystemExit, match="checkout non propre"):
+        preflight_micro_real(
+            "/checkpoint-v5", identity_fn=identity,
+            engine_factory=engine_factory,
+            checkout_fn=lambda: {"checkout_sha256": "b" * 64,
+                                 "tracked_files": 625,
+                                 "clean": False})
+    assert order == []
+    # CLI sans confirmation : aucun chargement.
+    with pytest.raises(SystemExit, match="prévol Micro réel"):
+        main(["--preflight-micro"])

@@ -10,6 +10,17 @@ et refuser les rapports factices à l'agrégation. Les entrées
 réelles exigent une confirmation explicite et leurs prévols ;
 aucun chargement, aucune inférence ni aucun téléchargement
 n'est fait par la présente préparation. Banc figé fermé.
+Ylan 7874278462/7874326465 : paramètres réels épinglés avant
+mesure — un slot llama-server de 2 048 tokens, pas de warmup,
+même checkout complet des deux côtés (empreinte de tous les
+fichiers suivis dans la provenance, arbre suivi propre exigé
+pour les entrées réelles), limite murale 90 minutes appliquée
+avant chaque cas de chaque exécution séparée, prévol Micro
+réel sans génération (``--preflight-micro`` : identité,
+config, tokenizer, couches lisibles et réglages du manifeste
+vérifiés, puis arrêt, aucune génération). Prévol Qwen réel
+terminé côté revue sans génération. En attente du feu vert
+pour le comparatif.
 
 Contrôles séparés, jamais fusionnés dans le rapport :
 - nom imposé : fonction définie ET appelée sous le nom exact ;
@@ -104,6 +115,10 @@ QWEN_ARTIFACT = {
     "sha256": "509287f78cb4d4cf6b3843734733b914b2c158e43"
               "e22a7f4bf5e963800894d3c",
 }
+WALL_CLOCK_MAX_SECONDS = 90 * 60
+LLAMA_PARALLEL_SLOTS = 1
+LLAMA_CONTEXT_TOKENS_PER_SLOT = 2048
+LLAMA_WARMUP = False
 LLAMA_CPP_BUILD = "b13525"
 LLAMA_CPP_COMMIT = "a902b6a89"
 QWEN_ALIAS = "qwen2.5-coder-7b-instruct-q4_k_m"
@@ -136,6 +151,69 @@ def scorer_sha256():
     return hashlib.sha256("\n".join(entries).encode()).hexdigest()
 
 
+_CHECKOUT_CACHE = {}
+
+
+def _git_text(*args):
+    done = subprocess.run(
+        ["git", "-C", REPO_ROOT] + list(args),
+        capture_output=True, text=True, timeout=60, check=False)
+    if done.returncode != 0:
+        raise SystemExit(
+            "qwen_micro: checkout complet illisible via git "
+            "(fail-closed): %s" % (done.stderr.strip()[:200],))
+    return done.stdout
+
+
+def checkout_identity():
+    """Identité du checkout complet, sans aucun texte publié.
+
+    Empreinte SHA-256 sur le chemin et le contenu de chaque
+    fichier suivi par git. Les deux exécutions séparées et
+    l'agrégateur doivent obtenir la même empreinte : une copie
+    partielle de fichiers, un autre commit ou un fichier suivi
+    modifié donne une autre identité et le rapport est refusé.
+    ``clean`` dit si l'arbre suivi est propre (aucune
+    modification ni fichier non suivi non ignoré).
+    """
+    if "identity" in _CHECKOUT_CACHE:
+        return dict(_CHECKOUT_CACHE["identity"])
+    listing = _git_text("ls-files", "-z")
+    paths = [p for p in listing.split("\0") if p]
+    if not paths:
+        raise SystemExit(
+            "qwen_micro: checkout sans fichier suivi "
+            "(fail-closed)")
+    entries = []
+    for rel in sorted(paths):
+        path = os.path.join(REPO_ROOT, rel)
+        if not os.path.isfile(path):
+            raise SystemExit(
+                "qwen_micro: fichier suivi absent du checkout "
+                "complet: %s (fail-closed)" % rel)
+        entries.append("%s:%s" % (rel, _file_sha256(path)))
+    status = _git_text("status", "--porcelain")
+    identity = {
+        "checkout_sha256": hashlib.sha256(
+            "\n".join(entries).encode()).hexdigest(),
+        "tracked_files": len(paths),
+        "clean": status.strip() == "",
+    }
+    _CHECKOUT_CACHE["identity"] = identity
+    return dict(identity)
+
+
+def require_complete_checkout(checkout_fn=None):
+    """Checkout complet et propre, avant tout chargement réel."""
+    identity = (checkout_fn or checkout_identity)()
+    if not identity.get("clean"):
+        raise SystemExit(
+            "qwen_micro: checkout non propre (modifications ou "
+            "fichiers non suivis) — même checkout complet exigé "
+            "des deux côtés (fail-closed, avant chargement)")
+    return identity
+
+
 def protocol_sha256():
     # Même formule que panel_manifest() : le manifeste figé et
     # le rapport doivent porter exactement la même empreinte.
@@ -159,18 +237,25 @@ def expected_provenance(label, fake_backend=False, port=None):
     if fake_backend:
         return {"mode": "fake", "backend": label,
                 "environment": "local_fake"}
+    checkout_sha = checkout_identity()["checkout_sha256"]
     if label == "micro_v5":
         return {
             "mode": "real", "backend": label,
             "environment": "piko",
             "runtime": "shion_engine_cpu",
+            "checkout_sha256": checkout_sha,
             "checkpoint_identity": dict(EXPECTED_MICRO_IDENTITY),
         }
     return {
         "mode": "real", "backend": label,
         "environment": "review",
         "runtime": "llama-server",
+        "checkout_sha256": checkout_sha,
         "device": "cpu", "gpu_layers": 0,
+        "parallel_slots": LLAMA_PARALLEL_SLOTS,
+        "context_tokens_per_slot":
+            LLAMA_CONTEXT_TOKENS_PER_SLOT,
+        "warmup": LLAMA_WARMUP,
         "host": "127.0.0.1", "port": port,
         "endpoint": "/v1/chat/completions",
         "model_alias": QWEN_ALIAS,
@@ -470,7 +555,8 @@ _REPORT_KEYS = frozenset((
     "schema_version", "produced_by", "fake_backend", "label",
     "manifest_sha256", "protocol_sha256", "scorer_sha256",
     "settings", "generations", "rows", "aggregate", "journal",
-    "provenance", "report_sha256"))
+    "provenance", "wall_clock_seconds",
+    "wall_clock_max_seconds", "report_sha256"))
 _JOURNAL_KEYS = frozenset((
     "id", "category", "attempt", "status", "settings_sha256"))
 
@@ -545,7 +631,7 @@ def _seal_report(report):
 
 
 def run_backend(records, label, backend, *, manifest_sha256,
-                provenance, fake_backend=False):
+                provenance, fake_backend=False, monotonic=None):
     """Une exécution séparée : 24 générations, un seul backend.
 
     ``backend(request, settings) -> text`` reçoit l'ID, la
@@ -568,16 +654,26 @@ def run_backend(records, label, backend, *, manifest_sha256,
     _validate_provenance(label, provenance, fake_backend)
     settings = backend_settings(label)
     settings_sha = _canonical_sha256(settings)
+    monotonic = monotonic or time.monotonic
+    started = monotonic()
     rows, journal = [], []
     for record in records:
         request = backend_request(label, record)
         infra = False
-        try:
-            text = backend(request, dict(settings))
-            if not isinstance(text, str):
-                raise TypeError("réponse backend non textuelle")
-        except Exception:
+        if monotonic() - started >= WALL_CLOCK_MAX_SECONDS:
+            # Limite murale 90 min (Ylan 7874278462) : aucun cas
+            # supplémentaire n'est généré au-delà. Le cas compte
+            # en panne d'infrastructure, ce qui rend le
+            # comparatif non comparable plutôt que partiel.
             text, infra = "", True
+        else:
+            try:
+                text = backend(request, dict(settings))
+                if not isinstance(text, str):
+                    raise TypeError(
+                        "réponse backend non textuelle")
+            except Exception:
+                text, infra = "", True
         row = score(record, text)
         row["infra_failure"] = infra
         validate_row_implications(row)
@@ -597,6 +693,8 @@ def run_backend(records, label, backend, *, manifest_sha256,
         "scorer_sha256": scorer_sha256(),
         "settings": settings,
         "generations": len(rows),
+        "wall_clock_seconds": round(monotonic() - started, 3),
+        "wall_clock_max_seconds": WALL_CLOCK_MAX_SECONDS,
         "rows": rows,
         "aggregate": aggregate(rows),
         "journal": journal,
@@ -657,6 +755,17 @@ def validate_separate_report(records, manifest_sha, report):
         raise ValueError("rapport %s: générations != 24" % label)
     if report["settings"] != backend_settings(label):
         raise ValueError("rapport %s: réglages divergents" % label)
+    if report["wall_clock_max_seconds"] != \
+            WALL_CLOCK_MAX_SECONDS or \
+            type(report["wall_clock_max_seconds"]) is not int:
+        raise ValueError(
+            "rapport %s: limite murale divergente" % label)
+    elapsed = report["wall_clock_seconds"]
+    if type(elapsed) not in (int, float) or \
+            not 0 <= elapsed <= WALL_CLOCK_MAX_SECONDS:
+        raise ValueError(
+            "rapport %s: durée murale hors limite 90 min"
+            % label)
     _validate_provenance(label, report["provenance"], False)
     rows = report["rows"]
     if not isinstance(rows, list) or \
@@ -724,6 +833,9 @@ def merge_separate_reports(records, manifest_sha, reports):
             "settings": report["settings"],
             "journal": report["journal"],
             "provenance": report["provenance"],
+            "wall_clock_seconds": report["wall_clock_seconds"],
+            "wall_clock_max_seconds":
+                report["wall_clock_max_seconds"],
             "report_sha256": report["report_sha256"]}
     results["paired_micro_to_qwen"] = paired_aggregate(
         results["micro_v5"]["rows"],
@@ -782,24 +894,89 @@ def preflight_micro(checkpoint=EXPECTED_MICRO_CHECKPOINT,
     return expected_provenance("micro_v5")
 
 
+def _default_micro_engine(checkpoint):
+    from shion.config import config_from_meta
+    from shion.engine import ShionEngine
+    from shion.memory import load_meta
+    return ShionEngine(
+        checkpoint, config_from_meta(load_meta(checkpoint)),
+        max_resident_layers=8)
+
+
+def preflight_micro_real(checkpoint=EXPECTED_MICRO_CHECKPOINT,
+                         identity_fn=None, engine_factory=None,
+                         checkout_fn=None, monotonic=None):
+    """Prévol Micro réel SANS génération (Ylan 7874326465).
+
+    Même checkout complet propre, identité checkpoint/tokenizer
+    exacte, moteur construit (poids globaux + fusions BPE
+    chargés et vérifiés par le moteur), config épinglée,
+    chaque couche lue/déquantifiée une fois pour prouver
+    qu'elle est lisible, réglages du manifeste exacts — puis
+    arrêt. Aucune génération, aucun forward, aucun prompt.
+    """
+    monotonic = monotonic or time.monotonic
+    started = monotonic()
+    checkout = require_complete_checkout(checkout_fn)
+    provenance = preflight_micro(checkpoint, identity_fn)
+    engine = (engine_factory or _default_micro_engine)(checkpoint)
+    config = engine.config
+    expected_config = {
+        "vocab_size": 2048, "tokenizer": "bpe",
+        "tokenizer_merges_sha256":
+            "e16c26f23f27eff5215a9b535400c0173340c4fe40ec44726d7"
+            "b4c37fd491a09",
+    }
+    for key, value in expected_config.items():
+        if getattr(config, key, None) != value:
+            raise SystemExit(
+                "qwen_micro: config Micro %s != épinglée "
+                "(fail-closed, aucune génération)" % key)
+    if getattr(engine, "_bpe", None) is None:
+        raise SystemExit(
+            "qwen_micro: tokenizer BPE non chargé "
+            "(fail-closed, aucune génération)")
+    layers = int(config.n_layer)
+    for index in range(layers):
+        engine.cache.get_layer(index)
+    settings = backend_settings("micro_v5")
+    return {
+        "mode": "preflight_micro_real_no_generation",
+        "generation_performed": False,
+        "checkout_sha256": checkout["checkout_sha256"],
+        "tracked_files": checkout["tracked_files"],
+        "checkpoint_identity": dict(EXPECTED_MICRO_IDENTITY),
+        "config": {
+            "vocab_size": config.vocab_size,
+            "d_model": config.d_model,
+            "n_layer": layers,
+            "n_head": config.n_head,
+            "window": config.window,
+            "tokenizer": config.tokenizer,
+            "use_rope": bool(getattr(config, "use_rope", False)),
+        },
+        "layers_loaded_checked": layers,
+        "settings": settings,
+        "settings_sha256": _canonical_sha256(settings),
+        "wall_clock_max_seconds": WALL_CLOCK_MAX_SECONDS,
+        "provenance": provenance,
+        "elapsed_seconds": round(monotonic() - started, 3),
+    }
+
+
 def real_micro_backend(checkpoint=EXPECTED_MICRO_CHECKPOINT,
                        identity_fn=None, engine_factory=None,
-                       backend_factory=None):
+                       backend_factory=None, checkout_fn=None):
     """Entrée réelle Micro, préparée mais non exécutée ici.
 
     L'identité est vérifiée avant la construction du moteur.
     Les fabriques injectables permettent de tester le chemin
     complet sans charger les poids.
     """
+    require_complete_checkout(checkout_fn)
     provenance = preflight_micro(checkpoint, identity_fn)
     if engine_factory is None:
-        def engine_factory(path):
-            from shion.config import config_from_meta
-            from shion.engine import ShionEngine
-            from shion.memory import load_meta
-            return ShionEngine(
-                path, config_from_meta(load_meta(path)),
-                max_resident_layers=8)
+        engine_factory = _default_micro_engine
     if backend_factory is None:
         from shion_data.decoding import engine_backend
         backend_factory = engine_backend
@@ -926,7 +1103,8 @@ def _llama_request_json(port, endpoint, payload, api_key,
 def llama_server_backend(gguf_path, llama_server_path, port=0,
                          version_runner=None, mem_reader=None,
                          hash_fn=None, popen=None, request_json=None,
-                         sleep=None, monotonic=None):
+                         sleep=None, monotonic=None,
+                         checkout_fn=None):
     """Backend Qwen réel préparé : llama-server CPU local.
 
     Ne doit être ouvert qu'après revue/feu vert. Le prévol
@@ -936,6 +1114,7 @@ def llama_server_backend(gguf_path, llama_server_path, port=0,
     Le journal en mémoire ne garde que ID/rôles/empreinte des
     réglages, jamais le texte des prompts ou des sorties.
     """
+    require_complete_checkout(checkout_fn)
     preflight_qwen(gguf_path, llama_server_path,
                    version_runner=version_runner,
                    mem_reader=mem_reader, hash_fn=hash_fn)
@@ -946,12 +1125,21 @@ def llama_server_backend(gguf_path, llama_server_path, port=0,
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
     settings = backend_settings("qwen2_5_coder_7b")
+    if settings["context_tokens"] != \
+            LLAMA_CONTEXT_TOKENS_PER_SLOT * LLAMA_PARALLEL_SLOTS:
+        raise SystemExit(
+            "qwen_micro: contexte != 1 slot de 2048 "
+            "(fail-closed, avant démarrage)")
     api_key = secrets.token_urlsafe(32)
     command = [
         llama_server_path, "--model", gguf_path,
         "--host", "127.0.0.1", "--port", str(port),
         "--alias", QWEN_ALIAS,
         "--ctx-size", str(settings["context_tokens"]),
+        # Un slot de 2 048 tokens, pas de warmup : paramètres
+        # réels du prévol Qwen côté revue (Ylan 7874326465).
+        "--parallel", str(LLAMA_PARALLEL_SLOTS),
+        "--no-warmup",
         "--threads", str(settings["threads"]),
         "--n-gpu-layers", "0", "--offline", "--jinja",
         "--api-key", api_key]
@@ -1058,9 +1246,18 @@ def main(argv=None):
                       help="entrée réelle Micro séparée (24 cas)")
     mode.add_argument("--run-qwen", action="store_true",
                       help="entrée réelle Qwen séparée (24 cas)")
+    mode.add_argument("--preflight-micro", action="store_true",
+                      help="prévol Micro réel sans génération : "
+                           "identité/config/tokenizer/réglages, "
+                           "puis arrêt")
     mode.add_argument("--merge", nargs=2,
                       metavar=("MICRO_REPORT", "QWEN_REPORT"),
                       help="agrège deux rapports réels séparés")
+    parser.add_argument("--confirm-real-preflight",
+                        action="store_true",
+                        help="confirmation explicite requise avant "
+                             "le prévol Micro réel (chargement "
+                             "sans génération)")
     parser.add_argument("--confirm-real-generation",
                         action="store_true",
                         help="confirmation explicite requise avant "
@@ -1075,6 +1272,20 @@ def main(argv=None):
     args = parser.parse_args(argv)
     records, anchor = load_panel()  # ancre avant toute génération
     manifest_sha = anchor["manifest_sha256"]
+
+    if args.preflight_micro:
+        if not args.confirm_real_preflight:
+            raise SystemExit(
+                "qwen_micro: prévol Micro réel non confirmé "
+                "(fail-closed, aucun modèle chargé)")
+        result = preflight_micro_real(args.checkpoint)
+        result["manifest_sha256"] = manifest_sha
+        result["protocol_sha256"] = protocol_sha256()
+        result["scorer_sha256"] = scorer_sha256()
+        if args.out:
+            _write_json(args.out, result)
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0
 
     if args.merge:
         reports = []
