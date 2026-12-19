@@ -111,14 +111,19 @@ def _gen(category: str, rng: random.Random, register: int,
                 f"seuil, sinon « {non} : <{var}> », avec une "
                 f"condition (`~` / `||`)")
     elif category == "loop_filter":
-        end, mod = rng.randint(8, 15), rng.choice([2, 3])
-        code = _prog(f"{var} = 1\n%% {var} <= {end} ->\n"
+        # Espace élargi (départ/module/fin) : 12 variables x 4
+        # départs x 11 fins x 3 modules, sinon les 500 exemples
+        # sans doublon de code/groupe épuisent la catégorie.
+        start = rng.randint(0, 3)
+        end, mod = rng.randint(8, 18), rng.choice([2, 3, 4])
+        code = _prog(f"{var} = {start}\n%% {var} <= {end} ->\n"
                      f"    ~ {var} % {mod} == 0 ->\n"
                      f"        ! {var}\n    {var} = {var} + 1")
-        expected = [str(x) for x in range(1, end + 1) if x % mod == 0]
-        core = (f"avec une boucle WHILE (`%%`) sur `{var}` de 1 à "
-                f"{end}, affiche seulement les multiples de {mod} "
-                f"(condition `~` dans la boucle)")
+        expected = [str(x) for x in range(start, end + 1)
+                    if x % mod == 0]
+        core = (f"avec une boucle WHILE (`%%`) sur `{var}` de "
+                f"{start} à {end}, affiche seulement les multiples "
+                f"de {mod} (condition `~` dans la boucle)")
     elif category == "nested_repeat":
         a, b, delta = rng.randint(2, 4), rng.randint(2, 5), \
             rng.randint(1, 6)
