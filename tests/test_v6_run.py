@@ -561,23 +561,75 @@ def test_checkpoint_merges_sha_real_training_state_format(tmp_path):
     assert v6_run.checkpoint_merges_sha256({}) is None
 
 
-def test_harness_identity_reflects_loaded_code(tmp_path):
-    # Revue Ylan PR #11 : l'étiquette doit refléter le code chargé,
-    # pas seulement le commit du jeu figé.
-    harness_dir = tmp_path / "bench"
-    (harness_dir / "eval_v7").mkdir(parents=True)
-    (harness_dir / "eval_v7" / "harness.py").write_text(
-        "# harnais corrigé\n", encoding="utf-8")
-    (harness_dir / "eval_v7" / "constrained.py").write_text(
-        "# contraint\n", encoding="utf-8")
-    identity = v6_run.harness_identity(str(harness_dir))
+def _fake_loaded_harness(monkeypatch, root, marker):
+    """Charge de faux modules eval_v7.* depuis ``root`` (copie
+    modifiée) et les installe dans sys.modules, comme un import
+    réel depuis un autre chemin que le checkout annoncé."""
+    import hashlib as _hashlib
+    import importlib.util
+    import sys as _sys
+    (root / "eval_v7").mkdir(parents=True, exist_ok=True)
+    loaded = {}
+    for name in v6_run.EXPECTED_HARNESS_MODULES:
+        leaf = name.rsplit(".", 1)[1]
+        path = root / "eval_v7" / (leaf + ".py")
+        path.write_text("# %s %s\n" % (leaf, marker),
+                        encoding="utf-8")
+        spec = importlib.util.spec_from_file_location(name, path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        monkeypatch.setitem(_sys.modules, name, module)
+        loaded[name] = _hashlib.sha256(
+            path.read_bytes()).hexdigest()
+    return loaded
+
+
+def test_harness_identity_binds_imported_modules(tmp_path,
+                                                  monkeypatch):
+    # Revue Ylan PR #11 : la provenance suit les modules importés,
+    # pas le checkout annoncé. Le répertoire déclaré contient un
+    # harnais, mais l'import vient d'une copie modifiée ailleurs :
+    # l'identité doit rapporter la copie et l'écart, pas le déclaré.
+    declared = tmp_path / "declared"
+    (declared / "eval_v7").mkdir(parents=True)
+    for leaf in ("harness", "constrained", "generator"):
+        (declared / "eval_v7" / (leaf + ".py")).write_text(
+            "# déclaré\n", encoding="utf-8")
+    elsewhere = tmp_path / "elsewhere"
+    expected = _fake_loaded_harness(monkeypatch, elsewhere, "modifié")
+    identity = v6_run.harness_identity(str(declared))
     assert identity["bench_tasks_commit"] == v6_run.BENCH_COMMIT
-    assert identity["harness_dir"] == str(harness_dir)
-    assert identity["harness_git_head"] is None  # pas un checkout git
+    assert identity["loaded_matches_declared_dir"] is False
+    assert identity["missing_modules"] == []
+    by_name = {e["name"]: e for e in identity["loaded_modules"]}
+    for name, sha in expected.items():
+        assert by_name[name]["sha256"] == sha
+        assert by_name[name]["file"].startswith(str(elsewhere))
+        assert by_name[name]["in_declared_harness_dir"] is False
     assert len(identity["harness_files_sha256"]) == 64
-    # Modifier le code chargé change l'empreinte rapportée.
-    (harness_dir / "eval_v7" / "harness.py").write_text(
-        "# autre code\n", encoding="utf-8")
-    assert v6_run.harness_identity(
-        str(harness_dir))["harness_files_sha256"] != \
+    # Même répertoire déclaré, modules importés depuis lui : accord.
+    _fake_loaded_harness(monkeypatch, declared, "déclaré")
+    identity2 = v6_run.harness_identity(str(declared))
+    assert identity2["loaded_matches_declared_dir"] is True
+    assert identity2["harness_files_sha256"] != \
         identity["harness_files_sha256"]
+
+
+def test_harness_identity_no_loaded_module_invents_nothing(
+        tmp_path, monkeypatch):
+    # Aucun module harnais chargé : aucune empreinte fabriquée par
+    # scan du répertoire, écart explicite.
+    import sys as _sys
+    for name in v6_run.EXPECTED_HARNESS_MODULES:
+        monkeypatch.delitem(_sys.modules, name, raising=False)
+    declared = tmp_path / "declared"
+    (declared / "eval_v7").mkdir(parents=True)
+    (declared / "eval_v7" / "harness.py").write_text(
+        "# présent mais non importé\n", encoding="utf-8")
+    identity = v6_run.harness_identity(str(declared))
+    assert identity["loaded_modules"] == []
+    assert identity["harness_files_sha256"] is None
+    assert identity["harness_git_head"] is None
+    assert identity["loaded_matches_declared_dir"] is False
+    assert identity["missing_modules"] == list(
+        v6_run.EXPECTED_HARNESS_MODULES)

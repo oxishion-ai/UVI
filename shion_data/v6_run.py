@@ -1147,42 +1147,75 @@ def resolve_resume(args: argparse.Namespace) -> Optional[str]:
     return os.path.expanduser(resume) or None
 
 
+EXPECTED_HARNESS_MODULES = ("eval_v7.harness", "eval_v7.constrained",
+                            "eval_v7.generator")
+
+
 def harness_identity(harness_dir: str) -> dict:
-    """Identité du harnais RÉELLEMENT chargé (revue Ylan PR #11).
+    """Provenance du harnais RÉELLEMENT importé (revue Ylan PR #11).
 
-    L'étiquette historique ``bench_commit=6df1784`` décrivait le jeu
-    figé, pas le code importé depuis ``--eval-harness-dir`` (qui peut
-    être un checkout plus récent, ex. banc corrigé 1f7957a). On
-    rapporte donc séparément : le commit du jeu figé, le HEAD git du
-    checkout chargé quand il existe, et l'empreinte SHA-256 des
-    fichiers harnais/contraint effectivement présents."""
-    import hashlib
+    L'identité est liée aux modules présents dans ``sys.modules``
+    (``eval_v7.harness`` et ses dépendances ``constrained`` /
+    ``generator``) : chemin réel du fichier chargé (``__file__``) et
+    SHA-256 de ses octets. Elle ne scanne JAMAIS ``harness_dir`` à la
+    place : si le module importé vient d'ailleurs (copie modifiée,
+    autre entrée ``sys.path``, module déjà en cache), l'écart est
+    rapporté tel quel (``loaded_matches_declared_dir`` faux, fichier
+    réel listé) au lieu d'étiqueter le checkout annoncé. Si aucun
+    module harnais n'est chargé, aucune empreinte n'est inventée.
+    """
     import subprocess
-    identity = {"bench_tasks_commit": BENCH_COMMIT,
-                "harness_dir": harness_dir,
-                "harness_git_head": None,
-                "harness_files_sha256": None}
-    try:
-        proc = subprocess.run(
-            ["git", "-C", harness_dir, "rev-parse", "HEAD"],
-            capture_output=True, text=True, timeout=10)
-        if proc.returncode == 0:
-            identity["harness_git_head"] = proc.stdout.strip()
-    except (OSError, subprocess.SubprocessError):
-        pass
-    digest = hashlib.sha256()
-    found = False
-    for rel in ("eval_v7/harness.py", "eval_v7/constrained.py"):
-        path = os.path.join(harness_dir, rel)
-        if os.path.isfile(path):
-            found = True
-            digest.update(rel.encode("utf-8"))
-            with open(path, "rb") as handle:
-                digest.update(handle.read())
-    if found:
-        identity["harness_files_sha256"] = digest.hexdigest()
-    return identity
-
+    declared = os.path.realpath(harness_dir)
+    loaded = []
+    for name in EXPECTED_HARNESS_MODULES:
+        module = sys.modules.get(name)
+        path = getattr(module, "__file__", None) if module else None
+        if not path:
+            continue
+        real = os.path.realpath(path)
+        entry = {"name": name, "file": real, "sha256": None,
+                 "in_declared_harness_dir": real.startswith(
+                     declared + os.sep)}
+        try:
+            with open(real, "rb") as handle:
+                entry["sha256"] = hashlib.sha256(
+                    handle.read()).hexdigest()
+        except OSError:
+            pass
+        loaded.append(entry)
+    digest = None
+    if loaded and all(e["sha256"] for e in loaded):
+        agg = hashlib.sha256()
+        for entry in sorted(loaded, key=lambda e: e["name"]):
+            agg.update(entry["name"].encode("utf-8"))
+            agg.update(bytes.fromhex(entry["sha256"]))
+        digest = agg.hexdigest()
+    git_head = None
+    harness_entry = next((e for e in loaded
+                          if e["name"] == "eval_v7.harness"), None)
+    if harness_entry:
+        try:
+            proc = subprocess.run(
+                ["git", "-C", os.path.dirname(harness_entry["file"]),
+                 "rev-parse", "HEAD"],
+                capture_output=True, text=True, timeout=10)
+            if proc.returncode == 0:
+                git_head = proc.stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return {
+        "bench_tasks_commit": BENCH_COMMIT,
+        "harness_dir": harness_dir,
+        "harness_git_head": git_head,
+        "harness_files_sha256": digest,
+        "loaded_modules": loaded,
+        "missing_modules": [name for name in EXPECTED_HARNESS_MODULES
+                            if name not in
+                            {e["name"] for e in loaded}],
+        "loaded_matches_declared_dir": bool(loaded) and all(
+            e["in_declared_harness_dir"] for e in loaded)
+        and len(loaded) == len(EXPECTED_HARNESS_MODULES),
+    }
 
 def resolve_resume_mode(args: argparse.Namespace,
                         resume: Optional[str]) -> str:

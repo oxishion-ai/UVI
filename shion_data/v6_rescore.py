@@ -175,6 +175,11 @@ def main(argv=None) -> int:
                     "bench b6be874, aggregate discrepancies if "
                     "vm_faithful still 0, coverage apart",
         "bench_structural_commit": BENCH_STRUCTURAL_COMMIT,
+        # Provenance liée aux modules réellement importés, pas au
+        # seul répertoire annoncé (revue Ylan PR #11).
+        "harness_identity": __import__(
+            "shion_data.v6_run", fromlist=["harness_identity"]
+        ).harness_identity(harness_dir),
         "ids": [d["id"] for d in details],
         "raw": aggregate(raw_results),
         "system_repair": aggregate(system_results),
