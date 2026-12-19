@@ -121,5 +121,36 @@
     "completion_tokens": 247931,
     "real_tokens": 916078,
     "max_seq_len_needed": 357
+  },
+  "split_hashes": {
+    "train": {
+      "prompt_sha256": "09f1d9a5256b1102bbf4cc57ee327852f9e037328110ba28d8e7b2fac03d6819",
+      "code_sha256": "f53a50414fd8eb30fec8da794ecedb5dd05423bbe722ec08d1bcc563512e9fe6",
+      "expected_output_sha256": "f72949947d0fe74e2a798f7ecfeae57e4b63fc1628e48446ca0427b893edc350",
+      "normalized_code_sha256": "c81385aa2c9ab61e8827fca92a16d873fa2f62c2e6a1a1c3891655b78a5357d6",
+      "normalized_prompt_sha256": "4c2292296513f38d8606a32903137dfd757d5c7f1e48ffe4d7f87dc3f87cfc3c"
+    },
+    "val": {
+      "prompt_sha256": "32cdeea9b98cfcabca542057d2c1b487c190bb61b3f16025b0f7996c96e332e2",
+      "code_sha256": "a93937cad336844db27f84a1e7198f23f390945ffe39ff32a58b6a8e09f7e0d1",
+      "expected_output_sha256": "34af9ede9119b1a2d9ee18107926976b10c22febe73110eca685bb2843407c02",
+      "normalized_code_sha256": "8b8f5a135fad1c955b8481dd4d91b5970d5448e7b474a05a97032d38a33fea99",
+      "normalized_prompt_sha256": "de7fe3db650d696abd0778fcc0db881fa58d51e6bb9ca3ea61fca45166ed15ea"
+    }
+  },
+  "state_provenance": {
+    "training_state_sha256": "a70c74b8551fdf9036bb356b77465c1bf94fe6c1cffdf72910681f39416f07ab",
+    "step": 12540,
+    "opt_t": 6270,
+    "binding": "NPZ canonique du dossier v5 évalué, complétude param/m/v, parité de production re-quantifiée vs export, phase seule sortie neuve"
+  },
+  "baseline_reference": {
+    "panel_manifest_sha256": "71f368960a7937d980850b0172f2156851ff7a9c01d5a70fe6771c6dc666233a",
+    "parse": 71,
+    "run": 45,
+    "vm_faithful_dev": 0,
+    "structural_compliance": 16,
+    "imposed_name": "0/30",
+    "intersection": 0
   }
 }

@@ -37,6 +37,37 @@ EPOCHS = 2.0
 LR_PEAK = 2e-4
 PANEL_MANIFEST_SHA256 = (
     "71f368960a7937d980850b0172f2156851ff7a9c01d5a70fe6771c6dc666233a")
+# Provenance figée de l'état qui alimentera migration + entraînement
+# (revue Ylan 6424671402) : le NPZ n'est pas seulement lu pour son
+# empreinte BPE déclarée, il est lié à l'export v5 évalué.
+EXPECTED_STATE_SHA256 = (
+    "a70c74b8551fdf9036bb356b77465c1bf94fe6c1cffdf72910681f39416f07ab")
+EXPECTED_STATE_STEP = 12540
+EXPECTED_STATE_OPT_T = 6270
+# Agrégat de référence baseline v5 sur le manifeste 71f36896…,
+# recalculé depuis les lignes et comparé exactement.
+EXPECTED_BASELINE_AGGREGATE = {
+    "parse": 71, "run": 45, "vm_faithful_dev": 0,
+    "structural_compliance": 16, "imposed_name_true": 0,
+    "imposed_name_applicable": 30, "intersection": 0}
+EXPECTED_BASELINE_BY_CATEGORY = {
+    "composed_def_named": {"parse": 11, "run": 8,
+                           "vm_faithful_dev": 0,
+                           "structural_compliance": 2},
+    "composed_nested_label": {"parse": 15, "run": 10,
+                              "vm_faithful_dev": 0,
+                              "structural_compliance": 0},
+    "composed_state_loop": {"parse": 15, "run": 6,
+                            "vm_faithful_dev": 0,
+                            "structural_compliance": 0},
+    "def_loop_named": {"parse": 8, "run": 5, "vm_faithful_dev": 0,
+                       "structural_compliance": 0},
+    "diagnostic_repair_long": {"parse": 12, "run": 9,
+                               "vm_faithful_dev": 0,
+                               "structural_compliance": 11},
+    "state_trace_order": {"parse": 10, "run": 7,
+                          "vm_faithful_dev": 0,
+                          "structural_compliance": 3}}
 
 
 def _sha256_file(path):
@@ -61,6 +92,219 @@ def _fail(msg):
     raise ValueError("v11 prévol: " + msg + " (fail-closed)")
 
 
+def validate_baseline_report(baseline, panel_manifest):
+    """Rapport baseline exact (Ylan 6424671402).
+
+    90 copies d'un même ID passaient : IDs exactement ceux du
+    manifeste ancré (ordre, aucun doublon), catégorie et
+    applicabilités conformes au manifeste, booléens stricts,
+    implications, manifeste du rapport identique à l'ancre, et
+    agrégat recalculé égal à la référence figée 71/45/0/16/0-30.
+    """
+    if baseline.get("manifest") != panel_manifest:
+        _fail("manifeste du rapport baseline != manifeste ancré")
+    cases = panel_manifest.get("cases") or []
+    rows = baseline.get("rows")
+    if not isinstance(rows, list) or len(rows) != len(cases) \
+            or len(cases) != 90:
+        _fail("baseline sans exactement les 90 lignes du panel")
+    if [r.get("id") for r in rows] != [c["id"] for c in cases]:
+        _fail("IDs baseline != IDs du manifeste (doublons ou "
+              "lignes non appariées refusés)")
+    bool_fields = ("parse", "run", "protected_state_preserved",
+                   "vm_faithful_dev", "structural_compliance")
+    for row, case in zip(rows, cases):
+        if row.get("category") != case["family"].split("/")[-1]:
+            _fail("catégorie baseline divergente pour %s" % case["id"])
+        for field in bool_fields:
+            if type(row.get(field)) is not bool:
+                _fail("baseline %s: %s non booléen strict"
+                      % (case["id"], field))
+        imposed = row.get("imposed_name_compliance")
+        if case["imposed_name_applicable"]:
+            if type(imposed) is not bool:
+                _fail("baseline %s: nom imposé applicable non booléen"
+                      % case["id"])
+        elif imposed is not None:
+            _fail("baseline %s: nom imposé non applicable != None"
+                  % case["id"])
+        if row["run"] and not row["parse"]:
+            _fail("baseline %s: run sans parse" % case["id"])
+        if row["vm_faithful_dev"] and not (
+                row["run"] and row["protected_state_preserved"]):
+            _fail("baseline %s: fidélité sans run/état protégé"
+                  % case["id"])
+        if (row["structural_compliance"] or imposed) \
+                and not row["parse"]:
+            _fail("baseline %s: structure/nom sans parse" % case["id"])
+    aggregate = {
+        "parse": sum(r["parse"] for r in rows),
+        "run": sum(r["run"] for r in rows),
+        "vm_faithful_dev": sum(r["vm_faithful_dev"] for r in rows),
+        "structural_compliance": sum(
+            r["structural_compliance"] for r in rows),
+        "imposed_name_true": sum(
+            r["imposed_name_compliance"] is True for r in rows),
+        "imposed_name_applicable": sum(
+            r["imposed_name_compliance"] is not None for r in rows),
+        "intersection": sum(
+            r["vm_faithful_dev"] and r["structural_compliance"]
+            for r in rows)}
+    if aggregate != EXPECTED_BASELINE_AGGREGATE:
+        _fail("agrégat baseline recalculé %r != référence figée %r"
+              % (aggregate, EXPECTED_BASELINE_AGGREGATE))
+    for category, expected in EXPECTED_BASELINE_BY_CATEGORY.items():
+        cat_rows = [r for r in rows if r["category"] == category]
+        got = {k: sum(r[k] for r in cat_rows) for k in expected}
+        if len(cat_rows) != 15 or got != expected:
+            _fail("agrégat baseline %s %r != référence %r"
+                  % (category, got, expected))
+    return aggregate
+
+
+def _expected_tensors(export_meta):
+    d, ff = export_meta["d_model"], export_meta["d_ff"]
+    tensors = {"embed": (export_meta["vocab_size"], d),
+               "final_norm": (d,)}
+    for i in range(export_meta["n_layer"]):
+        for name in ("attn_wq", "attn_wk", "attn_wv", "attn_wo"):
+            tensors["layer.%d.%s" % (i, name)] = (d, d)
+        tensors["layer.%d.mlp_win" % i] = (d, 2 * ff)
+        tensors["layer.%d.mlp_wout" % i] = (ff, d)
+        for name in ("norm1", "norm2"):
+            tensors["layer.%d.%s" % (i, name)] = (d,)
+    return tensors
+
+
+def validate_training_state(state_path, checkpoint_dir, merges_sha,
+                            expected_sha256=EXPECTED_STATE_SHA256,
+                            expected_step=EXPECTED_STATE_STEP,
+                            expected_opt_t=EXPECTED_STATE_OPT_T):
+    """État NPZ lié à l'export v5 évalué (Ylan 6424671402).
+
+    Provenance figée : chemin canonique du dossier, empreinte du
+    NPZ égale à la référence, complétude exacte (param/m/v de
+    chaque tenseur, formes, float32 fini, step/opt_t, meta plate
+    exacte), et parité de production avec l'export : re-quantifier
+    chaque matrice du NPZ reproduit exactement packed/scales de
+    l'export évalué, normes bit à bit. Deux NPZ distincts ou
+    incomplets à côté du même export sont refusés.
+    """
+    import numpy as np
+
+    from shion.quantization import quantize
+
+    state_path = os.path.realpath(state_path)
+    checkpoint_dir = os.path.realpath(checkpoint_dir)
+    if state_path != os.path.join(checkpoint_dir,
+                                  "training_state.npz"):
+        _fail("état de reprise %s hors du chemin canonique de "
+              "l'export v5" % state_path)
+    digest = _sha256_file(state_path)
+    if digest != expected_sha256:
+        _fail("empreinte état NPZ %s != provenance figée %s "
+              "(état non lié à l'export v5 évalué)"
+              % (digest, expected_sha256))
+    with open(os.path.join(checkpoint_dir, "meta.json"),
+              encoding="utf-8") as handle:
+        export_meta = json.load(handle)
+    tensors = _expected_tensors(export_meta)
+    expected_keys = {"step", "opt_t", "meta_json"} | {
+        "%s::%s" % (prefix, name)
+        for prefix in ("param", "m", "v") for name in tensors}
+    with np.load(state_path, allow_pickle=False) as data:
+        if set(data.files) != expected_keys:
+            _fail("état NPZ incomplet ou surnuméraire : manquants "
+                  "%r, en trop %r"
+                  % (sorted(expected_keys - set(data.files))[:5],
+                     sorted(set(data.files) - expected_keys)[:5]))
+        if int(data["step"][0]) != expected_step \
+                or int(data["opt_t"][0]) != expected_opt_t:
+            _fail("état NPZ step/opt_t != référence figée %d/%d"
+                  % (expected_step, expected_opt_t))
+        flat_meta = json.loads(str(data["meta_json"][0]))
+        expected_flat = {
+            "name": export_meta["name"],
+            "vocab_size": export_meta["vocab_size"],
+            "d_model": export_meta["d_model"],
+            "n_layer": export_meta["n_layer"],
+            "use_rope": export_meta["use_rope"],
+            "tokenizer": "bpe",
+            "tokenizer_merges_sha256": merges_sha,
+            "batch_size": 4, "completion_only": True}
+        if flat_meta != expected_flat:
+            _fail("meta plate de l'état NPZ != export v5 évalué")
+        params = {}
+        for name, shape in tensors.items():
+            for prefix in ("param", "m", "v"):
+                arr = data["%s::%s" % (prefix, name)]
+                if arr.shape != shape or arr.dtype != np.float32 \
+                        or not np.isfinite(arr).all():
+                    _fail("état NPZ %s::%s forme/dtype/finitude "
+                          "invalides" % (prefix, name))
+            params[name] = data["param::" + name]
+    # Parité de production avec l'export évalué.
+    for name, arr in params.items():
+        if name == "final_norm":
+            prefix = os.path.join(checkpoint_dir, "final_norm")
+            if not np.array_equal(np.load(prefix + ".npy"), arr):
+                _fail("parité export: final_norm diverge du NPZ")
+        elif name == "embed" or name.rsplit(".", 1)[-1] in (
+                "attn_wq", "attn_wk", "attn_wv", "attn_wo",
+                "mlp_win", "mlp_wout"):
+            if name == "embed":
+                prefix = os.path.join(checkpoint_dir, "embed")
+            else:
+                layer, tensor = name.split(".")[1], name.split(".")[2]
+                prefix = os.path.join(
+                    checkpoint_dir, "layer_%03d" % int(layer), tensor)
+            qt = quantize(arr, export_meta["quant_bits"],
+                          export_meta["quant_group"])
+            if not np.array_equal(
+                    qt.packed, np.load(prefix + ".packed.npy")) \
+                    or not np.array_equal(
+                        qt.scales, np.load(prefix + ".scales.npy")):
+                _fail("parité export: %s re-quantifié != export "
+                      "évalué" % name)
+        else:  # normes de couche, non quantifiées
+            layer, tensor = name.split(".")[1], name.split(".")[2]
+            path = os.path.join(checkpoint_dir,
+                                "layer_%03d" % int(layer),
+                                tensor + ".npy")
+            if not np.array_equal(np.load(path), arr):
+                _fail("parité export: %s diverge du NPZ" % name)
+    return {"state_sha256": digest, "step": expected_step,
+            "opt_t": expected_opt_t, "tensors": len(tensors)}
+
+
+def validate_split_anchors(split_hashes, committed):
+    """Ancrage séparé des deux splits (pas le seul pool)."""
+    anchors = committed.get("split_hashes")
+    if not isinstance(anchors, dict) \
+            or set(anchors) != {"train", "val"}:
+        _fail("manifeste du plan sans ancres de splits séparées")
+    for split in ("train", "val"):
+        if split_hashes.get(split) != anchors[split]:
+            _fail("empreintes du split %s != ancre commitée "
+                  "(changement de split refusé)" % split)
+    provenance = committed.get("state_provenance") or {}
+    if provenance.get("training_state_sha256") \
+            != EXPECTED_STATE_SHA256 \
+            or provenance.get("step") != EXPECTED_STATE_STEP \
+            or provenance.get("opt_t") != EXPECTED_STATE_OPT_T:
+        _fail("provenance d'état du manifeste != référence figée")
+    return anchors
+
+
+def validate_new_output(out):
+    """Phase seule dans une sortie neuve (essai unique)."""
+    if os.path.isdir(out) and os.listdir(out):
+        _fail("sortie %s non vide : l'essai unique exige une "
+              "sortie neuve" % out)
+    if os.path.exists(out) and not os.path.isdir(out):
+        _fail("sortie %s existe et n'est pas un dossier" % out)
+
+
 def preflight(args) -> dict:
     """Tous les contrôles avant écriture ; lève si un seul échoue."""
     from shion.bpe import ByteBPE
@@ -78,8 +322,9 @@ def preflight(args) -> dict:
     from shion_data.v7_run import plan_training
     from shion_data.v8_train import checkpoint_merges_sha256
 
-    if args.resume_mode not in ("phase", "exact"):
-        _fail("resume_mode doit être phase ou exact")
+    if args.resume_mode != "phase":
+        _fail("essai unique : phase seule dans une sortie neuve ; "
+              "exact réservé à un vrai test de reprise")
     checkpoint_dir = os.path.realpath(args.checkpoint_dir)
     resume = os.path.realpath(args.resume)
     merges = os.path.realpath(args.merges)
@@ -116,8 +361,11 @@ def preflight(args) -> dict:
         _fail("baseline version de préenregistrement divergente")
     if identity.get("manifest_sha256") != PANEL_MANIFEST_SHA256:
         _fail("baseline manifeste panel != ancre 71f36896…")
-    if len(baseline.get("rows") or []) != 90:
-        _fail("baseline sans les 90 lignes du panel")
+    anchor_early = load_anchor()
+    if anchor_early.get("manifest_sha256") != PANEL_MANIFEST_SHA256:
+        _fail("ancre panel commitée != 71f36896…")
+    baseline_aggregate = validate_baseline_report(
+        baseline, anchor_early["manifest"])
     real_identity = checkpoint_identity(checkpoint_dir)
     if real_identity != identity.get("checkpoint_identity"):
         _fail("identité checkpoint v5 réelle %r != référence "
@@ -138,6 +386,11 @@ def preflight(args) -> dict:
             meta.get("tokenizer_merges_sha256") != merges_sha:
         _fail("meta.json du checkpoint incohérent avec le "
               "tokenizer chargé")
+    # État NPZ lié à l'export évalué : provenance figée,
+    # complétude, parité de production (pas la seule empreinte
+    # BPE déclarée dans le NPZ).
+    state_binding = validate_training_state(
+        resume, checkpoint_dir, merges_sha)
 
     # 3. Empreinte du panel : ancre commitée + régénération.
     anchor = load_anchor()
@@ -186,6 +439,7 @@ def preflight(args) -> dict:
             manifest["counts"] != committed["counts"]:
         _fail("pool régénéré != manifeste du plan commité "
               "(comptes/empreintes)")
+    validate_split_anchors(split_hashes, committed)
     if stats["verification_rejects"] or \
             stats["panel_exact_rejects"] or \
             stats["normalized_collision_rejects"] or \
@@ -226,33 +480,6 @@ def preflight(args) -> dict:
             LR_PEAK != TRIAL_PLAN["lr_peak"]:
         _fail("constantes du lanceur divergentes du plan figé")
 
-    # 7. Reprise exact : pool/manifeste d'origine inchangés.
-    if args.resume_mode == "exact":
-        for name in ("v11_train.jsonl", "v11_val.jsonl",
-                     "v11_manifest.json"):
-            if not os.path.isfile(os.path.join(args.out, name)):
-                _fail("reprise exact sans %s d'origine" % name)
-        for name, rows in (("v11_train.jsonl", train_records),
-                           ("v11_val.jsonl", val)):
-            origin = set()
-            with open(os.path.join(args.out, name),
-                      encoding="utf-8") as handle:
-                for line in handle:
-                    if line.strip():
-                        origin.add(json.loads(line)["prompt_sha256"])
-            if origin != {r["prompt_sha256"] for r in rows}:
-                _fail("reprise exact : %s d'origine != split "
-                      "régénéré" % name)
-        with open(os.path.join(args.out, "v11_manifest.json"),
-                  encoding="utf-8") as handle:
-            prior = json.load(handle)
-        if prior.get("split_hashes") != split_hashes or \
-                prior.get("checkpoint_identity") != real_identity or \
-                prior.get("panel_manifest_sha256") != \
-                PANEL_MANIFEST_SHA256:
-            _fail("reprise exact : manifeste d'origine incohérent "
-                  "(splits/identité/panel)")
-
     return {"records": records, "stats": stats, "n_eval": n_eval,
             "train_records": train_records, "val": val,
             "lengths": {"train": train_len, "val": val_len},
@@ -260,7 +487,9 @@ def preflight(args) -> dict:
             "checkpoint_identity": real_identity,
             "merges_sha256": merges_sha,
             "panel_manifest_sha256": PANEL_MANIFEST_SHA256,
-            "baseline_rows": len(baseline["rows"])}
+            "baseline_rows": len(baseline["rows"]),
+            "baseline_aggregate": baseline_aggregate,
+            "state_binding": state_binding}
 
 
 def main(argv=None) -> int:
@@ -272,7 +501,7 @@ def main(argv=None) -> int:
     parser.add_argument("--resume", default=os.path.expanduser(
         "~/workspace/runs/track-b-v5-micro/training_state.npz"))
     parser.add_argument("--resume-mode", default="phase",
-                        choices=("phase", "exact"))
+                        choices=("phase",))
     parser.add_argument("--merges", default=os.path.expanduser(
         "~/workspace/runs/track-b-v5-micro/bpe_merges.json"))
     parser.add_argument("--baseline", default=os.path.expanduser(
@@ -287,7 +516,8 @@ def main(argv=None) -> int:
     report = {k: checked[k] for k in
               ("lengths", "plan", "split_hashes",
                "checkpoint_identity", "merges_sha256",
-               "panel_manifest_sha256", "baseline_rows", "n_eval")}
+               "panel_manifest_sha256", "baseline_rows", "n_eval",
+               "baseline_aggregate", "state_binding")}
     print("Prévol v11 OK:", json.dumps(report, ensure_ascii=False),
           flush=True)
     if args.preflight_only:
@@ -298,52 +528,46 @@ def main(argv=None) -> int:
 
     from shion.config import MICRO
     from shion.train import train
-    from shion_data.v8_train import (exact_remainder,
-                                     migrate_legacy_state)
+    from shion_data.v8_train import migrate_legacy_state
+
+    validate_new_output(args.out)
 
     train_records, val = checked["train_records"], checked["val"]
     paths = {name: os.path.join(args.out, "v11_%s.jsonl" % name)
              for name in ("train", "val")}
-    if args.resume_mode == "phase":
-        os.makedirs(args.out, exist_ok=True)
-        for name, rows in (("train", train_records), ("val", val)):
-            with open(paths[name], "w", encoding="utf-8") as handle:
-                for row in rows:
-                    handle.write(json.dumps(
-                        row, ensure_ascii=False) + "\n")
-        manifest = {"plan": "v11-single-bounded-trial",
-                    "stats": checked["stats"],
-                    "train": len(train_records), "val": len(val),
-                    "split_hashes": checked["split_hashes"],
-                    "checkpoint_identity":
-                        checked["checkpoint_identity"],
-                    "panel_manifest_sha256":
-                        checked["panel_manifest_sha256"],
-                    "merges_sha256": checked["merges_sha256"],
-                    "seq_len": SEQ_LEN, "lr": LR_PEAK,
-                    "budget": checked["plan"],
-                    "lengths": checked["lengths"],
-                    "resume_from": args.resume,
-                    "resume_mode": args.resume_mode,
-                    "eval_filter_tasks": checked["n_eval"]}
-        migration = migrate_legacy_state(
-            args.resume,
-            os.path.join(args.out, "v5_legacy_state_migrated.npz"),
-            args.merges)
-        manifest["legacy_migration"] = migration
-        with open(os.path.join(args.out, "v11_manifest.json"), "w",
-                  encoding="utf-8") as handle:
-            json.dump(manifest, handle, ensure_ascii=False, indent=2)
-        resume_from = migration["path"]
-        steps = checked["plan"]["micro_steps"]
-    else:
-        with open(os.path.join(args.out, "v11_manifest.json"),
-                  encoding="utf-8") as handle:
-            manifest = json.load(handle)
-        resume_from = args.resume
-        steps = exact_remainder(args.resume)
-        print("Reprise exact v11 : reliquat %d micro-lots" % steps,
-              flush=True)
+    os.makedirs(args.out, exist_ok=True)
+    for name, rows in (("train", train_records), ("val", val)):
+        with open(paths[name], "w", encoding="utf-8") as handle:
+            for row in rows:
+                handle.write(json.dumps(
+                    row, ensure_ascii=False) + "\n")
+    manifest = {"plan": "v11-single-bounded-trial",
+                "stats": checked["stats"],
+                "train": len(train_records), "val": len(val),
+                "split_hashes": checked["split_hashes"],
+                "checkpoint_identity":
+                    checked["checkpoint_identity"],
+                "panel_manifest_sha256":
+                    checked["panel_manifest_sha256"],
+                "merges_sha256": checked["merges_sha256"],
+                "seq_len": SEQ_LEN, "lr": LR_PEAK,
+                "budget": checked["plan"],
+                "lengths": checked["lengths"],
+                "resume_from": args.resume,
+                "resume_mode": args.resume_mode,
+                "eval_filter_tasks": checked["n_eval"],
+                "state_binding": checked["state_binding"],
+                "baseline_aggregate": checked["baseline_aggregate"]}
+    migration = migrate_legacy_state(
+        args.resume,
+        os.path.join(args.out, "v5_legacy_state_migrated.npz"),
+        args.merges)
+    manifest["legacy_migration"] = migration
+    with open(os.path.join(args.out, "v11_manifest.json"), "w",
+              encoding="utf-8") as handle:
+        json.dump(manifest, handle, ensure_ascii=False, indent=2)
+    resume_from = migration["path"]
+    steps = checked["plan"]["micro_steps"]
     cfg = replace(MICRO, name="shion-micro-rope-bpe", use_rope=True)
     summary = train(
         cfg, None, args.out, steps=steps, seq_len=SEQ_LEN,
