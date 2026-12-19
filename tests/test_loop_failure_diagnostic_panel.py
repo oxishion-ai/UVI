@@ -8,7 +8,8 @@ from shion_data.dev_panel import generate_panel as gen_v10
 from shion_data.eval_guardrails import (
     load_pinned_eval_filter, resolve_eval_filter_source)
 from shion_data.loop_failure_diagnostic_panel import (
-    PROTOCOL, REQUIRED, generate_panel, manifest_sha256,
+    PROTOCOL, REQUIRED, condition_schedule, generate_panel,
+    manifest_sha256,
     panel_manifest)
 from shion_data.qwen_micro_comparison_panel import (
     generate_panel as gen_qwen24)
@@ -33,9 +34,9 @@ def _panel():
 
 def test_shape_all_imposed_and_references_structural():
     records, _ = _panel()
-    assert len(records) == 16
+    assert len(records) == 6
     assert {c: sum(r["category"] == c for r in records)
-            for c in REQUIRED} == {c: 8 for c in REQUIRED}
+            for c in REQUIRED} == {c: 3 for c in REQUIRED}
     names = []
     for r in records:
         assert r["imposed_name_applicable"] is True
@@ -48,7 +49,7 @@ def test_shape_all_imposed_and_references_structural():
         assert name in constructs["function_defs"]
         assert name in constructs["function_calls"]
         assert all(constructs[k] for k in REQUIRED[r["category"]])
-    assert len(set(names)) == 16
+    assert len(set(names)) == 6
 
 
 def test_manifest_anchor_and_protocol_frozen():
@@ -58,9 +59,23 @@ def test_manifest_anchor_and_protocol_frozen():
         anchor = json.load(handle)
     assert anchor["manifest"] == manifest
     assert anchor["manifest_sha256"] == manifest_sha256(manifest)
-    assert manifest["distinct_prompts"] == 16
+    assert manifest["distinct_prompts"] == 6
     assert manifest["normalized_prompt_templates"] == 2
-    assert PROTOCOL["total_generations_max"] == 32
+    assert PROTOCOL["total_generations_max"] == 12
+    assert PROTOCOL["cases"] == 6
+    assert PROTOCOL["conditions_per_case"] == [
+        "syntax_reminder", "no_reminder"]
+    schedule = condition_schedule(records)
+    assert len(schedule) == 12
+    assert manifest["condition_schedule"] == schedule
+    # Ordre alterné : cas pair rappel d'abord, impair inverse.
+    for index in range(6):
+        pair = schedule[2 * index:2 * index + 2]
+        assert pair[0]["case_id"] == pair[1]["case_id"]
+        expected = ("syntax_reminder" if index % 2 == 0
+                    else "no_reminder")
+        assert pair[0]["condition"] == expected
+        assert pair[0]["prompt_sha256"] != pair[1]["prompt_sha256"]
     assert PROTOCOL["budget"]["retries"] == 0
     assert PROTOCOL["budget"]["training"] == 0
     assert PROTOCOL["budget"]["frozen_bench_access"] == 0

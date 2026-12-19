@@ -8,7 +8,7 @@ non parsées côté Qwen (DEF+WHILE, DEF+condition-boucle),
 Shion reste désactivé.
 
 Plan seulement : ce module génère et fige un petit lot neuf
-(16 cas, gabarits structurellement différents des 24), il ne
+(6 cas, 3+3, gabarits structurellement différents des 24), il ne
 charge aucun modèle et ne lance ni inférence ni entraînement
 avant la revue de Ylan.
 """
@@ -28,7 +28,7 @@ SEED = 20261251
 HEADER = "@UVI\n@SYNTAX INDENT\n"
 CATEGORIES = ("def_while_countdown_named",
               "def_condition_loop_cap_named")
-PER_CATEGORY = 8
+PER_CATEGORY = 3
 REQUIRED = {
     "def_while_countdown_named": ("function", "while_loop"),
     "def_condition_loop_cap_named": (
@@ -55,31 +55,44 @@ _CTX = (
 # comparatif Qwen/Micro sont exclus du lot et de l'analyse.
 PROTOCOL = {
     "panel_version": PANEL_VERSION,
-    "cases": 16,
-    "generations_per_backend": 16,
-    "total_generations_max": 32,
+    "alignment": "aligné sur le préenregistrement Ylan "
+                 "7875155140 (3+3, conditions appariées) ; "
+                 "lot distinct du sien, empreinte de son "
+                 "plan local ef2c6e1b… notée, cas non "
+                 "partagés ni recyclés",
+    "cases": 6,
+    "cases_per_family": 3,
+    "conditions_per_case": ["syntax_reminder", "no_reminder"],
+    "condition_order": "alterné par cas (index global pair : "
+                       "rappel d'abord ; impair : sans rappel "
+                       "d'abord), figé au manifeste",
+    "generations_per_backend": 12,
+    "total_generations_max": 12,
     "backends": {
-        "micro_v5": "baseline locale, mêmes réglages épinglés "
-                    "que le comparatif (T=0,2/top_p=0,9/rep=1/"
-                    "160 tokens/graine 1234, consigne seule)",
-        "qwen2_5_coder_7b": "référence externe uniquement, "
+        "qwen2_5_coder_7b": "même 7B, référence externe uniquement, "
                              "pas une dépendance du runtime "
-                             "UVI ; mêmes réglages épinglés "
-                             "que le comparatif (greedy, "
+                             "UVI ; même décodage épinglé que "
+                             "le comparatif (greedy, plafond "
                              "192 tokens, contexte 2048, "
                              "1 slot, no warmup)",
     },
-    "primary_diagnostic": "premier écart par étape : parse -> "
-                          "en-tête DEF -> en-tête de boucle -> "
-                          "condition imbriquée -> nom/"
-                          "signature -> exécution VM -> trace",
-    "secondary_metrics": ["parse", "run", "vm_faithful_dev",
+    "micro": "hors protocole aligné Ylan (diagnostic 7B "
+             "d'abord) ; aucun run Micro décidé ici",
+    "primary_criteria": ["parse", "full_compliance"],
+    "separate_diagnostics": ["stop_reason", "tokens",
+                             "parser_errors",
+                             "extraction_only"],
+    "primary_diagnostic": "par condition appariée et famille : "
+                          "parse et conformité complète, puis "
+                          "raison d'arrêt, jetons, erreurs du "
+                          "parseur et extraction seule en "
+                          "diagnostic séparé",
+    "secondary_metrics": ["run", "vm_faithful_dev",
                           "structural_compliance",
                           "structural_scoped_imposed",
                           "imposed_name_compliance",
                           "signature_compliance",
-                          "semantic_check_passed",
-                          "full_compliance"],
+                          "semantic_check_passed"],
     "full_compliance": "vm_faithful_dev AND "
                        "structural_scoped_imposed AND "
                        "imposed_name_compliance AND "
@@ -95,11 +108,11 @@ PROTOCOL = {
     "budget": {"retries": 0, "repairs": 0, "training": 0,
                "frozen_bench_access": 0,
                "wall_clock_max_minutes_per_execution": 90},
-    "reporting": "agrégats appariés par famille et premier "
-                 "écart par étape ; aucun prompt, corrigé, "
-                 "poids ou sortie brute publié",
+    "reporting": "agrégats appariés par famille et condition ; "
+                 "aucun contenu brut, corrigé, poids ou "
+                 "sortie brute publié",
     "gate": "aucune inférence ni entraînement avant revue "
-            "Ylan de ce plan et du lanceur à blanc",
+            "Ylan de ce plan aligné et du lanceur à blanc",
 }
 
 
@@ -225,6 +238,48 @@ def generate_panel(eval_prompt_hashes=(), eval_output_hashes=()):
     return records
 
 
+SYNTAX_REMINDERS = {
+    "def_while_countdown_named": (
+        " Rappel ciblé de syntaxe : en-tête "
+        "`DEF Nom(a, b) ->`, boucle WHILE `%%%% condition ->`, "
+        "corps indenté de 4 espaces, `_retour = ...` dans la "
+        "fonction, puis `CALL Nom(...) -> x` et `! x`."),
+    "def_condition_loop_cap_named": (
+        " Rappel ciblé de syntaxe : en-tête "
+        "`DEF Nom(a, b, c) ->`, répétition `%% n ->`, "
+        "condition imbriquée `~ condition ->` avec branche "
+        "`|| ->`, corps indentés de 4 espaces, "
+        "`_retour = ...`, puis `CALL Nom(...) -> x` et `! x`."),
+}
+
+
+def condition_schedule(records):
+    """12 générations figées : 2 conditions appariées par cas,
+    ordre alterné. Le rappel ne contient que de la syntaxe,
+    aucune valeur ni corrigé."""
+    schedule = []
+    for index, record in enumerate(records):
+        base = record["messages"][1]["content"]
+        variants = {
+            "no_reminder": base,
+            "syntax_reminder": base + SYNTAX_REMINDERS[
+                record["category"]],
+        }
+        order = (["syntax_reminder", "no_reminder"]
+                 if index % 2 == 0
+                 else ["no_reminder", "syntax_reminder"])
+        for position, condition in enumerate(order):
+            schedule.append({
+                "case_id": record["id"],
+                "category": record["category"],
+                "condition": condition,
+                "position_in_case": position,
+                "prompt_sha256": prompt_digest(
+                    variants[condition]),
+            })
+    return schedule
+
+
 def panel_manifest(records):
     return {
         "version": PANEL_VERSION, "seed": SEED,
@@ -242,6 +297,7 @@ def panel_manifest(records):
         "normalized_code_templates": len({
             normalized_signature(r["messages"][2]["content"])
             for r in records}),
+        "condition_schedule": condition_schedule(records),
         "protocol_sha256": hashlib.sha256(json.dumps(
             PROTOCOL, sort_keys=True, ensure_ascii=False
         ).encode()).hexdigest(),

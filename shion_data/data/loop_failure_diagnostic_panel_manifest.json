@@ -2,16 +2,102 @@
   "manifest": {
     "version": "loop-failure-diagnostic-dev-2026-12-19",
     "seed": 20261251,
-    "count": 16,
+    "count": 6,
     "by_category": {
-      "def_while_countdown_named": 8,
-      "def_condition_loop_cap_named": 8
+      "def_while_countdown_named": 3,
+      "def_condition_loop_cap_named": 3
     },
-    "imposed_name_cases": 16,
-    "distinct_prompts": 16,
+    "imposed_name_cases": 6,
+    "distinct_prompts": 6,
     "normalized_prompt_templates": 2,
     "normalized_code_templates": 2,
-    "protocol_sha256": "cb2bd4bfd359ce921114d377ce9b1ad6f868780199f348d3b15984ccaf7f5a82",
+    "condition_schedule": [
+      {
+        "case_id": "loopdiag-def_while_countdown_named-0000",
+        "category": "def_while_countdown_named",
+        "condition": "syntax_reminder",
+        "position_in_case": 0,
+        "prompt_sha256": "0b09890aea219ca33475be9b3440d099415dae4e4b89e2054987fef1a7a3225f"
+      },
+      {
+        "case_id": "loopdiag-def_while_countdown_named-0000",
+        "category": "def_while_countdown_named",
+        "condition": "no_reminder",
+        "position_in_case": 1,
+        "prompt_sha256": "9ff001d26f565d9671d6921a3838ce8c25bf7d6307761c6721ccc5f861e0b313"
+      },
+      {
+        "case_id": "loopdiag-def_while_countdown_named-0001",
+        "category": "def_while_countdown_named",
+        "condition": "no_reminder",
+        "position_in_case": 0,
+        "prompt_sha256": "9f74a7a1f67de3a3c79387e5e8b1d249d168bcd40251f4d2be78b1f5a49676be"
+      },
+      {
+        "case_id": "loopdiag-def_while_countdown_named-0001",
+        "category": "def_while_countdown_named",
+        "condition": "syntax_reminder",
+        "position_in_case": 1,
+        "prompt_sha256": "fd1c23edc15ab3f726d101e2e524e077674f49302072197eda52512491bfaba9"
+      },
+      {
+        "case_id": "loopdiag-def_while_countdown_named-0002",
+        "category": "def_while_countdown_named",
+        "condition": "syntax_reminder",
+        "position_in_case": 0,
+        "prompt_sha256": "d863a19177300b3f07521e16788c9ad3c696b03c016b11f19e82ab23b7382c2a"
+      },
+      {
+        "case_id": "loopdiag-def_while_countdown_named-0002",
+        "category": "def_while_countdown_named",
+        "condition": "no_reminder",
+        "position_in_case": 1,
+        "prompt_sha256": "79adf36fad9ddf8c25ee846e9e160e084ef54771ec0c4859b8dd3e111bf5c240"
+      },
+      {
+        "case_id": "loopdiag-def_condition_loop_cap_named-0000",
+        "category": "def_condition_loop_cap_named",
+        "condition": "no_reminder",
+        "position_in_case": 0,
+        "prompt_sha256": "6a317d58f75ddcc78b5e93b7b0afae30f42c5529806bf39baa1fbbe8724b3540"
+      },
+      {
+        "case_id": "loopdiag-def_condition_loop_cap_named-0000",
+        "category": "def_condition_loop_cap_named",
+        "condition": "syntax_reminder",
+        "position_in_case": 1,
+        "prompt_sha256": "0ee8941c308ccf7e976563c9194890baa2ee3e72d0e8c56e0a2fa06b9053583f"
+      },
+      {
+        "case_id": "loopdiag-def_condition_loop_cap_named-0001",
+        "category": "def_condition_loop_cap_named",
+        "condition": "syntax_reminder",
+        "position_in_case": 0,
+        "prompt_sha256": "e6233c6a555a6bbf828e349de6775bbac88cd75f8a7e26bc586e3229dd144c89"
+      },
+      {
+        "case_id": "loopdiag-def_condition_loop_cap_named-0001",
+        "category": "def_condition_loop_cap_named",
+        "condition": "no_reminder",
+        "position_in_case": 1,
+        "prompt_sha256": "9a4ceb1cb2ece958a569ab4ecc1f2ea2c717a27eb5d4efe2c9bbccad21e2bb6b"
+      },
+      {
+        "case_id": "loopdiag-def_condition_loop_cap_named-0002",
+        "category": "def_condition_loop_cap_named",
+        "condition": "no_reminder",
+        "position_in_case": 0,
+        "prompt_sha256": "099ff96aa9080bc666a3f0e4e36d21281ffc9a76179c3f15c59d40a797fa2263"
+      },
+      {
+        "case_id": "loopdiag-def_condition_loop_cap_named-0002",
+        "category": "def_condition_loop_cap_named",
+        "condition": "syntax_reminder",
+        "position_in_case": 1,
+        "prompt_sha256": "85cdf1ea63210f23ecf6cb7d13523d686678ba2e94b5b95ffb1e90cc67610ae5"
+      }
+    ],
+    "protocol_sha256": "eff491c48f1db67a9fa02a59461686ecaf585280c2b1f56775610cafe4892455",
     "scope": "lot diagnostic distinct figé avant génération ; les 24 cas du comparatif ne sont pas recyclés ; mesure ciblée, pas de généralisation",
     "cases": [
       {
@@ -63,91 +149,11 @@
         "semantic_check_sha256": "f31bf1181734d79c38306e198ea7c8e8139edb3d1cf98f02e7fe711a458112c2"
       },
       {
-        "id": "loopdiag-def_while_countdown_named-0003",
-        "category": "def_while_countdown_named",
-        "prompt_sha256": "74fe0e000e2e9108b32dbf37423db00b385e1f3437b75932f5b3199ad8cd6efd",
-        "code_sha256": "45614082fc25d40484cbfe425b1b9ed10e86a4964addfbd3e3d4620a43179f5d",
-        "output_sha256": "6b91abfae54e1eded5090d606c3807a66ee071c58747aad7cd2ab8afca883ecc",
-        "prompt_normalized_sha256": "0754877449a0a28c1179b93569ae76e9aac76d5b499e3bf7ccb53af6899ee5f8",
-        "code_normalized_sha256": "937ae0e2cb56f414ccfb7c881a000eb3f097b2cc2100767b53fc84f5b4dc5420",
-        "required_constructs": [
-          "function",
-          "while_loop"
-        ],
-        "imposed_name_applicable": true,
-        "semantic_check_type": "extra_call",
-        "semantic_check_sha256": "677ea0013be6df99c39f5f050a67dee2e5460f9fa11aab6a63d03faf1fcb1bcd"
-      },
-      {
-        "id": "loopdiag-def_while_countdown_named-0004",
-        "category": "def_while_countdown_named",
-        "prompt_sha256": "9826ce909a540ad23da7e6547bad333c670b2948452fa330d56df99d4be3ef2a",
-        "code_sha256": "76025fb5e7bb22e4bb739ad225be3fef8aa7a8dbd483d97ecc610b519ab18d26",
-        "output_sha256": "b813a5284cf2a36bc39dd7c13d92fa8c183f5c103cf65b1cae7984ceb831fe2a",
-        "prompt_normalized_sha256": "0754877449a0a28c1179b93569ae76e9aac76d5b499e3bf7ccb53af6899ee5f8",
-        "code_normalized_sha256": "937ae0e2cb56f414ccfb7c881a000eb3f097b2cc2100767b53fc84f5b4dc5420",
-        "required_constructs": [
-          "function",
-          "while_loop"
-        ],
-        "imposed_name_applicable": true,
-        "semantic_check_type": "extra_call",
-        "semantic_check_sha256": "5cdab6b8f0d1460d435dd76b2e7b7d382991df6889c7b7840a522fe829cbd953"
-      },
-      {
-        "id": "loopdiag-def_while_countdown_named-0005",
-        "category": "def_while_countdown_named",
-        "prompt_sha256": "1117ddd348451407bd830e488c874a19b34652137d9ff2ea9f534177e748d266",
-        "code_sha256": "2ca8afb1efa4cc65089dab0025d5e8cc23b6182082caa0db04de68f05ed60bbd",
-        "output_sha256": "3d337793ee52873105dc135edb10dd1dde12a203a3faabe53f9e7fa790212834",
-        "prompt_normalized_sha256": "0754877449a0a28c1179b93569ae76e9aac76d5b499e3bf7ccb53af6899ee5f8",
-        "code_normalized_sha256": "937ae0e2cb56f414ccfb7c881a000eb3f097b2cc2100767b53fc84f5b4dc5420",
-        "required_constructs": [
-          "function",
-          "while_loop"
-        ],
-        "imposed_name_applicable": true,
-        "semantic_check_type": "extra_call",
-        "semantic_check_sha256": "d0a9c5ea96e4450a5033bd4a123c780067e9bdfd614c04c3f9df756fdf7163ec"
-      },
-      {
-        "id": "loopdiag-def_while_countdown_named-0006",
-        "category": "def_while_countdown_named",
-        "prompt_sha256": "e4c98027ee7490413951bd6ff164b2da618e4ef5745e7f78abf35e313d901575",
-        "code_sha256": "7461b09199c22afcda02a87814cc6c3c910101ec826bffc02d07617894691b04",
-        "output_sha256": "2f7055fcced8858c3ebf19da06d99546392c08e607b6c81271d9a1e691452c54",
-        "prompt_normalized_sha256": "0754877449a0a28c1179b93569ae76e9aac76d5b499e3bf7ccb53af6899ee5f8",
-        "code_normalized_sha256": "937ae0e2cb56f414ccfb7c881a000eb3f097b2cc2100767b53fc84f5b4dc5420",
-        "required_constructs": [
-          "function",
-          "while_loop"
-        ],
-        "imposed_name_applicable": true,
-        "semantic_check_type": "extra_call",
-        "semantic_check_sha256": "2d3067f45dbb4bd41990b057d1ea4e2a2eb0dc57fa376f3277273eeb59837767"
-      },
-      {
-        "id": "loopdiag-def_while_countdown_named-0007",
-        "category": "def_while_countdown_named",
-        "prompt_sha256": "17c83580c737fea48d533d632eaaa74f004581f0ab7b5aa00a16d3c0fd978423",
-        "code_sha256": "19c86c11042813840fd552690e1a40b9bce977936e364076f3035e25860c791f",
-        "output_sha256": "3d337793ee52873105dc135edb10dd1dde12a203a3faabe53f9e7fa790212834",
-        "prompt_normalized_sha256": "0754877449a0a28c1179b93569ae76e9aac76d5b499e3bf7ccb53af6899ee5f8",
-        "code_normalized_sha256": "937ae0e2cb56f414ccfb7c881a000eb3f097b2cc2100767b53fc84f5b4dc5420",
-        "required_constructs": [
-          "function",
-          "while_loop"
-        ],
-        "imposed_name_applicable": true,
-        "semantic_check_type": "extra_call",
-        "semantic_check_sha256": "9c663497870cf50c7c4d8694342a992dc16d3a55a8b2599e1f449d25573fec9e"
-      },
-      {
         "id": "loopdiag-def_condition_loop_cap_named-0000",
         "category": "def_condition_loop_cap_named",
-        "prompt_sha256": "5194c6be9efc3c16b2e52750d096a337c39fe231c7ff8df5077f734d786675fd",
-        "code_sha256": "a6343b92396f352682d811a544d17aef2ce0e848571315b01d878d301f2bf75b",
-        "output_sha256": "0c7207b334b4103bae719382d9d3a35576b306d0cfda2b4bb042c59d96c963d7",
+        "prompt_sha256": "6a317d58f75ddcc78b5e93b7b0afae30f42c5529806bf39baa1fbbe8724b3540",
+        "code_sha256": "b4c647c0b96f37f2734e7d7ef3e32545edfb5fc43c35e52b12bbe120166a406a",
+        "output_sha256": "2076fb50c52634e445b0689d7585dc0ca9fe6b4a16b4903d74cc070772dffa52",
         "prompt_normalized_sha256": "c7e9306b9be45e080980d2a9c10caa8c907f5a69e503d607c6e987d6ea66094c",
         "code_normalized_sha256": "31d283d10036b37878288ee94389325064545e34a2fd2e5ee68cfac690fd1ba6",
         "required_constructs": [
@@ -157,14 +163,14 @@
         ],
         "imposed_name_applicable": true,
         "semantic_check_type": "extra_call",
-        "semantic_check_sha256": "c18a5a9bfad3b3336776e2c9e9c77fc783d643938f43b788650f8b5aa2d06043"
+        "semantic_check_sha256": "a26268cc400b82ab3f56b08bead721cc67a9ad989eccbebd0d087be955c1995a"
       },
       {
         "id": "loopdiag-def_condition_loop_cap_named-0001",
         "category": "def_condition_loop_cap_named",
-        "prompt_sha256": "b5c91abbe9bc774e571747fcec4753b3ee5e90cfed5a8da695afcfd0e0e92278",
-        "code_sha256": "6cd17b49af8d8fae67c060f6cebbdb371e847b1e8684dc5e02d1c5d7dd5ea646",
-        "output_sha256": "87f1db52c742df6dedcfc72c02044937e61a3697d3076b4347a0cb506c9a326d",
+        "prompt_sha256": "9a4ceb1cb2ece958a569ab4ecc1f2ea2c717a27eb5d4efe2c9bbccad21e2bb6b",
+        "code_sha256": "bb90519659f14d55300c535783333017b6aa5cf7e864a80e46a6cbcaa0532ee0",
+        "output_sha256": "65a5086f4794fa976019f33ec0ff6d7ba78c9f6fc853713c4510eba2ddf0a5c3",
         "prompt_normalized_sha256": "c7e9306b9be45e080980d2a9c10caa8c907f5a69e503d607c6e987d6ea66094c",
         "code_normalized_sha256": "31d283d10036b37878288ee94389325064545e34a2fd2e5ee68cfac690fd1ba6",
         "required_constructs": [
@@ -174,14 +180,14 @@
         ],
         "imposed_name_applicable": true,
         "semantic_check_type": "extra_call",
-        "semantic_check_sha256": "5670c50764fe708a3046ccf4d515046225a900f9a907071d826c603dea315627"
+        "semantic_check_sha256": "ae43ca123aad4cff19a28717e53e19faa79a6c0ba0e99b2404a774211d70e641"
       },
       {
         "id": "loopdiag-def_condition_loop_cap_named-0002",
         "category": "def_condition_loop_cap_named",
-        "prompt_sha256": "40a8cc24767f854380c3dcd30366127e115bc83830cdc3c5f1fc21299fe87f91",
-        "code_sha256": "86717941adf5689ecaa5537683cfec3f6b56c6c9ce0f33d37bbe010281836320",
-        "output_sha256": "6e75b5e4dae6103691d4ad75075b725d97ad473f1d9d8d1e85e7d313f5abd43a",
+        "prompt_sha256": "099ff96aa9080bc666a3f0e4e36d21281ffc9a76179c3f15c59d40a797fa2263",
+        "code_sha256": "0287f6d60bb27250393fdda321d69ff11e443962f70340e003c8f9dbd6254444",
+        "output_sha256": "3bde511fff60ef190094dc314bf137ec09dbe103a04a6933cbc85140882dee3e",
         "prompt_normalized_sha256": "c7e9306b9be45e080980d2a9c10caa8c907f5a69e503d607c6e987d6ea66094c",
         "code_normalized_sha256": "31d283d10036b37878288ee94389325064545e34a2fd2e5ee68cfac690fd1ba6",
         "required_constructs": [
@@ -191,94 +197,9 @@
         ],
         "imposed_name_applicable": true,
         "semantic_check_type": "extra_call",
-        "semantic_check_sha256": "fd138e29f443c63403685562ea74a484575cac933947f2cb4d6b21d8598c04d9"
-      },
-      {
-        "id": "loopdiag-def_condition_loop_cap_named-0003",
-        "category": "def_condition_loop_cap_named",
-        "prompt_sha256": "f5b127b131fb34e703f95fd933e0accef689825d383e96173f94e62c2a503c7c",
-        "code_sha256": "bdd1d11d1eb668a788371479f58e2e3e8ef0a242e0bbf82ba521533637a5f807",
-        "output_sha256": "55eb2c0e65ce11671521d0eb7bd87c5f001de2dfec7a074adfc7986719ce7a2b",
-        "prompt_normalized_sha256": "c7e9306b9be45e080980d2a9c10caa8c907f5a69e503d607c6e987d6ea66094c",
-        "code_normalized_sha256": "31d283d10036b37878288ee94389325064545e34a2fd2e5ee68cfac690fd1ba6",
-        "required_constructs": [
-          "function",
-          "loop",
-          "condition_in_loop"
-        ],
-        "imposed_name_applicable": true,
-        "semantic_check_type": "extra_call",
-        "semantic_check_sha256": "c275942436f6508778506eccb33508c3e4f0439377170b4909f0be745b630d1b"
-      },
-      {
-        "id": "loopdiag-def_condition_loop_cap_named-0004",
-        "category": "def_condition_loop_cap_named",
-        "prompt_sha256": "591f620bac2580879c2b1039bb513c596ccfa8c6c90a33eba89f0577fa7b5efb",
-        "code_sha256": "7d0df056ca3a466094adc0e725b185f50fba022edebd33060108744100fbd889",
-        "output_sha256": "1fbb018d0c3be8f2a511aeaf2ff27717545f0619012f6bff6f76a29082198747",
-        "prompt_normalized_sha256": "c7e9306b9be45e080980d2a9c10caa8c907f5a69e503d607c6e987d6ea66094c",
-        "code_normalized_sha256": "31d283d10036b37878288ee94389325064545e34a2fd2e5ee68cfac690fd1ba6",
-        "required_constructs": [
-          "function",
-          "loop",
-          "condition_in_loop"
-        ],
-        "imposed_name_applicable": true,
-        "semantic_check_type": "extra_call",
-        "semantic_check_sha256": "52c4ed659622f97ebcaf683640135eebd461162a4aa6fafaf51629b15e853883"
-      },
-      {
-        "id": "loopdiag-def_condition_loop_cap_named-0005",
-        "category": "def_condition_loop_cap_named",
-        "prompt_sha256": "1ae79d28b933bdee7e81afe46fcfccfb90c902f31f324121419314845c352c04",
-        "code_sha256": "16ffcde677ba34f97e18b396eb4afade0675b4dddb9c69cfe2f36b726a022c77",
-        "output_sha256": "a69976e2a720d0efb6a0757f34efff4fdecd1d1cdbb3890a4f1cae5f5eb4f1f2",
-        "prompt_normalized_sha256": "c7e9306b9be45e080980d2a9c10caa8c907f5a69e503d607c6e987d6ea66094c",
-        "code_normalized_sha256": "31d283d10036b37878288ee94389325064545e34a2fd2e5ee68cfac690fd1ba6",
-        "required_constructs": [
-          "function",
-          "loop",
-          "condition_in_loop"
-        ],
-        "imposed_name_applicable": true,
-        "semantic_check_type": "extra_call",
-        "semantic_check_sha256": "952039994a71a0fb6248f7b225de39772593ec04ddd1669c200fb93479d82dda"
-      },
-      {
-        "id": "loopdiag-def_condition_loop_cap_named-0006",
-        "category": "def_condition_loop_cap_named",
-        "prompt_sha256": "b2a781cdabf089c15c9443068e9f8a573a2951526779f8e632e6f30516828e51",
-        "code_sha256": "815cc4982dadca0a15fde0bfd320875ff2289e19567214b5844cdc2ae301e34e",
-        "output_sha256": "d0d6e1b1736496f7e2fd3d30a7b16651f6334268a5bc071f00651d2e82395a58",
-        "prompt_normalized_sha256": "c7e9306b9be45e080980d2a9c10caa8c907f5a69e503d607c6e987d6ea66094c",
-        "code_normalized_sha256": "31d283d10036b37878288ee94389325064545e34a2fd2e5ee68cfac690fd1ba6",
-        "required_constructs": [
-          "function",
-          "loop",
-          "condition_in_loop"
-        ],
-        "imposed_name_applicable": true,
-        "semantic_check_type": "extra_call",
-        "semantic_check_sha256": "58a716af078ca6abf51ba80441b110c42a01e2ae0ac4dd6b8085ca66409ce834"
-      },
-      {
-        "id": "loopdiag-def_condition_loop_cap_named-0007",
-        "category": "def_condition_loop_cap_named",
-        "prompt_sha256": "6267a3eafb486491990ae839ec15988502a20d9c7783d06701df47852e2b3e74",
-        "code_sha256": "183f7227045866ee9a1d7213d63ae802b8df2bdde019b1261855175c4a13b7f9",
-        "output_sha256": "e41fbce5440be905d22530db2973dc30eb78748ec295d86788c634abf8b80d0c",
-        "prompt_normalized_sha256": "c7e9306b9be45e080980d2a9c10caa8c907f5a69e503d607c6e987d6ea66094c",
-        "code_normalized_sha256": "31d283d10036b37878288ee94389325064545e34a2fd2e5ee68cfac690fd1ba6",
-        "required_constructs": [
-          "function",
-          "loop",
-          "condition_in_loop"
-        ],
-        "imposed_name_applicable": true,
-        "semantic_check_type": "extra_call",
-        "semantic_check_sha256": "d8a383b6a1ffa14e295c1b498cd95323e6148b03ba4f74274cfe6563a7c02316"
+        "semantic_check_sha256": "2e7e0036bfb175addf61df26cba70928fb650c1151d6f562b7016e20e699d738"
       }
     ]
   },
-  "manifest_sha256": "80468b9e9c5293e2ff047df86f8b0756dc06039bbfc9106b41a3215087487549"
+  "manifest_sha256": "50617226e6e50b311dba9cfeffa6746c5076fa0e4550988cc65642ec614b4024"
 }

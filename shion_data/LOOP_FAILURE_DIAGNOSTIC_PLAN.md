@@ -1,64 +1,42 @@
 # Plan diagnostic échecs DEF+WHILE / DEF+condition-boucle
 
 Feu vert Axel (2026-12-19) après le comparatif CPU unique
-Qwen2.5-Coder-7B / Micro v5 (24+24, agrégé côté revue) :
-Micro parse 21/24 run 11/24 fidélité VM 0 conformité complète
-0/24 ; Qwen parse 11/24 run 9/24 fidélité VM 9/24 conformité
-complète 9/24, dont 0/6 parse sur DEF+WHILE et 0/6 sur
-DEF+condition-boucle.
+Qwen2.5-Coder-7B / Micro v5 (24+24) : Micro conformité
+complète 0/24 ; Qwen 9/24, dont 0/6 parse sur DEF+WHILE et
+0/6 sur DEF+condition-boucle.
 
-Décisions d'Axel, relayées telles quelles :
+Décisions d'Axel : 7B uniquement référence externe ; les
+24 cas ne sont pas recyclés ; analyse des échecs avant tout
+nouvel entraînement ; Shion désactivé, banc figé fermé.
 
-1. Le 7B reste **uniquement une référence externe**, pas une
-   dépendance du runtime UVI.
-2. Les **24 cas du comparatif ne sont pas recyclés** : ni
-   réutilisés en mesure, ni en entraînement.
-3. On analyse d'abord les échecs sur les deux familles
-   DEF+WHILE et DEF+condition-boucle **avant tout nouvel
-   entraînement**.
-4. **Shion reste désactivé** par défaut. Banc figé fermé,
-   rien fusionné.
+## Alignement sur le préenregistrement Ylan (7875155140)
 
-## Lot diagnostic distinct (plan seulement)
+Notre premier plan (16 cas, deux backends) est remplacé,
+avant toute inférence, par le protocole préenregistré par
+Ylan :
 
-`shion_data/loop_failure_diagnostic_panel.py` génère et fige
-16 cas neufs, 8 par famille, gabarits structurellement
-différents des 24 du comparatif :
+- lot dev inédit **3 cas DEF+WHILE + 3 cas
+  DEF+condition-boucle** (gabarits distincts des 24 ;
+  lot distinct de celui de Ylan, dont l'empreinte de plan
+  local `ef2c6e1b…` est notée — cas non partagés) ;
+- **deux conditions appariées par cas** : rappel ciblé de
+  syntaxe vs aucun rappel, **ordre alterné** par cas, figé
+  au manifeste (12 générations au total) ;
+- même 7B externe, même décodage, plafond **192 tokens**,
+  aucune reprise ni réparation ;
+- critères : **parseur et conformité complète** d'abord,
+  puis raison d'arrêt, jetons, erreurs du parseur et
+  extraction seule en diagnostic séparé ;
+- aucun contenu brut, corrigé ni poids publié ; les 24 cas
+  précédents ne sont pas rejoués.
 
-- `def_while_countdown_named` : compte à rebours WHILE,
-  décrément jusqu'à zéro, retour = nombre de tours,
-  deux paramètres.
-- `def_condition_loop_cap_named` : condition dans la
-  répétition avec plafond, branche descendante au-delà.
+Micro est hors de ce protocole aligné (diagnostic 7B
+d'abord) ; aucun run Micro n'est décidé ici. Références
+vérifiées interpréteur + VM, appel hors exemples inclus,
+nom/signature exacts imposés. Manifeste hashes seuls
+commité, ancre figée avant génération. Séparation en
+signatures normalisées prompt et code contre les 24, le
+panel v10, le lot contrat 48 et le générateur v11.
 
-Tous à nom/signature exacts imposés, construction imposée,
-appel hors exemples dans le contrôle sémantique, références
-vérifiées interpréteur + VM. Manifeste hashes seuls commité
-(`data/loop_failure_diagnostic_panel_manifest.json`), ancre
-figée avant génération. Séparation vérifiée en signatures
-normalisées prompt **et** code contre les 24 du comparatif,
-le panel v10, le lot contrat 48 et le générateur v11 ;
-empreintes épinglées du banc figé respectées.
-
-## Protocole proposé (à relire par Ylan)
-
-- 16 générations par backend, 32 maximum, aucun réessai,
-  aucune réparation, aucun scaffold.
-- Mêmes réglages épinglés que le comparatif des deux côtés ;
-  exécutions séparées, même checkout complet, rapports
-  scellés, agrégats et métriques par ID sans texte publié.
-- Diagnostic principal : premier écart par étape
-  (parse → en-tête DEF → en-tête de boucle → condition
-  imbriquée → nom/signature → exécution VM → trace),
-  par famille. `full_compliance` en secondaire, définition
-  inchangée.
-- Aucune inférence ni entraînement avant la revue de Ylan
-  de ce plan et la preuve du lanceur à blanc.
-
-## Lecture attendue
-
-Si l'échec se situe à l'en-tête de boucle ou à l'imbrication,
-le prochain lot d'entraînement éventuel ciblera cette forme
-précise avec des gabarits neufs ; si l'échec est au nom ou à
-la trace, la priorité change. Aucun entraînement n'est
-décidé par ce plan.
+Aucune inférence ni entraînement avant la revue de Ylan de
+ce plan aligné et la preuve du lanceur à blanc.
