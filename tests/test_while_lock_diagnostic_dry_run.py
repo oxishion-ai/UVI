@@ -1,11 +1,14 @@
-"""Témoin à blanc WHILE : journal par sonde (Ylan 6432484048)."""
+"""Témoin à blanc WHILE : journal par sonde (Ylan 6432484048,
+6432550894 premier écart VM seule + réservation avant appel)."""
 import copy
+import json
 import re
 
 import pytest
 
 from shion_data.while_lock_diagnostic_dry_run import (
-    load_while_panel, run_dry_run, write_report)
+    load_while_panel, main, reserve_output, run_dry_run,
+    write_report)
 
 
 def _code(record):
@@ -161,3 +164,92 @@ def test_write_report_exclusive_and_protected(tmp_path):
             report,
             str(tmp_path
                 / "while_lock_diagnostic_panel_manifest.json"))
+
+
+def test_vm_only_divergence_first_gap_indexed(monkeypatch):
+    # Ylan 6432550894 : tree-walker conforme, seule la VM
+    # diverge -> first_output_gap_index ne doit plus être
+    # None. Injection des deux classes VM seule.
+    from shion_data import synthetic
+    from shion_data.qwen_micro_comparison_evaluator import (
+        semantic_probe_diagnostics)
+    records, _anchor = load_while_panel()
+    record = records[0]
+    code = _code(record)
+    cases = {
+        # VM piégée après les appels affichés : sortie VM
+        # tronquée à 2, écart index 2.
+        "vm_execution_stop": (
+            lambda exp: exp[:2], "INVALID_OPERATION: sonde"),
+        # VM termine avec une sortie fausse sur la sonde :
+        # écart index 2 aussi.
+        "vm_output_disagreement": (
+            lambda exp: exp[:2] + ["999"], None),
+    }
+    for behavior, (vm_out, trapped) in cases.items():
+        def fake_verify(candidate, expected, vm_out=vm_out,
+                        trapped=trapped):
+            expected = [str(x) for x in expected]
+            return {"parse": True, "run": True,
+                    "vm_agree": False, "output_match": True,
+                    "actual_output": expected,
+                    "vm_output": vm_out(expected),
+                    "vm_trapped": trapped,
+                    "diagnostics": [], "error": ""}
+        monkeypatch.setattr(synthetic, "verify_code",
+                            fake_verify)
+        probes = semantic_probe_diagnostics(record, code)
+        assert probes
+        for probe in probes:
+            assert probe["behavior_class"] == behavior
+            assert not probe["passed"]
+            assert probe["first_output_gap_index"] == 2
+            assert probe["tree_walker_error_code"] is None
+        if trapped:
+            assert all(p["vm_error_code"]
+                       == "INVALID_OPERATION" for p in probes)
+
+
+def test_cli_refuses_existing_or_protected_before_any_call(
+        tmp_path):
+    # Ylan 6432550894 : la CLI faisait 24 appels factices
+    # avant de refuser une sortie existante/protégée.
+    # Réservation avant panel/backend/runner : zéro appel.
+    calls = []
+
+    def panel_loader():
+        calls.append("panel")
+        return load_while_panel()
+
+    def backend(request):
+        calls.append("backend")
+        return {"stop_reason": "fake_stop", "tokens": 0,
+                "text": ""}
+
+    def runner(records, anchor, backend=None):
+        calls.append("runner")
+        return run_dry_run(records, anchor, backend=backend)
+
+    existing = tmp_path / "while_fake.json"
+    existing.write_text("{}", encoding="utf-8")
+    for out in (existing, tmp_path
+                / "while_lock_diagnostic_panel_manifest.json"):
+        with pytest.raises(SystemExit):
+            main(["--fake-dry-run", "--out", str(out)],
+                 backend=backend, panel_loader=panel_loader,
+                 runner=runner)
+    assert calls == []
+    # Chemin nominal : réservation puis parcours, rapport
+    # factice écrit dans le descripteur réservé.
+    out = tmp_path / "while_fake_ok.json"
+    assert main(["--fake-dry-run", "--out", str(out)],
+                backend=backend, panel_loader=panel_loader,
+                runner=runner) == 0
+    assert calls == ["panel", "runner"] + ["backend"] * 24
+    report = json.loads(out.read_text(encoding="utf-8"))
+    assert report["fake_backend"] is True
+    assert report["generation_performed"] is False
+    assert report["generations"] == 24
+    with pytest.raises(FileExistsError):
+        with reserve_output(str(out)):
+            pass

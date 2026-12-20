@@ -548,8 +548,12 @@ def semantic_probe_diagnostics(record, code):
     ``vm_output_disagreement``, ``trace_mismatch``,
     ``not_parsed``, ``compliant``), les codes VM et
     tree-walker séparés et la position du premier écart de
-    sortie. Diagnostic seul, aucun score modifié, aucun
-    message ni contenu journalisé.
+    sortie. Ylan 6432550894 (79/79) : quand seule la VM
+    diverge (arrêt VM ou sortie VM différente, tree-walker
+    conforme), le premier écart est indexé sur la sortie VM
+    aussi, pas seulement sur celle du tree-walker — sinon
+    il restait ``None``. Diagnostic seul, aucun score
+    modifié, aucun message ni contenu journalisé.
     """
     from shion_data.synthetic import run_vm, verify_code
     if not (code or "").strip() or not verify_code(
@@ -582,11 +586,12 @@ def semantic_probe_diagnostics(record, code):
             expected_extra]
         check = verify_code(variant, expected)
         trapped = check.get("vm_trapped")
+        vm_actual = check.get("vm_output")
         if not check["parse"]:
             behavior = "not_parsed"
         elif not check["run"]:
             if trapped is None and "vm_output" not in check:
-                _vm_out, trapped = run_vm(variant)
+                vm_actual, trapped = run_vm(variant)
             behavior = ("both_engines_execution_stop"
                         if trapped else
                         "tree_walker_execution_stop")
@@ -605,12 +610,28 @@ def semantic_probe_diagnostics(record, code):
                 "both_engines_execution_stop",
                 "tree_walker_execution_stop"):
             tree_code = _sanitized_code(check.get("error"))
-        actual = check.get("actual_output") or []
-        gap = next(
-            (i for i, (a, e) in enumerate(
-                zip(actual, expected)) if a != e),
-            min(len(actual), len(expected))
-            if len(actual) != len(expected) else None)
+        def _first_gap(actual):
+            return next(
+                (i for i, (a, e) in enumerate(
+                    zip(actual, expected)) if a != e),
+                min(len(actual), len(expected))
+                if len(actual) != len(expected) else None)
+        # Premier écart sur les deux moteurs (Ylan
+        # 6432550894) : si seule la VM diverge, sa sortie
+        # tronquée/fausse indexe l'écart même quand le
+        # tree-walker est conforme.
+        gaps = [g for g in (
+            _first_gap(check.get("actual_output") or []),
+            _first_gap(vm_actual or []))
+            if g is not None]
+        gap = min(gaps) if gaps else None
+        if gap is None and behavior in (
+                "vm_execution_stop",
+                "both_engines_execution_stop",
+                "tree_walker_execution_stop"):
+            # Arrêt après la dernière sortie attendue :
+            # l'écart est à la position de complétion.
+            gap = len(expected)
         out.append({
             "probe": label,
             "passed": behavior == "compliant",

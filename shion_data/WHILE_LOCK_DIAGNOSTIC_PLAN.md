@@ -106,7 +106,12 @@ journal par sonde sémantique (`base`, `parameter_N`,
 assainis séparés et premier écart de sortie — un arrêt
 des deux moteurs et une sortie fausse sur la seule sonde
 `zero_turn` ne partagent plus `contract_mismatch` sans
-codes.
+codes. Rejeu 79/79 (Ylan 6432550894) : premier écart
+indexé sur les deux moteurs, VM seule divergente incluse
+(arrêt VM ou sortie VM fausse, tree-walker conforme),
+et destination du CLI à blanc réservée en exclusif avant
+chargement du panel et tout appel — sortie existante ou
+protégée refusée avec zéro appel, témoin injectable.
 
 Lecture préenregistrée : échec sans invariant et succès
 avec = invariant/borne non spontané ; échec des deux bras
@@ -117,7 +122,7 @@ développement, pas de généralisation.
 
 Manifeste hashes seuls :
 `shion_data/data/while_lock_diagnostic_panel_manifest.json`,
-ancre `08a4a75588e2b063e648ce6adfed19e1046a4aa45588c83575a9c58e4df26d2e`
+ancre `dfd15aa480b5534b1c532261078242ba6d79240850f6f84bdb90df46377f8879`
 figée avant génération.
 
 **Aucune génération avant revue Ylan** de ce plan, du

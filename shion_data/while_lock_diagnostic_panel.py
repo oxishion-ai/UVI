@@ -154,7 +154,16 @@ PROTOCOL = {
                      "sortie ; un arrêt des deux moteurs et "
                      "une sortie fausse sur la seule sonde "
                      "zero_turn ne sont plus journalisés "
-                     "contract_mismatch sans codes",
+                     "contract_mismatch sans codes ; "
+                     "premier écart indexé sur les deux "
+                     "moteurs, VM seule divergente incluse "
+                     "(Ylan 6432550894)",
+    "output_reservation": "destination réservée en "
+                          "exclusif avant chargement du "
+                          "panel et tout appel ; sortie "
+                          "existante ou protégée refusée "
+                          "avec zéro appel, témoin CLI "
+                          "injectable (Ylan 6432550894)",
     "gate": "aucune génération avant revue Ylan du plan, du "
             "scorer diagnostic et du témoin à blanc du "
             "lanceur (journal par sonde)",

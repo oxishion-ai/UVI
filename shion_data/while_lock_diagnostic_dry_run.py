@@ -18,7 +18,10 @@ désactivé, 7B référence externe uniquement le jour d'une
 
 Fail-closed : ancre/manifeste/calendrier incohérent refusé
 avant tout appel factice ; réponse factice non conforme
-refusée ; écriture exclusive, sorties protégées refusées.
+refusée ; destination réservée en exclusif avant le
+chargement du panel et tout appel (Ylan 6432550894 : la
+CLI faisait 24 appels factices avant de refuser une sortie
+existante ou protégée), sorties protégées refusées.
 Aucun mode réel n'existe dans ce module.
 """
 from __future__ import annotations
@@ -28,6 +31,7 @@ import hashlib
 import json
 import os
 import re
+from contextlib import contextmanager
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MANIFEST_PATH = os.path.join(
@@ -312,22 +316,57 @@ def run_dry_run(records, anchor, backend=None):
     return report
 
 
-def write_report(report, out=DEFAULT_OUT):
+def _check_output_destination(out):
     basename = os.path.basename(os.path.abspath(out))
     if basename in _PROTECTED_BASENAMES \
             or basename.startswith("qwen_micro_comparison"):
         raise ValueError(
             "lot WHILE: sortie protégée refusée: %s "
             "(fail-closed)" % basename)
+    return basename
+
+
+@contextmanager
+def reserve_output(out=DEFAULT_OUT):
+    """Réserve une destination neuve avant tout appel.
+
+    Ylan 6432550894 (79/79) : la CLI faisait les 24 appels
+    factices avant de refuser une sortie existante ou
+    protégée. Ici le fichier est créé en exclusif (``x``)
+    et le descripteur gardé ouvert pendant tout le parcours
+    ; sortie existante ou protégée = refus avant le
+    chargement du panel et tout appel, zéro appel. Si le
+    parcours échoue ensuite, la réservation vide reste en
+    place : la tentative suivante doit viser une autre
+    destination (fail-closed, pas de relance silencieuse
+    sur le même fichier). Même motif que le lanceur
+    boucles validé (Ylan 6427729108)."""
+    _check_output_destination(out)
     directory = os.path.dirname(os.path.abspath(out))
     os.makedirs(directory, exist_ok=True)
-    with open(out, "x", encoding="utf-8") as handle:
-        json.dump(report, handle, ensure_ascii=False, indent=2)
-        handle.write("\n")
+    handle = open(out, "x", encoding="utf-8")
+    try:
+        yield handle
+    finally:
+        handle.close()
+
+
+def _dump_report(report, handle):
+    json.dump(report, handle, ensure_ascii=False, indent=2)
+    handle.write("\n")
+    handle.flush()
+    os.fsync(handle.fileno())
+
+
+def write_report(report, out=DEFAULT_OUT):
+    """Écriture exclusive, sorties protégées refusées."""
+    with reserve_output(out) as handle:
+        _dump_report(report, handle)
     return out
 
 
-def main(argv=None):
+def main(argv=None, *, backend=None, panel_loader=None,
+         runner=None):
     parser = argparse.ArgumentParser(
         prog="shion_data.while_lock_diagnostic_dry_run")
     parser.add_argument(
@@ -336,13 +375,29 @@ def main(argv=None):
              "aucune inférence")
     parser.add_argument("--out", default=DEFAULT_OUT)
     args = parser.parse_args(argv)
+    # Destination réservée AVANT chargement du panel et
+    # tout appel factice (Ylan 6432550894) : existante ou
+    # protégée = zéro appel. backend/panel_loader/runner
+    # injectables pour le témoin zéro appel ; défauts =
+    # parcours factice épinglé, aucun mode réel.
+    panel_loader = panel_loader or load_while_panel
+    runner = runner or run_dry_run
+    reservation = reserve_output(args.out)
     try:
-        records, anchor = load_while_panel()
-        report = run_dry_run(records, anchor)
-        write_report(report, args.out)
+        handle = reservation.__enter__()
+    except (ValueError, FileExistsError) as exc:
+        raise SystemExit(
+            "lot WHILE à blanc refusé avant tout appel "
+            "(fail-closed): %s" % exc)
+    try:
+        records, anchor = panel_loader()
+        report = runner(records, anchor, backend=backend)
+        _dump_report(report, handle)
     except (ValueError, FileExistsError) as exc:
         raise SystemExit("lot WHILE à blanc refusé "
                          "(fail-closed): %s" % exc)
+    finally:
+        reservation.__exit__(None, None, None)
     print(json.dumps(
         {"mode": report["mode"], "fake_backend": True,
          "generation_performed": False,
