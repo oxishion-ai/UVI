@@ -27,7 +27,15 @@ et le générateur v11) :
 Références vérifiées interpréteur + VM, nom/signature
 imposés, deux appels affichés discriminants, contrôles
 `parameter_controls` par paramètre (base hors exemples,
-variation discriminante, fail-closed).
+variation discriminante, fail-closed). Isolation de la
+borne (Ylan 6431676191) : chaque cas atteint l'égalité
+exacte sur les appels affichés et la base sémantique ;
+le mutant strict/inclusif (`>=`→`>`, `<`→`<=`) est
+rejeté 12/12, références conservées.
+
+Séquencement corrigé : ce lot apparié est le seul futur
+essai réel ; les 4 cas indépendants de Ylan servent de
+témoins, sans lancer de modèle. Aucun doublon.
 
 ## Conditions appariées
 
@@ -57,7 +65,16 @@ dans le corps, accumulateur modifié, variable de retour,
 classe de premier écart (`condition_wrong`,
 `condition_var_not_updated`, `accumulator_wrong`,
 `return_wrong`, arrêt d'exécution, trace fausse malgré
-forme correcte, conforme). Diagnostics format/syntaxe/VM
+forme correcte, conforme). Opérandes structurés à
+symétrie contrôlée (`pas <= reste` ≡ `reste >= pas`,
+12/12 équivalents acceptés), progression démontrée
+plutôt que simple écriture (neutre `+0`/`-0` rejeté,
+variable et accumulateur séparément), mauvais opérande
+de seuil et retour avant la boucle rejetés ; indice
+statique séparé d'une cause confirmée, expression de
+retour jamais recopiée. Journal : code VM et code
+tree-walker séparés, position du premier écart de
+sortie. Diagnostics format/syntaxe/VM
 séparés du brut comme sur les lots précédents ; compteurs
 scheduled/attempted/completed/not_sent par bras et famille,
 paires incomplètes explicites, destination réservée avant
@@ -73,7 +90,7 @@ développement, pas de généralisation.
 
 Manifeste hashes seuls :
 `shion_data/data/while_lock_diagnostic_panel_manifest.json`,
-ancre `67bc97fac8a82a41352dc60a836a5771cefbfe85c825dbd8c2992db3be55b541`
+ancre `133b8073a95c7a1f743b13ddeb91135eb7488236dbcacde5e5cb6aae0b3da443`
 figée avant génération.
 
 **Aucune génération avant revue Ylan** de ce plan, du

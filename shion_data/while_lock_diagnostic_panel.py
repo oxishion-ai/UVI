@@ -80,6 +80,8 @@ PROTOCOL = {
         "condition_variables", "condition_var_updated_in_body",
         "accumulator_updated_in_body", "return_variable",
         "first_gap_class", "vm_behavior_class",
+        "vm_error_code", "tree_walker_error_code",
+        "first_output_gap_index",
         "raw_first_syntax_error_id",
         "format_only_recoverable_parse"],
     "first_gap_classes": [
@@ -95,6 +97,13 @@ PROTOCOL = {
                "arrêts = progression non garantie ; trace "
                "fausse malgré forme correcte = calcul/borne. "
                "12 cas de développement, pas de généralisation",
+    "bound_isolation": "chaque cas atteint l'égalité "
+                         "borne sur les appels affichés et "
+                         "la base sémantique ; mutant "
+                         "strict/inclusif rejeté 12/12",
+    "sequencing": "lot apparié Piko seul futur essai réel ; "
+                  "4 cas Ylan témoins indépendants, sans "
+                  "modèle ; aucun doublon",
     "semantic_controls": "parameter_controls Ylan : base hors "
                          "exemples + une variation "
                          "discriminante par paramètre, "
@@ -126,19 +135,19 @@ _CASES = {
         ("CompterColis", [(60, 12), (72, 12), (83, 12)]),
     ],
     "while_threshold_crossing_named": [
-        ("AtteindreJauge", [(4, 29, 6), (9, 29, 6), (2, 41, 6)]),
-        ("AtteindreNiveau", [(7, 38, 5), (13, 38, 5), (3, 52, 5)]),
-        ("AtteindreSeuil", [(11, 47, 8), (20, 47, 8), (5, 63, 8)]),
+        ("AtteindreJauge", [(4, 28, 6), (9, 33, 6), (2, 38, 6)]),
+        ("AtteindreNiveau", [(7, 37, 5), (13, 38, 5), (3, 48, 5)]),
+        ("AtteindreSeuil", [(11, 43, 8), (20, 44, 8), (5, 53, 8)]),
     ],
     "while_growth_steps_named": [
-        ("DoublerSignal", [(3, 50), (5, 50), (13, 49)]),
-        ("DoublerFlux", [(7, 100), (13, 100), (29, 97)]),
-        ("DoublerOnde", [(6, 80), (11, 80), (19, 73)]),
+        ("DoublerSignal", [(3, 48), (5, 40), (13, 52)]),
+        ("DoublerFlux", [(7, 56), (13, 52), (15, 60)]),
+        ("DoublerOnde", [(6, 48), (11, 44), (19, 76)]),
     ],
     "while_remainder_named": [
-        ("RestePaquets", [(38, 9), (44, 9), (59, 9)]),
-        ("ResteLots", [(30, 7), (38, 7), (51, 7)]),
-        ("ResteColis", [(65, 12), (71, 12), (89, 12)]),
+        ("RestePaquets", [(36, 9), (45, 9), (54, 9)]),
+        ("ResteLots", [(28, 7), (35, 7), (42, 7)]),
+        ("ResteColis", [(60, 12), (72, 12), (84, 12)]),
     ],
 }
 
@@ -285,27 +294,63 @@ def condition_schedule(records):
     return schedule
 
 
+# (opérateur, variable condition, variable borne,
+#  accumulateur, retour, progression démontrée)
 _EXPECTED_FORM = {
-    "while_boundary_steps_named": (">=", "reste", "tours", "tours"),
-    "while_threshold_crossing_named": ("<", "total", None, "total"),
-    "while_growth_steps_named": ("<", "valeur", "tours", "tours"),
-    "while_remainder_named": (">=", "reste", None, "reste"),
+    "while_boundary_steps_named":
+        (">=", "reste", "pas", "tours", "tours",
+         "decrease", "pas"),
+    "while_threshold_crossing_named":
+        ("<", "total", "cible", None, "total",
+         "increase", "pas"),
+    "while_growth_steps_named":
+        ("<", "valeur", "cible", "tours", "tours",
+         "double", "2"),
+    "while_remainder_named":
+        (">=", "reste", "pas", None, "reste",
+         "decrease", "pas"),
 }
+_FLIP = {">=": "<=", "<=": ">=", ">": "<", "<": ">",
+         "==": "==", "!=": "!="}
+
+
+def _progression(expr, var, kind, bound):
+    """Écriture != progression : rejette neutre (+0, *1,
+    copie) et sens inverse ; accepte pas/borne ou littéral
+    strictement positif, doublement ou addition de soi."""
+    e = re.sub(r"\s+", "", expr)
+    if kind == "double":
+        if e in (var + "+" + var, var + "*2", "2*" + var):
+            return True
+        m = re.fullmatch(re.escape(var) + r"\*(\d+)", e)
+        return bool(m and int(m.group(1)) > 1)
+    sign = "-" if kind == "decrease" else "+"
+    if e == var + sign + bound:
+        return True
+    m = re.fullmatch(re.escape(var) + re.escape(sign)
+                     + r"(\d+)", e)
+    return bool(m and int(m.group(1)) > 0)
 
 
 def while_diagnostic(record, code):
     """Premier écart statique, séparé du score brut.
 
-    Ne réécrit rien et ne change aucun score : il classe où
-    la forme WHILE diverge (condition, progression,
-    accumulateur, retour) pour lire les échecs VM/trace.
+    Opérandes structurés à symétrie contrôlée
+    (``b <= a`` équivaut à ``a >= b``), progression
+    démontrée plutôt que simple écriture, retour exigé
+    après la boucle. Indice statique seulement, jamais
+    une cause confirmée ; ne réécrit rien, aucun score
+    modifié, expression de retour jamais recopiée.
     """
     out = {"while_in_imposed_def": False,
            "condition_operator": None,
            "condition_variables": [],
            "condition_var_updated_in_body": False,
+           "condition_progression_demonstrated": False,
            "accumulator_updated_in_body": None,
+           "accumulator_progression_demonstrated": None,
            "return_variable": None,
+           "return_after_loop": False,
            "first_gap_class": "not_parsed"}
     match = re.search(r"DEF\s+([A-Za-z_]\w*)\s*\(",
                       record["messages"][1]["content"])
@@ -333,38 +378,67 @@ def while_diagnostic(record, code):
     if len(bodies) != 1:
         out["first_gap_class"] = "while_missing_or_misplaced"
         return out
-    whiles = [n for n in bodies[0]
+    body = bodies[0]
+    whiles = [(i, n) for i, n in enumerate(body)
               if type(n).__name__ == "WhileNode"]
-    returns = [n for n in bodies[0]
-               if type(n).__name__ == "AssignNode"
-               and n.var == "_retour"]
-    if returns:
-        out["return_variable"] = returns[-1].expr.strip()
     if len(whiles) != 1:
         out["first_gap_class"] = "while_missing_or_misplaced"
         return out
-    loop = whiles[0]
+    loop_index, loop = whiles[0]
     out["while_in_imposed_def"] = True
+    returns = [(i, n) for i, n in enumerate(body)
+               if type(n).__name__ == "AssignNode"
+               and n.var == "_retour"]
+    post = [n for i, n in returns if i > loop_index]
+    out["return_after_loop"] = bool(post)
+    if post and re.fullmatch(r"[A-Za-z_]\w*",
+                             post[-1].expr.strip()):
+        out["return_variable"] = post[-1].expr.strip()
     cond = loop.condition.strip()
-    op = re.search(r"(>=|<=|==|!=|>|<)", cond)
-    out["condition_operator"] = op.group(1) if op else None
-    out["condition_variables"] = sorted(set(
-        re.findall(r"[A-Za-z_]\w*", cond)))
-    assigned = {n.var for n in loop.body
-                if type(n).__name__ == "AssignNode"}
-    exp_op, cond_var, accumulator, ret = _EXPECTED_FORM[
-        record["category"]]
+    cm = re.fullmatch(
+        r"([A-Za-z_]\w*)\s*(>=|<=|==|!=|>|<)\s*"
+        r"([A-Za-z_]\w*)", cond)
+    exp_op, cond_var, bound, accumulator, ret, kind, step = \
+        _EXPECTED_FORM[record["category"]]
+    condition_ok = False
+    if cm:
+        left, op, right = cm.groups()
+        out["condition_operator"] = op
+        out["condition_variables"] = sorted({left, right})
+        condition_ok = (
+            (left, op, right) == (cond_var, exp_op, bound)
+            or (left, op, right)
+            == (bound, _FLIP[exp_op], cond_var))
+    else:
+        op = re.search(r"(>=|<=|==|!=|>|<)", cond)
+        out["condition_operator"] = op.group(1) if op else None
+        out["condition_variables"] = sorted(set(
+            re.findall(r"[A-Za-z_]\w*", cond)))
+    assigns = [n for n in loop.body
+               if type(n).__name__ == "AssignNode"]
+    assigned = {n.var for n in assigns}
     out["condition_var_updated_in_body"] = cond_var in assigned
+    out["condition_progression_demonstrated"] = any(
+        n.var == cond_var
+        and _progression(n.expr, cond_var, kind, step)
+        for n in assigns)
     if accumulator:
-        out["accumulator_updated_in_body"] = accumulator in assigned
-    if out["condition_operator"] != exp_op \
-            or cond_var not in out["condition_variables"]:
+        out["accumulator_updated_in_body"] = \
+            accumulator in assigned
+        out["accumulator_progression_demonstrated"] = any(
+            n.var == accumulator
+            and _progression(n.expr, accumulator,
+                             "increase", "1")
+            for n in assigns)
+    if not condition_ok:
         out["first_gap_class"] = "condition_wrong"
-    elif not out["condition_var_updated_in_body"]:
+    elif not out["condition_progression_demonstrated"]:
         out["first_gap_class"] = "condition_var_not_updated"
-    elif accumulator and not out["accumulator_updated_in_body"]:
+    elif accumulator and not \
+            out["accumulator_progression_demonstrated"]:
         out["first_gap_class"] = "accumulator_wrong"
-    elif out["return_variable"] != ret:
+    elif not out["return_after_loop"] \
+            or out["return_variable"] != ret:
         out["first_gap_class"] = "return_wrong"
     else:
         out["first_gap_class"] = "form_ok"

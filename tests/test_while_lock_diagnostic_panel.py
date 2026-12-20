@@ -138,3 +138,68 @@ def test_references_compliant_and_first_gap_negatives():
     assert while_diagnostic(
         boundary, "pas du code")["first_gap_class"] == \
         "not_parsed"
+
+
+_COND = {
+    "while_boundary_steps_named":
+        ("reste >= pas", "reste > pas", "pas <= reste"),
+    "while_threshold_crossing_named":
+        ("total < cible", "total <= cible", "cible > total"),
+    "while_growth_steps_named":
+        ("valeur < cible", "valeur <= cible", "cible > valeur"),
+    "while_remainder_named":
+        ("reste >= pas", "reste > pas", "pas <= reste"),
+}
+
+
+def test_bound_mutants_rejected_inverted_operands_ok():
+    from shion_data.qwen_micro_comparison_evaluator import score
+    records, _ = _panel()
+    for record in records:
+        code = _code(record)
+        good, mutant, inverted = _COND[record["category"]]
+        assert good in code
+        bad = code.replace(good, mutant)
+        assert not score(record, "```uvi\n" + bad + "```")[
+            "full_compliance"], record["id"]
+        assert while_diagnostic(record, bad)[
+            "first_gap_class"] == "condition_wrong"
+        inv = code.replace(good, inverted)
+        assert score(record, "```uvi\n" + inv + "```")[
+            "full_compliance"], record["id"]
+        assert while_diagnostic(record, inv)[
+            "first_gap_class"] == "form_ok", record["id"]
+
+
+def test_no_false_form_ok():
+    records, _ = _panel()
+    by_cat = {}
+    for record in records:
+        by_cat.setdefault(record["category"], record)
+    # mauvais opérande de seuil
+    rec = by_cat["while_threshold_crossing_named"]
+    code = _code(rec).replace("total < cible", "total < pas")
+    assert while_diagnostic(rec, code)[
+        "first_gap_class"] == "condition_wrong"
+    # mise à jour neutre de la variable de condition
+    rec = by_cat["while_boundary_steps_named"]
+    code = _code(rec).replace(
+        "reste = reste - pas", "reste = reste - 0")
+    diag = while_diagnostic(rec, code)
+    assert diag["condition_var_updated_in_body"]
+    assert not diag["condition_progression_demonstrated"]
+    assert diag["first_gap_class"] == "condition_var_not_updated"
+    # accumulateur neutre, séparément
+    code = _code(rec).replace(
+        "tours = tours + 1", "tours = tours + 0")
+    diag = while_diagnostic(rec, code)
+    assert diag["accumulator_updated_in_body"]
+    assert not diag["accumulator_progression_demonstrated"]
+    assert diag["first_gap_class"] == "accumulator_wrong"
+    # retour avant la boucle seulement
+    code = _code(rec).replace("    _retour = tours\n", "")
+    code = code.replace("    tours = 0\n",
+                        "    tours = 0\n    _retour = tours\n")
+    diag = while_diagnostic(rec, code)
+    assert not diag["return_after_loop"]
+    assert diag["first_gap_class"] == "return_wrong"
