@@ -1,4 +1,5 @@
-"""Passage réel simulé WHILE (Ylan 6432595148, 6433033131).
+"""Passage réel simulé WHILE (Ylan 6432595148, 6433033131,
+6433141594).
 
 Rejeu 90a1d9d 81/81 à blanc ; mode réel absent donc non
 validé. Témoins simulés uniquement (backend injecté,
@@ -6,18 +7,25 @@ aucun modèle, aucune génération) : arrêt partiel avec
 tentatives, réponses mesurées, échecs techniques,
 non-envoyés et paires complètes décomptés séparément ;
 réservation avant activation ; motifs d'arrêt reconnus
-seulement, motif brut jamais journalisé.
+seulement, motif brut jamais journalisé ; publication
+atomique des instantanés (interruption pendant la
+publication, SIGKILL réel inclus, laisse le précédent
+instantané intact).
 """
 import contextlib
 import json
+import os
+import signal
+import subprocess
+import sys
 
 import pytest
 
 from shion_data.while_lock_diagnostic_dry_run import (
     load_while_panel)
 from shion_data.while_lock_diagnostic_real import (
-    BUDGET, expected_while_provenance, main,
-    run_while_real, scorer_identity)
+    BUDGET, _dump_report, expected_while_provenance, main,
+    reserve_output, run_while_real, scorer_identity)
 
 
 def _fake_provenance():
@@ -395,3 +403,118 @@ def test_cli_partial_report_durable_on_interruption(tmp_path):
     assert report["journal"][2]["attempt"] == 1
     assert all(j["status"] == "not_sent_partial_snapshot"
                for j in report["journal"][3:])
+
+
+def test_atomic_publication_successive_partial_then_final(tmp_path):
+    # Ylan 6433141594 : publications successives nominales
+    # (partiel puis final) sur la destination réservée,
+    # aucun temporaire résiduel, réservation exclusive
+    # toujours refusée sur le même chemin (destination
+    # existante) même après remplacement atomique.
+    out = tmp_path / "report.json"
+    with reserve_output(str(out)) as destination:
+        assert destination == str(out)
+        _dump_report({"partial": True, "snapshot": 1},
+                     destination)
+        assert json.loads(out.read_text(
+            encoding="utf-8")) == {
+                "partial": True, "snapshot": 1}
+        with pytest.raises(FileExistsError):
+            with reserve_output(str(out)):
+                pass
+        _dump_report({"partial": False, "snapshot": 2},
+                     destination)
+    assert json.loads(out.read_text(encoding="utf-8")) == {
+        "partial": False, "snapshot": 2}
+    assert sorted(p.name for p in tmp_path.iterdir()) == [
+        "report.json"]
+
+
+def test_atomic_publication_failure_keeps_previous_snapshot(
+        tmp_path, monkeypatch):
+    # Interruption simulée pendant la publication du 2e
+    # instantané : écriture partielle du temporaire puis
+    # échec. Le 1er instantané reste lisible et intact
+    # (octets identiques) à la destination, le temporaire
+    # est nettoyé, et une publication ultérieure réussit.
+    out = tmp_path / "report.json"
+    with reserve_output(str(out)) as destination:
+        _dump_report({"partial": True, "snapshot": 1},
+                     destination)
+        published = out.read_bytes()
+
+        def failing_dump(obj, handle, **kwargs):
+            handle.write('{"partial": false, "snapshot": 2')
+            handle.flush()
+            raise OSError("interruption simulée en "
+                          "publication")
+
+        monkeypatch.setattr(
+            "shion_data.while_lock_diagnostic_real"
+            ".json.dump", failing_dump)
+        with pytest.raises(OSError):
+            _dump_report({"partial": False, "snapshot": 2},
+                         destination)
+        monkeypatch.undo()
+        assert out.read_bytes() == published
+        assert json.loads(out.read_text(
+            encoding="utf-8")) == {
+                "partial": True, "snapshot": 1}
+        assert sorted(p.name for p in tmp_path.iterdir()) \
+            == ["report.json"]
+        _dump_report({"partial": False, "snapshot": 2},
+                     destination)
+    assert json.loads(out.read_text(encoding="utf-8")) == {
+        "partial": False, "snapshot": 2}
+    assert sorted(p.name for p in tmp_path.iterdir()) == [
+        "report.json"]
+
+
+def test_atomic_publication_sigkill_keeps_previous_snapshot(
+        tmp_path):
+    # Témoin processus réel (Ylan 6433141594) : SIGKILL
+    # pendant l'écriture du temporaire de la 2e
+    # publication (déclenché déterministiquement dans
+    # json.dump, après écriture partielle du temporaire).
+    # Le 1er instantané reste intact et lisible à la
+    # destination ; l'orphelin éventuel est distinct de la
+    # destination et jamais relu ; pas de relance sur le
+    # même chemin (réservation toujours refusée).
+    out = tmp_path / "report.json"
+    repo = os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__)))
+    child = (
+        "import json, os, signal, sys\n"
+        "from shion_data.while_lock_diagnostic_real "
+        "import reserve_output, _dump_report\n"
+        "out = sys.argv[1]\n"
+        "with reserve_output(out) as destination:\n"
+        "    _dump_report({'partial': True, 'snapshot': 1},"
+        " destination)\n"
+        "    def dying(obj, handle, **kwargs):\n"
+        "        handle.write('{\"partial\": false, "
+        "\"snapshot\": 2')\n"
+        "        handle.flush()\n"
+        "        os.kill(os.getpid(), signal.SIGKILL)\n"
+        "    json.dump = dying\n"
+        "    _dump_report({'partial': False, "
+        "'snapshot': 2}, destination)\n")
+    env = dict(os.environ, PYTHONPATH=repo)
+    proc = subprocess.run(
+        [sys.executable, "-c", child, str(out)],
+        cwd=repo, env=env, capture_output=True, text=True,
+        timeout=60)
+    assert proc.returncode == -signal.SIGKILL, proc.stderr
+    assert json.loads(out.read_text(encoding="utf-8")) == {
+        "partial": True, "snapshot": 1}
+    leftovers = [p.name for p in tmp_path.iterdir()
+                 if p.name != "report.json"]
+    # Orphelin après SIGKILL acceptable seulement s'il est
+    # distinct de la destination (temporaire voisin), et
+    # la destination ne contient jamais son contenu partiel.
+    assert all(name.startswith(".report.json.")
+               and name.endswith(".tmp")
+               for name in leftovers)
+    with pytest.raises(FileExistsError):
+        with reserve_output(str(out)):
+            pass

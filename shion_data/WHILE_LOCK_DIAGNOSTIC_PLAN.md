@@ -159,14 +159,37 @@ dépassement en vol (plafonds 180 s puis 100 s, réponse à
 pendant la 3e requête (partiel : 2 mesurées, 1 en cours,
 21 non-envoyées).
 
+Publication atomique du rapport (Ylan 6433141594, rejeu
+`ea42bc9` 91/91, validations avant démarrage et réponse
+hors délai confirmées), traitée sans génération : un
+SIGKILL pendant la deuxième sauvegarde (après
+`truncate()`, réécriture en place) effaçait le précédent
+instantané pourtant fsync. Chaque instantané partiel et
+le rapport final sont désormais écrits dans un
+temporaire voisin exclusif (même répertoire), flush +
+fsync, `os.replace` atomique sur la destination
+réservée, fsync du répertoire ; échec ou SIGKILL pendant
+l'écriture du temporaire = dernier instantané publié
+intact à la destination (temporaire nettoyé en échec
+ordinaire, orphelin distinct et jamais relu après
+SIGKILL, pas de relance depuis un fichier partiel).
+Réservation exclusive avant chargement du panel et
+activation du backend inchangée (destination
+existante/protégée = zéro activation/appel). Témoins :
+publications successives partiel puis final, échec
+simulé pendant la 2e publication (1er instantané intact
+octet pour octet), SIGKILL réel d'un processus pendant
+la 2e publication (1er instantané intact et lisible).
+
 Manifeste hashes seuls :
 `shion_data/data/while_lock_diagnostic_panel_manifest.json`,
-ancre `11c4a424f2aa7a41616c43ca2033e9fe17364cd658bcd99914a03c038741b213`
+ancre `09becfd12ec962fb9fdd2e3646293446159fccbeeb89e7312d069b0be0453493`
 figée avant génération (seul `protocol_sha256` a changé
-pour ces deux points, cas et calendrier identiques).
+pour la publication atomique, cas et calendrier
+identiques).
 
 **Aucune génération avant revue Ylan** de ce plan, du
 scorer diagnostic, du lanceur à blanc, du passage réel
-simulé et des deux points 6433033131. Aucun
-entraînement, banc figé fermé, rien fusionné, Shion
-désactivé.
+simulé, des deux points 6433033131 et de la publication
+atomique 6433141594. Aucun entraînement, banc figé
+fermé, rien fusionné, Shion désactivé.

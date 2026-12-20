@@ -59,6 +59,26 @@ partiel durable écrit dans la réservation avant chaque
 appel (entrée ``in_flight``) puis après chaque entrée,
 récupérable si le processus est interrompu — un timeout
 externe seul ne laisse plus la réservation vide.
+
+Ylan 6433141594 (21 déc. 2026, 00:24 Paris) : rejeu
+``ea42bc9`` 91/91, validations avant démarrage et réponse
+hors délai confirmées ; reste la publication du rapport :
+un SIGKILL pendant la deuxième sauvegarde (après
+``truncate()``, réécriture en place) effaçait le
+précédent instantané pourtant fsync, rapport final
+0 octet. Publication atomique ici, sans génération :
+chaque instantané partiel et le rapport final sont
+écrits dans un temporaire voisin exclusif (même
+répertoire), flush + fsync, ``os.replace`` atomique sur
+la destination réservée, fsync du répertoire ; un
+échec ou un SIGKILL pendant l'écriture du temporaire
+laisse le dernier instantané publié intact à la
+destination (temporaire nettoyé en échec ordinaire,
+orphelin distinct et jamais relu après SIGKILL — pas
+de relance depuis un fichier partiel). La réservation
+exclusive de la destination avant chargement du
+panel/activation du backend est inchangée : destination
+existante ou protégée = refus, zéro activation/appel.
 """
 from __future__ import annotations
 
@@ -69,6 +89,7 @@ import hashlib
 import json
 import os
 import re
+import tempfile
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -669,45 +690,91 @@ def _check_output_destination(out):
     return basename
 
 
+def _fsync_directory(directory):
+    fd = os.open(directory, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 @contextmanager
 def reserve_output(out=DEFAULT_OUT):
     """Réserve une destination neuve avant toute activation.
 
     Même garde que le témoin à blanc (Ylan 6432550894) et
-    le lanceur triplet : fichier créé en exclusif (``x``),
-    descripteur gardé ouvert pendant le parcours ; sortie
-    existante ou protégée = refus avant chargement du
-    panel, ouverture du backend et tout appel, zéro
-    appel. Si le parcours échoue ensuite, la réservation
-    vide reste : autre destination ensuite, pas de
-    relance silencieuse."""
+    le lanceur triplet : destination créée en exclusif
+    (``x``) et fsync (fichier + répertoire) avant tout
+    chargement du panel, ouverture du backend et appel ;
+    sortie existante ou protégée = refus, zéro
+    activation/appel. La destination réservée existe en
+    permanence ensuite (jamais supprimée, seulement
+    remplacée atomiquement par ``_dump_report``), donc
+    une seconde réservation du même chemin est toujours
+    refusée. Si le parcours échoue ensuite, la
+    réservation (vide ou dernier instantané publié)
+    reste : autre destination ensuite, pas de relance
+    silencieuse, jamais de reprise depuis un temporaire
+    partiel orphelin."""
     _check_output_destination(out)
     directory = os.path.dirname(os.path.abspath(out))
     os.makedirs(directory, exist_ok=True)
     handle = open(out, "x", encoding="utf-8")
     try:
-        yield handle
+        handle.flush()
+        os.fsync(handle.fileno())
     finally:
         handle.close()
+    _fsync_directory(directory)
+    yield out
 
 
-def _dump_report(report, handle):
-    # Réécriture en place dans la réservation : chaque
-    # instantané partiel remplace le précédent, le rapport
-    # final remplace le dernier partiel ; fsync à chaque
-    # écriture pour survivre à une interruption.
-    handle.seek(0)
-    handle.truncate()
-    json.dump(report, handle, ensure_ascii=False, indent=2)
-    handle.write("\n")
-    handle.flush()
-    os.fsync(handle.fileno())
+def _dump_report(report, destination):
+    # Publication atomique (Ylan 6433141594) : jamais de
+    # réécriture en place (un SIGKILL après truncate()
+    # effaçait l'instantané précédent pourtant fsync).
+    # Chaque instantané partiel et le rapport final sont
+    # écrits dans un temporaire voisin exclusif (même
+    # répertoire que la destination réservée), flush +
+    # fsync, puis os.replace atomique sur la destination
+    # et fsync du répertoire. Un échec ou un SIGKILL
+    # pendant l'écriture du temporaire laisse le dernier
+    # instantané publié intact à la destination ; le
+    # temporaire est nettoyé en échec ordinaire, et un
+    # orphelin après SIGKILL est distinct de la
+    # destination et n'est jamais relu comme rapport.
+    _check_output_destination(destination)
+    directory = os.path.dirname(
+        os.path.abspath(destination))
+    basename = os.path.basename(
+        os.path.abspath(destination))
+    handle = tempfile.NamedTemporaryFile(
+        mode="w", encoding="utf-8", dir=directory,
+        prefix=".%s." % basename, suffix=".tmp",
+        delete=False)
+    temporary = handle.name
+    try:
+        with handle:
+            json.dump(report, handle, ensure_ascii=False,
+                      indent=2)
+            handle.write("\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, destination)
+        temporary = None
+        _fsync_directory(directory)
+    finally:
+        if temporary is not None:
+            try:
+                os.unlink(temporary)
+            except FileNotFoundError:
+                pass
 
 
 def write_report(report, out=DEFAULT_OUT):
     """Écriture exclusive, sorties protégées refusées."""
-    with reserve_output(out) as handle:
-        _dump_report(report, handle)
+    with reserve_output(out) as destination:
+        _dump_report(report, destination)
     return out
 
 
@@ -765,7 +832,7 @@ def main(argv=None, *, backend_factory=None,
     runner = runner or run_while_real
     reservation = reserve_output(args.out)
     try:
-        handle = reservation.__enter__()
+        destination = reservation.__enter__()
     except (ValueError, FileExistsError) as exc:
         raise SystemExit(
             "lot WHILE réel refusé avant tout appel "
@@ -786,12 +853,14 @@ def main(argv=None, *, backend_factory=None,
                 port=args.port) as backend:
             runner_kwargs = {}
             if _accepts_kwarg(runner, "progress_callback"):
-                # Rapport partiel durable dans la
-                # réservation, avant chaque appel et après
-                # chaque entrée ; le final le remplace.
+                # Rapport partiel durable publié
+                # atomiquement sur la destination
+                # réservée (Ylan 6433141594), avant chaque
+                # appel et après chaque entrée ; le final
+                # le remplace de la même façon.
                 runner_kwargs["progress_callback"] = (
                     lambda partial: _dump_report(
-                        partial, handle))
+                        partial, destination))
             report = runner(
                 records, anchor, backend,
                 provenance=backend.provenance,
@@ -804,7 +873,7 @@ def main(argv=None, *, backend_factory=None,
                 "fake_backend incohérent avec le chemin "
                 "(injecté = factice), écriture refusée "
                 "(fail-closed)")
-        _dump_report(report, handle)
+        _dump_report(report, destination)
     finally:
         reservation.__exit__(None, None, None)
     print(json.dumps(

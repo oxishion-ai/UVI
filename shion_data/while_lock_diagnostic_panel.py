@@ -208,13 +208,31 @@ PROTOCOL = {
                             "chaque entrée, récupérable "
                             "si le processus est "
                             "interrompu",
+    "atomic_publication": "publication atomique des "
+                          "instantanés partiels et du "
+                          "rapport final (Ylan "
+                          "6433141594, rejeu ea42bc9 "
+                          "91/91) : temporaire voisin "
+                          "exclusif, flush/fsync, "
+                          "os.replace atomique sur la "
+                          "destination réservée, fsync "
+                          "du répertoire ; SIGKILL "
+                          "pendant la publication laisse "
+                          "le précédent instantané "
+                          "intact (plus de réécriture en "
+                          "place après truncate), "
+                          "réservation exclusive avant "
+                          "activation inchangée, pas de "
+                          "relance depuis un temporaire "
+                          "partiel orphelin jamais relu",
     "gate": "aucune génération avant revue Ylan du plan, du "
             "scorer diagnostic, du témoin à blanc du "
             "lanceur (journal par sonde), du passage "
             "réel simulé (arrêt partiel, compteurs "
-            "séparés, motifs assainis) et des deux points "
+            "séparés, motifs assainis), des deux points "
             "6433033131 (validation avant backend, budget "
-            "en vol + rapport partiel durable)",
+            "en vol + rapport partiel durable) et de la "
+            "publication atomique 6433141594",
 }
 
 # (nom, appels affichés, base hors exemples)
