@@ -83,3 +83,31 @@ Lecture : composants isolés réussis et combiné échoué sur
 le même calcul/arité = indice de composition ; composant
 isolé échoué = composant à travailler. Pas de
 généralisation à partir de 12 cas.
+
+## Parcours à blanc de bout en bout (Ylan 6426847982)
+
+Rejeu Ylan `9568c58` : 36/36 tests ciblés, préservation des
+parties fournies validée ; suite = prouver le parcours à
+blanc triplet de bout en bout séparément, avant toute
+génération. Module distinct
+`shion_data/triplet_diagnostic_dry_run.py` (aucun mode réel) :
+il transporte le calendrier apparié du manifeste (12 cas,
+24 requêtes, ordre exact, rappel/sans rappel alterné) vers
+un backend factice uniquement, score chaque réponse factice
+avec `score_triplet` et produit lignes, journal et agrégats
+famille x condition sans contenu brut (empreintes des
+prompts transmis, raison d'arrêt/jetons factices, classe
+d'erreur parseur assainie, extraction seule séparée).
+`fake_backend=true`, `generation_performed=false`,
+`model_score=false` : les scores émis sont ceux des
+réponses factices injectées, pas un score modèle. Preuves
+à blanc : références injectées conformes 24/24, réponse
+vide factice 0/24, réécriture d'une assignation fournie sur
+`retour_only` rejetée de bout en bout
+(`provided_parts_rewritten`, composant et conformité faux),
+calendrier incohérent refusé avant tout appel, écriture
+exclusive et sorties protégées refusées. Ancre manifeste
+inchangée :
+`5d6e48d2ee00085742529104ea6e420d77cdd490d2efd748199ae2093076fc4d`.
+Aucune inférence ni entraînement avant revue Ylan de ce
+parcours ; figé fermé, Shion désactivé.

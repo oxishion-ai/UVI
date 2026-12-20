@@ -88,3 +88,38 @@ uniquement. Aucun lancement réel ni entraînement avant
 nouveau feu vert Ylan ; figé fermé, Shion désactivé. Ancre
 manifeste inchangée par ce lot :
 `a1265e7fc1d5b34b03719e64fb394d6051bd113ab56fcefb325c1fa11a16911a`.
+
+## Point d'entrée réel distinct (Ylan 6426847982, pas de génération)
+
+Rejeu Ylan `9568c58` : 36/36 tests ciblés, feu vert
+technique pour le lanceur factice boucles et le contrôle de
+préservation triplet ; ce n'est ni un feu vert à la
+génération ni un score modèle. Suite préparée ici, testée
+à blanc uniquement : module distinct
+`shion_data/loop_failure_diagnostic_real.py` transportant le
+même calendrier apparié du manifeste (12 requêtes, ordre
+exact, rappel/sans rappel alterné) vers le 7B externe via un
+transport llama-server CPU local distinct (il rend aussi
+raison d'arrêt et jetons de complétion, que le transport du
+panel 24 ne journalise pas). Identités et budget épinglés
+identiques au comparatif : artefact GGUF
+Qwen2.5-Coder-7B-Instruct Q4_K_M (SHA/taille épinglés),
+llama.cpp b13525/a902b6a89, 1 slot, contexte 2048, no
+warmup, GPU désactivé, 127.0.0.1 seul, décodage greedy
+plafond 192 tokens, seed 1234, timeout par cas 180 s,
+limite murale 90 minutes vérifiée avant chaque requête,
+12 générations, aucune reprise ni réparation, checkout
+complet propre exigé, provenance exacte vérifiée avant toute
+requête. Diagnostics et journal sans contenu brut :
+empreintes des prompts transmis, raison d'arrêt, jetons,
+classe d'erreur parseur assainie (jamais le message),
+extraction seule en diagnostic séparé, lignes de score et
+agrégats appariés famille x condition, rapport scellé par
+empreinte. Écriture exclusive, sorties protégées refusées.
+CLI : `--preflight-qwen` (sans génération ni serveur) et
+`--run-qwen-loop`, chacun exigeant sa confirmation
+explicite ; sans confirmation, refus avant tout chargement.
+Aucune génération n'a été lancée par cette préparation,
+aucun score modèle produit ; mesure seulement après revue
+Ylan de ce point d'entrée. Ancre manifeste inchangée :
+`a1265e7fc1d5b34b03719e64fb394d6051bd113ab56fcefb325c1fa11a16911a`.
