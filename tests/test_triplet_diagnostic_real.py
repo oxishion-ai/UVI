@@ -103,7 +103,10 @@ def test_fake_injected_backend_24_schedule_no_raw():
     assert agg["paired_reminder_effect"][
         "full_compliance"] == {
             "gained_with_reminder": 0,
-            "lost_with_reminder": 0, "n_cases": 12}
+            "lost_with_reminder": 0, "n_cases": 12,
+            "n_complete_pairs": 12,
+            "n_incomplete_pairs": 0,
+            "incomplete_case_ids": []}
     blob = json.dumps(report, ensure_ascii=False)
     for record in records:
         assert record["messages"][1]["content"] not in blob
@@ -279,3 +282,37 @@ def test_output_reserved_before_backend_zero_call_witness(
     assert calls == {"loader": 1, "factory": 1, "runner": 1}
     assert json.loads(out.read_text(encoding="utf-8"))[
         "generations"] == 24
+
+
+def test_deadline_witness_counters_and_incomplete_pairs():
+    # Ylan 6430578074 : 1 appel réel au backend factice,
+    # 23 jamais envoyés, mais 24 déclarés tentés.
+    records, anchor = load_triplet_panel()
+    sent = []
+    ticks = iter([0.0, 0.0] + [10000.0] * 40)
+    report = run_triplet_real(
+        records, anchor, _reference_backend(records, sent),
+        provenance=expected_triplet_provenance(8123),
+        monotonic=lambda: next(ticks))
+    assert len(sent) == 1
+    assert report["scheduled_generations"] == 24
+    assert report["generations"] == 1
+    assert report["generations_attempted"] == 1
+    assert report["generations_completed"] == 1
+    assert report["generations_not_sent"] == 23
+    assert report["generations_infra_failure"] == 0
+    journal = report["journal"]
+    assert journal[0]["sent"] is True
+    assert journal[0]["attempt"] == 1
+    assert journal[0]["status"] == "completed"
+    assert all(j["sent"] is False and j["attempt"] == 0
+               and j["status"] == "not_sent_wall_clock"
+               for j in journal[1:])
+    paired = report["aggregate"]["paired_reminder_effect"][
+        "full_compliance"]
+    assert paired["n_complete_pairs"] == 0
+    assert paired["n_incomplete_pairs"] == 12
+    assert paired["n_cases"] == 0
+    assert paired["gained_with_reminder"] == 0
+    assert paired["lost_with_reminder"] == 0
+    assert len(paired["incomplete_case_ids"]) == 12

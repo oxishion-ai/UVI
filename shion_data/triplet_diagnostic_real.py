@@ -125,24 +125,37 @@ def _aggregate(rows):
         out["n"] = len(subset)
         return out
 
+    # Paires complètes seulement : les deux bras envoyés
+    # et terminés. Une paire incomplète (échéance, panne)
+    # n'entre ni dans gagné/perdu ni dans n_cases.
+    by_case_rows = {}
+    for row in rows:
+        by_case_rows.setdefault(row["id"], {})[
+            row["condition"]] = row
+    complete = {cid: arms for cid, arms
+                in by_case_rows.items()
+                if set(arms) == {"no_reminder",
+                                 "syntax_reminder"}
+                and all(a.get("sent") and a.get("completed")
+                        for a in arms.values())}
+    incomplete = sorted(set(by_case_rows) - set(complete))
     paired = {}
     for key in ("parse", "component_diagnostic",
                 "full_compliance"):
         gained = lost = 0
-        by_case = {}
-        for row in rows:
-            by_case.setdefault(row["id"], {})[
-                row["condition"]] = row[key]
-        for arms in by_case.values():
-            if arms.get("syntax_reminder") \
-                    and not arms.get("no_reminder"):
+        for arms in complete.values():
+            if arms["syntax_reminder"][key] \
+                    and not arms["no_reminder"][key]:
                 gained += 1
-            elif arms.get("no_reminder") \
-                    and not arms.get("syntax_reminder"):
+            elif arms["no_reminder"][key] \
+                    and not arms["syntax_reminder"][key]:
                 lost += 1
         paired[key] = {"gained_with_reminder": gained,
                        "lost_with_reminder": lost,
-                       "n_cases": len(by_case)}
+                       "n_cases": len(complete),
+                       "n_complete_pairs": len(complete),
+                       "n_incomplete_pairs": len(incomplete),
+                       "incomplete_case_ids": incomplete}
     return {
         "total": core(rows),
         "by_condition": {
@@ -218,12 +231,17 @@ def run_triplet_real(records, anchor, backend, *,
                 "lot triplet réel: prompt transmis != "
                 "calendrier (fail-closed)")
         infra = False
+        sent = completed = False
         text, stop_reason, tokens = "", "infra_failure", 0
         if monotonic() - started \
                 >= BUDGET["wall_clock_max_seconds"]:
+            # Jamais envoyée : pas une tentative, pas une
+            # panne backend. Compteurs distincts (Ylan
+            # 6430578074).
             infra = True
             stop_reason = "wall_clock_budget_exceeded"
         else:
+            sent = True
             try:
                 reply = backend(request, dict(settings))
                 if not isinstance(reply, dict) \
@@ -241,6 +259,7 @@ def run_triplet_real(records, anchor, backend, *,
                 text = reply["text"]
                 stop_reason = reply["stop_reason"]
                 tokens = reply["tokens"]
+                completed = True
             except Exception:
                 infra = True
                 text, stop_reason, tokens = \
@@ -250,6 +269,8 @@ def run_triplet_real(records, anchor, backend, *,
         if infra:
             for key in _ROW_KEYS:
                 row[key] = key == "infra_failure"
+        row["sent"] = sent
+        row["completed"] = completed
         row["condition"] = entry["condition"]
         row["position_in_case"] = entry["position_in_case"]
         rows.append(row)
@@ -259,8 +280,12 @@ def run_triplet_real(records, anchor, backend, *,
             "category": entry["category"],
             "condition": entry["condition"],
             "position_in_case": entry["position_in_case"],
-            "attempt": 1,
-            "status": "infra_failure" if infra else "completed",
+            "attempt": 1 if sent else 0,
+            "sent": sent,
+            "completed": completed,
+            "status": ("not_sent_wall_clock" if not sent
+                       else "infra_failure" if infra
+                       else "completed"),
             "prompt_sha256": sent_sha,
             "messages_sha256": _canonical_sha256(
                 request["messages"]),
@@ -280,7 +305,19 @@ def run_triplet_real(records, anchor, backend, *,
         "settings": settings,
         "settings_sha256": settings_sha,
         "budget": dict(BUDGET),
-        "generations": len(rows),
+        # Compteurs distincts : planifiées != tentées.
+        # "generations" = réellement envoyées au backend.
+        "scheduled_generations": len(schedule),
+        "generations": sum(1 for j in journal if j["sent"]),
+        "generations_attempted":
+            sum(1 for j in journal if j["sent"]),
+        "generations_completed":
+            sum(1 for j in journal if j["completed"]),
+        "generations_not_sent":
+            sum(1 for j in journal if not j["sent"]),
+        "generations_infra_failure":
+            sum(1 for j in journal
+                if j["sent"] and not j["completed"]),
         "wall_clock_seconds": round(monotonic() - started, 3),
         "rows": rows,
         "aggregate": _aggregate(rows),
