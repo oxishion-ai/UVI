@@ -136,3 +136,39 @@ restent à décider séparément, non tranchés ici : l'ordre
 des arguments et l'acceptation d'un appel supplémentaire
 sans affichage. Aucune génération ni entraînement ;
 banc figé fermé, Shion désactivé.
+
+## Révision après la contre-vérification Astra (20 décembre)
+
+Ce paragraphe remplace les passages historiques sur l’ordre des appels et le
+manifeste. Les deux appels doivent avoir les arguments prescrits dans
+l’ordre, chaque appel est suivi de l’affichage de `aire` ; aucune action
+de niveau supérieur en plus de ces deux paires. Le correcteur utilise des
+arguments attendus structurés et ancrés au manifeste, sans lire le script
+de référence pour les retrouver. Des arguments absents ou invalides
+ne peuvent pas satisfaire `call_form`.
+
+- Dans le trou assignation, seules des affectations locales utiles au
+  résultat sont admises : aucune écriture de paramètre ni de `_retour`.
+- Dans le trou retour, seule l’unique copie directe du résultat intermédiaire
+  fourni est admise. Une réaffectation suivie d’une compensation est refusée.
+- Dans le combiné, le retour unique et final lit directement l’intermédiaire
+  calculé. Le correcteur vérifie que les affectations locales participent à
+  cette chaîne, sans prétendre prouver une équivalence algébrique générale.
+- Le verdict `component_isolated` est indépendant de la fidélité VM
+  et exigé pour la conformité et le diagnostic du composant. Une sortie
+  correcte sans isolation ne compte donc pas comme réussite de la compétence.
+
+Les références passent toujours. Trois variantes par famille concernée
+(écriture de retour dans l’assignation, compensation dans le retour,
+intermédiaire inutilisé) sont maintenant des tests négatifs. Les six cas
+d’inversion des arguments restent rejetés même si la VM donne la bonne
+valeur. Les nouvelles consignes demandent explicitement le retour direct
+de l’intermédiaire ; elles sont refigées avant toute mesure. Aucun exemple du
+comparatif historique 24 n’est utilisé pour générer de nouvelles réponses.
+
+Pour le diagnostic modèle, distinguer avant de comparer : sortie tronquée,
+récupération du bloc (diagnostic de format séparé, jamais une réparation
+silencieuse), première erreur parseur, puis respect de la compétence et
+fidélité VM. Une réussite de l’interpréteur ou de la VM ne suffit pas à
+attribuer une maîtrise, et un échec lié au banc ne doit pas compter comme
+un échec du modèle. La génération n’est pas lancée par cette révision.

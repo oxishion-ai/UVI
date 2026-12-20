@@ -15,6 +15,7 @@ désactivé, banc figé fermé.
 """
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 import random
@@ -94,7 +95,7 @@ PROTOCOL = {
     "micro": "hors protocole (diagnostic 7B d'abord) ; aucun "
              "run Micro décidé ici",
     "primary_criteria": ["parse", "component_diagnostic",
-                         "provided_parts_preserved"],
+                         "provided_parts_preserved", "component_isolated"],
     "component_diagnostics": {
         "assignment_form": "assignation(s) intermédiaire(s) "
                            "dans le corps de la DEF imposée "
@@ -123,6 +124,10 @@ PROTOCOL = {
         "et conditionne component_diagnostic et "
         "full_compliance ; aucun effet de composition ne "
         "s'infère de cas non conformes",
+    "component_isolated": "assignment hole: only local intermediate assignments; "
+        "return hole: one direct copy of the supplied intermediate; "
+        "combined: one final direct return of a computed intermediate, with no "
+        "unused intermediate assignments; call hole: exact ordered CALL/print pairs",
     "separate_diagnostics": ["stop_reason", "tokens",
                              "parser_errors",
                              "extraction_only",
@@ -138,7 +143,7 @@ PROTOCOL = {
                        "signature_compliance AND "
                        "assignment_form AND retour_form AND "
                        "call_form AND provided_parts_preserved "
-                       "AND no forbidden construct "
+                       "AND component_isolated AND no forbidden construct "
                        "(boucle/condition/DEF supplémentaire/"
                        "UnknownNode), même cas, toutes "
                        "familles ; deux sorties littérales "
@@ -149,7 +154,7 @@ PROTOCOL = {
         "testé ; composants isolés réussis et combiné échoué "
         "sur le même calcul/arité = indice de composition, "
         "composant isolé échoué = composant à travailler ; "
-        "cas provided_parts_rewritten exclus de toute "
+        "cas avec squelette réécrit ou composant non isolé exclus de toute "
         "lecture de composition ; pas de généralisation à "
         "partir de 12 cas",
     "exclusions": [
@@ -174,7 +179,7 @@ PROTOCOL = {
 
 
 def _rec(cat, idx, prompt, code, expected, semantic,
-         group_id, skeleton):
+         group_id, skeleton, expected_call_args):
     check = verify_code(code, expected)
     if not (check["parse"] and check["run"] and check["vm_agree"]
             and check["output_match"]):
@@ -195,6 +200,7 @@ def _rec(cat, idx, prompt, code, expected, semantic,
             {"role": "assistant",
              "content": "```uvi\n" + code + "```"}],
         "expected_output": expected,
+        "expected_call_args": [list(args) for args in expected_call_args],
         "imposed_name_applicable": True,
         "required_constructs": list(REQUIRED[cat]),
         "semantic_check": semantic}
@@ -293,6 +299,8 @@ def generate_panel(eval_prompt_hashes=(), eval_output_hashes=()):
                 "total. Appels : (%d, %d) puis (%d, %d), "
                 "résultat rangé dans `aire` et affiché à "
                 "chaque fois. Complète ce squelette : %s. "
+                "Fais renvoyer directement la valeur déjà calculée dans "
+                "la variable intermédiaire, sans la recalculer au retour. "
                 "Renvoie le programme complet, sans ligne "
                 "en pointillés.\n```uvi\n%s```"
                 % (fn, k, x, y, x2, y2, _TASKS[category],
@@ -301,7 +309,7 @@ def generate_panel(eval_prompt_hashes=(), eval_output_hashes=()):
                 category, group["index"], prompt, code,
                 expected, semantic,
                 "triplet-group-%04d" % group["index"],
-                skeleton))
+                skeleton, group["calls"]))
 
     prompts = [r["messages"][1]["content"] for r in records]
     if len(set(prompts)) != len(prompts):
@@ -403,6 +411,9 @@ def panel_manifest(records):
                 r["messages"][1]["content"]),
             "code_normalized_sha256": normalized_signature(
                 r["messages"][2]["content"]),
+            "expected_call_args_sha256": hashlib.sha256(json.dumps(
+                r["expected_call_args"], separators=(",", ":")
+            ).encode()).hexdigest(),
             "required_constructs": r["required_constructs"],
             "imposed_name_applicable":
                 r["imposed_name_applicable"],
@@ -532,6 +543,74 @@ def _provided_parts_preserved(record, nodes, engine):
                 and _scope_preserved(top, *top_parts))
 
 
+def _copy_target(node, engine):
+    if (not isinstance(node, engine.AssignNode) or node.is_call
+            or node.var != "_retour"):
+        return None
+    try:
+        rhs = ast.parse(node.expr.strip(), mode="eval").body
+    except SyntaxError:
+        return None
+    return rhs.id if isinstance(rhs, ast.Name) else None
+
+
+def _live_intermediates(assignments, target, params, engine):
+    """Require a straight-line chain of local assignments ending at target.
+
+    Check read-before-write forward, then follow definitions backwards:
+    self-updates consume the previous definition, and overwritten/dead
+    assignments do not satisfy the component criterion.
+    """
+    if not assignments or not target or target in params:
+        return False
+    known = set(params)
+    reads = []
+    for node in assignments:
+        if (not isinstance(node, engine.AssignNode) or node.is_call
+                or node.var == "_retour" or node.var in params):
+            return False
+        try:
+            rhs = ast.parse(node.expr.strip(), mode="eval")
+        except SyntaxError:
+            return False
+        if any(not isinstance(n, (ast.Expression, ast.Name, ast.Load,
+                                 ast.Constant, ast.BinOp, ast.UnaryOp,
+                                 ast.Add, ast.Sub, ast.Mult, ast.Div,
+                                 ast.Mod, ast.UAdd, ast.USub))
+               for n in ast.walk(rhs)):
+            return False
+        deps = {n.id for n in ast.walk(rhs) if isinstance(n, ast.Name)}
+        if not deps <= known:
+            return False
+        reads.append((node.var, deps))
+        known.add(node.var)
+    if target not in known:
+        return False
+    live = {target}
+    for dst, deps in reversed(reads):
+        if dst not in live:
+            return False
+        live.remove(dst)
+        live.update(deps)
+    return bool(live) and live <= set(params)
+
+
+def _component_isolated(record, body, params, engine, call_form):
+    category = record["category"]
+    if category == "call_only":
+        return call_form  # body exactness checked by skeleton preservation
+    if not body:
+        return False
+    target = _copy_target(body[-1], engine)
+    if category == "retour_only":
+        # The supplied prefix is immutable; only its result may be copied.
+        _, (prefix, suffix, has_hole), _ = _provided_parts(record, engine)
+        return bool(has_hole and not suffix and prefix
+                    and len(body) == len(prefix) + 1
+                    and prefix[-1][0] == "assign" and target == prefix[-1][1])
+    return _live_intermediates(body[:-1], target, params, engine)
+
+
 def score_triplet(record, text):
     """Scorer du lot triplet, contrat fixé avant test à blanc
     (Ylan 6426697054). Aucune génération ici.
@@ -640,17 +719,17 @@ def score_triplet(record, text):
     # set membership in every top-level print across the program.
     actions = [n for n in nodes
                if not isinstance(n, (engine.DefNode, engine.SignatureNode))]
-    reference = next(m["content"] for m in record["messages"]
-                     if m["role"] == "assistant")
-    expected_nodes = engine.UVIParser(engine.UVILexer()).parse_program(
-        extract_code(reference).splitlines())
-    expected_calls = [n for n in expected_nodes
-                      if isinstance(n, engine.CallNode)]
-    pairs_ok = len(actions) == 4 and len(expected_calls) == 2 and all(
+    expected_calls = record.get("expected_call_args")
+    valid_expected = (isinstance(expected_calls, list)
+                      and len(expected_calls) == 2
+                      and all(isinstance(args, list) and len(args) == len(params)
+                              and all(type(value) is int for value in args)
+                              for args in expected_calls))
+    pairs_ok = valid_expected and len(actions) == 4 and all(
         isinstance(call, engine.CallNode)
         and call.name == imposed and call.dest == imposed_dest
         and tuple(_norm_expr(a) for a in call.args)
-            == tuple(_norm_expr(a) for a in target.args)
+            == tuple(str(value) for value in target)
         and isinstance(show, engine.PrintNode)
         and show.expr.strip() == imposed_dest
         for call, show, target in zip(actions[::2], actions[1::2],
@@ -698,11 +777,13 @@ def score_triplet(record, text):
     }[record["category"]]
     # Une réécriture des parties fournies n'est pas un
     # succès du composant isolé, même valeurs justes.
-    component = bool(component and preserved)
+    isolated = bool(preserved and _component_isolated(
+        record, body, params, engine, call_form))
+    component = bool(component and isolated)
     full = bool(check["parse"] and check["run"] and vm
                 and name_ok and signature_ok
                 and assignment_form and retour_form
-                and call_form and preserved
+                and call_form and preserved and isolated
                 and not forbidden)
     return {
         "id": record["id"], "category": record["category"],
@@ -715,6 +796,7 @@ def score_triplet(record, text):
         "call_form": call_form,
         "component_diagnostic": bool(component),
         "provided_parts_preserved": preserved,
+        "component_isolated": isolated,
         "provided_parts_rewritten": rewritten,
         "imposed_name_compliance": name_ok,
         "signature_compliance": signature_ok,

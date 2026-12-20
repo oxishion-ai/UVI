@@ -72,3 +72,62 @@ def test_hard_coded_output_cannot_hide_a_wrong_call():
         assert not row["call_form"] and not row["full_compliance"]
         caught += 1
     assert caught == 6
+
+
+def test_all_nine_audit_variants_are_rejected_for_isolation_only():
+    seen = set()
+    for r in triplet():
+        code = extract_code(r["messages"][2]["content"])
+        category = r["category"]
+        if category == "assignment_only":
+            mutant = code.replace("    _retour = surface",
+                                  "    _retour = 0\n    _retour = surface", 1)
+        elif category == "retour_only":
+            mutant = code.replace("    _retour = surface",
+                                  "    surface = surface + 1\n    _retour = surface - 1", 1)
+        elif category == "triplet_combined":
+            mutant = re.sub(
+                r"    surface = largeur \* hauteur\n    surface = surface \+ (\d+)\n"
+                r"    _retour = surface",
+                r"    inutile = largeur\n    _retour = largeur * hauteur + \1", code)
+        else:
+            continue
+        assert mutant != code
+        assert score_triplet(r, code)["component_isolated"]
+        row = score_triplet(r, mutant)
+        assert row["vm_faithful_dev"] and row["provided_parts_preserved"]
+        assert not row["component_isolated"] and not row["component_diagnostic"]
+        assert not row["full_compliance"]
+        seen.add(r["id"])
+    assert len(seen) == 9
+
+
+def test_ordered_call_args_reject_all_six_swaps_without_reading_reference():
+    seen = set()
+    for r in triplet():
+        if r["category"] not in {"call_only", "triplet_combined"}:
+            continue
+        code = extract_code(r["messages"][2]["content"])
+        record = {**r, "messages": r["messages"][:2]}
+        assert score_triplet(record, code)["full_compliance"]
+        swapped = re.sub(r"(CALL \w+\()(\d+), (\d+)(\) -> aire)",
+                         r"\1\3, \2\4", code)
+        assert swapped != code
+        row = score_triplet(record, swapped)
+        assert row["vm_faithful_dev"]  # multiplication is commutative
+        assert not row["call_form"] and not row["full_compliance"]
+        record.pop("expected_call_args")
+        assert not score_triplet(record, code)["full_compliance"]
+        seen.add(r["id"])
+    assert len(seen) == 6
+
+
+def test_combined_allows_a_live_alias_but_not_overwritten_assignment():
+    r = next(r for r in triplet() if r["category"] == "triplet_combined")
+    code = extract_code(r["messages"][2]["content"])
+    alias = code.replace("    _retour = surface",
+                         "    final = surface\n    _retour = final", 1)
+    assert score_triplet(r, alias)["full_compliance"]
+    dead = code.replace("    surface = largeur", "    surface = 0\n    surface = largeur", 1)
+    row = score_triplet(r, dead)
+    assert row["vm_faithful_dev"] and not row["component_isolated"]

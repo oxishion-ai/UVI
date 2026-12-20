@@ -48,6 +48,7 @@ _ROW_KEYS = (
     "parse", "run", "vm_faithful_dev", "assignment_form",
     "retour_form", "call_form", "component_diagnostic",
     "provided_parts_preserved", "provided_parts_rewritten",
+    "component_isolated",
     "imposed_name_compliance", "signature_compliance",
     "semantic_check_passed", "forbidden_constructs_present",
     "full_compliance")
