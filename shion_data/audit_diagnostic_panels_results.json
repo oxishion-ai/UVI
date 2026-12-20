@@ -1,0 +1,193 @@
+{
+  "extraction": {
+    "boucles": {
+      "balise_majuscule": {
+        "full": 0,
+        "n": 6,
+        "parse": 0
+      },
+      "bloc_crlf": {
+        "full": 0,
+        "n": 6,
+        "parse": 0
+      },
+      "code_nu_crlf": {
+        "full": 6,
+        "n": 6,
+        "parse": 6
+      },
+      "deux_blocs": {
+        "full": 6,
+        "n": 6,
+        "parse": 6
+      },
+      "reference": {
+        "full": 6,
+        "n": 6,
+        "parse": 6
+      },
+      "vide": {
+        "full": 0,
+        "n": 6,
+        "parse": 0
+      }
+    },
+    "triplet": {
+      "balise_majuscule": {
+        "full": 0,
+        "n": 12,
+        "parse": 0
+      },
+      "bloc_crlf": {
+        "full": 0,
+        "n": 12,
+        "parse": 0
+      },
+      "code_nu_crlf": {
+        "full": 12,
+        "n": 12,
+        "parse": 12
+      },
+      "deux_blocs": {
+        "full": 12,
+        "n": 12,
+        "parse": 12
+      },
+      "reference": {
+        "full": 12,
+        "n": 12,
+        "parse": 12
+      },
+      "vide": {
+        "full": 0,
+        "n": 12,
+        "parse": 0
+      }
+    }
+  },
+  "journal": {
+    "inconsistent_inputs": {
+      "case": {
+        "direct_refused": false,
+        "fake_calls": 12,
+        "loader_refused": true
+      },
+      "manifest_sha256": {
+        "direct_refused": false,
+        "fake_calls": 12,
+        "loader_refused": true
+      },
+      "protocol_sha256": {
+        "direct_refused": false,
+        "fake_calls": 12,
+        "loader_refused": true
+      },
+      "schedule": {
+        "direct_refused": true,
+        "fake_calls": 0,
+        "loader_refused": true
+      }
+    },
+    "overwrite_refused": true,
+    "verified_fake_rows": 12
+  },
+  "loop_parameters": {
+    "passages": {
+      "accepted": 3,
+      "accepted_and_wrong": 3,
+      "caught": 3,
+      "probes": 15,
+      "reference_ok": 15,
+      "variants": 3,
+      "wrong": 12,
+      "wrong_plus_1": 3,
+      "wrong_plus_2": 3,
+      "wrong_plus_3": 3,
+      "wrong_plus_4": 3,
+      "wrong_plus_5": 0
+    },
+    "plafond": {
+      "accepted": 3,
+      "accepted_and_wrong": 3,
+      "caught": 3,
+      "probes": 15,
+      "reference_ok": 15,
+      "variants": 3,
+      "wrong": 12,
+      "wrong_plus_1": 1,
+      "wrong_plus_2": 2,
+      "wrong_plus_3": 3,
+      "wrong_plus_4": 3,
+      "wrong_plus_5": 3
+    },
+    "retrait": {
+      "accepted": 3,
+      "accepted_and_wrong": 3,
+      "caught": 3,
+      "probes": 15,
+      "reference_ok": 15,
+      "variants": 3,
+      "wrong": 15,
+      "wrong_plus_1": 3,
+      "wrong_plus_2": 3,
+      "wrong_plus_3": 3,
+      "wrong_plus_4": 3,
+      "wrong_plus_5": 3
+    }
+  },
+  "manifests": {
+    "boucles": "a1265e7fc1d5b34b03719e64fb394d6051bd113ab56fcefb325c1fa11a16911a",
+    "triplet": "5d6e48d2ee00085742529104ea6e420d77cdd490d2efd748199ae2093076fc4d"
+  },
+  "triplet": {
+    "affichage_litteral": {
+      "component": 6,
+      "full": 6,
+      "full_and_direct": 0,
+      "n": 6,
+      "preserved": 6
+    },
+    "espaces": {
+      "component": 6,
+      "full": 6,
+      "full_and_direct": 6,
+      "n": 6,
+      "preserved": 6
+    },
+    "intermediaire_inutilise": {
+      "component": 3,
+      "full": 3,
+      "full_and_direct": 3,
+      "n": 3,
+      "preserved": 3
+    },
+    "mauvais_appel": {
+      "component": 6,
+      "full": 0,
+      "full_and_direct": 0,
+      "n": 6,
+      "preserved": 6
+    },
+    "mauvais_appel_masque": {
+      "component": 6,
+      "full": 6,
+      "full_and_direct": 0,
+      "n": 6,
+      "preserved": 6
+    },
+    "recalcul_dans_retour": {
+      "component": 3,
+      "full": 3,
+      "full_and_direct": 3,
+      "n": 3,
+      "preserved": 3
+    },
+    "retour_dans_assignation": {
+      "component": 3,
+      "full": 3,
+      "full_and_direct": 3,
+      "n": 3,
+      "preserved": 3
+    }
+  }
+}
