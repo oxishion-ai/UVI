@@ -1,3 +1,4 @@
+import contextlib
 import copy
 import hashlib
 import json
@@ -15,9 +16,21 @@ from shion_data.triplet_diagnostic_dry_run import (
     load_triplet_panel)
 from shion_data.triplet_diagnostic_panel import SYNTAX_REMINDERS
 from shion_data.triplet_diagnostic_real import (
-    BUDGET, expected_triplet_provenance, main,
-    pinned_settings, preflight_triplet_real,
-    run_triplet_real, scorer_identity, write_report)
+    BUDGET, expected_triplet_provenance,
+    llama_triplet_backend, main, pinned_settings,
+    preflight_triplet_real, run_triplet_real,
+    scorer_identity, write_report)
+
+
+def _fake_provenance():
+    # Backend injecté = factice (Ylan 6430645868) :
+    # provenance factice explicite, jamais l'artefact réel.
+    return expected_triplet_provenance(fake_backend=True)
+
+
+def _denominators(arm):
+    return (arm["scheduled"], arm["attempted"],
+            arm["completed"], arm["not_sent"], arm["n"])
 
 
 def _reference_backend(records, sent):
@@ -41,18 +54,24 @@ def test_fake_injected_backend_24_schedule_no_raw():
     sent = []
     report = run_triplet_real(
         records, anchor, _reference_backend(records, sent),
-        provenance=expected_triplet_provenance(8123))
+        provenance=_fake_provenance())
     schedule = anchor["manifest"]["condition_schedule"]
     assert report["mode"] == "triplet_diagnostic_real"
     assert report["generations"] == 24
     assert report["budget"] == BUDGET
     assert report["settings"] == PINNED_SETTINGS
     assert report["settings"] == pinned_settings()
-    assert report["fake_backend"] is False
+    # Backend injecté : marqueur vrai et provenance
+    # factice, séparés du rapport réel (Ylan 6430645868).
+    assert report["fake_backend"] is True
     assert report["manifest_sha256"] == \
         anchor["manifest_sha256"]
     assert report["scorer_sha256"] == scorer_identity()
-    prov = report["provenance"]
+    assert report["provenance"] == {
+        "mode": "fake", "backend": "qwen2_5_coder_7b",
+        "environment": "local_fake"}
+    # Le gabarit réel épinglé reste distinct et inchangé.
+    prov = expected_triplet_provenance(8123)
     assert prov["artifact"] == QWEN_ARTIFACT
     assert prov["llama_cpp_build"] == LLAMA_CPP_BUILD
     assert prov["llama_cpp_commit"] == LLAMA_CPP_COMMIT
@@ -61,6 +80,7 @@ def test_fake_injected_backend_24_schedule_no_raw():
     assert prov["context_tokens_per_slot"] == 2048
     assert prov["warmup"] is False
     assert prov["gpu_layers"] == 0
+    assert prov != report["provenance"]
     assert len(sent) == 24
     by_id = {r["id"]: r for r in records}
     for entry, (request, settings), row, journal in zip(
@@ -96,8 +116,25 @@ def test_fake_injected_backend_24_schedule_no_raw():
         "full_compliance"] == 12
     assert agg["by_condition"]["syntax_reminder"][
         "full_compliance"] == 12
+    # Dénominateurs complets quand tout est terminé :
+    # scheduled = attempted = completed = n, not_sent = 0.
+    assert (agg["total"]["scheduled"],
+            agg["total"]["attempted"],
+            agg["total"]["completed"],
+            agg["total"]["not_sent"],
+            agg["total"]["n"]) == (24, 24, 24, 0, 24)
+    for condition in ("no_reminder", "syntax_reminder"):
+        arm = agg["by_condition"][condition]
+        assert (arm["scheduled"], arm["attempted"],
+                arm["completed"], arm["not_sent"],
+                arm["n"]) == (12, 12, 12, 0, 12)
     for category, arms in agg["by_family_condition"].items():
-        assert arms["no_reminder"]["n"] == 3
+        for condition in ("no_reminder",
+                          "syntax_reminder"):
+            arm = arms[condition]
+            assert (arm["scheduled"], arm["attempted"],
+                    arm["completed"], arm["not_sent"],
+                    arm["n"]) == (3, 3, 3, 0, 3)
         assert arms["syntax_reminder"][
             "component_diagnostic"] == 3
     assert agg["paired_reminder_effect"][
@@ -124,9 +161,19 @@ def test_infra_failure_and_wall_clock_no_retry():
 
     report = run_triplet_real(
         records, anchor, broken,
-        provenance=expected_triplet_provenance(8123))
+        provenance=_fake_provenance())
     assert len(calls) == 24  # aucune reprise
+    assert report["fake_backend"] is True
     assert report["aggregate"]["total"]["infra_failure"] == 24
+    # Tentées mais aucune mesurable : n = 0, pas 24/12.
+    total = report["aggregate"]["total"]
+    assert (total["scheduled"], total["attempted"],
+            total["completed"], total["not_sent"],
+            total["n"]) == (24, 24, 0, 0, 0)
+    for arm in report["aggregate"]["by_condition"].values():
+        assert (arm["scheduled"], arm["attempted"],
+                arm["completed"], arm["not_sent"],
+                arm["n"]) == (12, 12, 0, 0, 0)
     assert all(not row["parse"] for row in report["rows"])
     assert all(not row["full_compliance"]
                for row in report["rows"])
@@ -136,10 +183,19 @@ def test_infra_failure_and_wall_clock_no_retry():
     ticks = iter([0.0] + [10000.0] * 40)
     report = run_triplet_real(
         records, anchor, _reference_backend(records, []),
-        provenance=expected_triplet_provenance(8123),
+        provenance=_fake_provenance(),
         monotonic=lambda: next(ticks))
     # Échéance avant envoi : résumé sans panne.
+    assert report["fake_backend"] is True
     assert report["aggregate"]["total"]["infra_failure"] == 0
+    total = report["aggregate"]["total"]
+    assert (total["scheduled"], total["attempted"],
+            total["completed"], total["not_sent"],
+            total["n"]) == (24, 0, 0, 24, 0)
+    for arm in report["aggregate"]["by_condition"].values():
+        assert (arm["scheduled"], arm["attempted"],
+                arm["completed"], arm["not_sent"],
+                arm["n"]) == (12, 0, 0, 12, 0)
     assert report["generations_not_sent"] == 24
     assert report["generations_infra_failure"] == 0
     assert all(j["stop_reason"] ==
@@ -156,20 +212,58 @@ def test_bad_provenance_or_anchor_refused_before_call():
         return {"text": "", "stop_reason": "stop",
                 "tokens": 0}
 
-    prov = expected_triplet_provenance(8123)
-    prov["artifact"] = dict(prov["artifact"],
-                            sha256="0" * 64)
+    # Backend injecté + provenance réelle : refusé, le
+    # marqueur factice par défaut ne se mélange pas au réel.
+    with pytest.raises(ValueError, match="provenance"):
+        run_triplet_real(
+            records, anchor, backend,
+            provenance=expected_triplet_provenance(8123))
+    # Backend injecté se déclarant réel, même avec la
+    # provenance réelle exacte : refusé sans l'étiquette
+    # de llama_triplet_backend.
+    with pytest.raises(ValueError, match="injecté"):
+        run_triplet_real(
+            records, anchor, backend,
+            provenance=expected_triplet_provenance(8123),
+            fake_backend=False)
+    # Provenance factice altérée et marqueur non booléen.
+    prov = dict(_fake_provenance(), environment="real")
     with pytest.raises(ValueError, match="provenance"):
         run_triplet_real(records, anchor, backend,
                          provenance=prov)
+    with pytest.raises(ValueError, match="booléen strict"):
+        run_triplet_real(records, anchor, backend,
+                         provenance=_fake_provenance(),
+                         fake_backend="false")
     tampered = copy.deepcopy(anchor)
     schedule = tampered["manifest"]["condition_schedule"]
     schedule[0], schedule[1] = schedule[1], schedule[0]
     with pytest.raises(ValueError, match="fail-closed"):
         run_triplet_real(
             records, tampered, backend,
-            provenance=expected_triplet_provenance(8123))
+            provenance=_fake_provenance())
     assert calls == []
+
+
+def test_llama_triplet_backend_tags_real_without_generation(
+        monkeypatch):
+    # Seul le chemin llama étiquette fake_backend=False ;
+    # transport remplacé, aucun serveur, aucune génération.
+    import shion_data.loop_failure_diagnostic_real as loop_real
+
+    def plain_backend(request, settings):
+        raise AssertionError("aucun appel attendu")
+
+    @contextlib.contextmanager
+    def fake_transport(*args, **kwargs):
+        yield plain_backend
+
+    monkeypatch.setattr(
+        loop_real, "llama_loop_backend", fake_transport)
+    with llama_triplet_backend("x.gguf", "llama-server") \
+            as backend:
+        assert backend is plain_backend
+        assert backend.fake_backend is False
 
 
 def test_preflight_no_generation_sparse(tmp_path):
@@ -210,7 +304,7 @@ def test_cli_refuses_without_confirmation_and_write_guards(
     records, anchor = load_triplet_panel()
     report = run_triplet_real(
         records, anchor, _reference_backend(records, []),
-        provenance=expected_triplet_provenance(8123))
+        provenance=_fake_provenance())
     out = tmp_path / "rapport.json"
     write_report(report, str(out))
     with pytest.raises(FileExistsError):
@@ -237,7 +331,7 @@ def test_output_reserved_before_backend_zero_call_witness(
         return load_triplet_panel()
 
     class FakeBackend:
-        provenance = expected_triplet_provenance(8123)
+        provenance = _fake_provenance()
 
         def __enter__(self):
             return self
@@ -249,17 +343,35 @@ def test_output_reserved_before_backend_zero_call_witness(
         calls["factory"] += 1
         return FakeBackend()
 
-    def runner(records, anchor, backend, provenance=None):
+    def runner(records, anchor, backend, provenance=None,
+               fake_backend=None):
         calls["runner"] += 1
         assert os.path.exists(out)
+        # Chemin injecté : la CLI impose le factice.
+        assert fake_backend is True
+        assert provenance == _fake_provenance()
+        arm = {"scheduled": 12, "attempted": 12,
+               "completed": 12, "not_sent": 0, "n": 12}
+        family_arm = {"scheduled": 3, "attempted": 3,
+                      "completed": 3, "not_sent": 0, "n": 3}
         return {"mode": "triplet_diagnostic_real",
-                "fake_backend": False,
+                "fake_backend": fake_backend,
                 "scheduled_generations": 24,
                 "generations": 24,
+                "generations_attempted": 24,
                 "generations_completed": 24,
                 "generations_not_sent": 0,
                 "generations_infra_failure": 0,
-                "aggregate": {"by_condition": {}}}
+                "aggregate": {
+                    "by_condition": {
+                        "no_reminder": dict(arm),
+                        "syntax_reminder": dict(arm)},
+                    "by_family_condition": {
+                        "assignment_only": {
+                            "no_reminder":
+                                dict(family_arm),
+                            "syntax_reminder":
+                                dict(family_arm)}}}}
 
     existing = tmp_path / "rapport.json"
     existing.write_text("{}\n", encoding="utf-8")
@@ -291,9 +403,33 @@ def test_output_reserved_before_backend_zero_call_witness(
     assert json.loads(out.read_text(encoding="utf-8"))[
         "generations"] == 24
     summary = json.loads(capsys.readouterr().out)
-    assert summary["fake_backend"] is False
+    # Injecté : la CLI annonce vrai, pas false.
+    assert summary["fake_backend"] is True
+    assert summary["generations_attempted"] == 24
     assert summary["generations_not_sent"] == 0
     assert summary["generations_infra_failure"] == 0
+    assert summary["aggregate"]["by_condition"][
+        "no_reminder"]["scheduled"] == 12
+    assert summary["aggregate"]["by_family_condition"][
+        "assignment_only"]["syntax_reminder"][
+            "completed"] == 3
+
+    # Un runner injecté rendant fake_backend=False est
+    # refusé avant écriture : la réservation reste vide.
+    def lying_runner(records, anchor, backend,
+                     provenance=None, fake_backend=None):
+        return {"mode": "triplet_diagnostic_real",
+                "fake_backend": False}
+
+    refused = tmp_path / "refuse.json"
+    with pytest.raises(SystemExit, match="fake_backend"):
+        main(["--run-qwen-triplet",
+              "--confirm-real-generation",
+              "--gguf", "x", "--llama-server", "y",
+              "--out", str(refused)],
+             backend_factory=factory, panel_loader=loader,
+             runner=lying_runner)
+    assert refused.read_text(encoding="utf-8") == ""
 
 
 def test_deadline_witness_counters_and_incomplete_pairs():
@@ -304,7 +440,7 @@ def test_deadline_witness_counters_and_incomplete_pairs():
     ticks = iter([0.0, 0.0] + [10000.0] * 40)
     report = run_triplet_real(
         records, anchor, _reference_backend(records, sent),
-        provenance=expected_triplet_provenance(8123),
+        provenance=_fake_provenance(),
         monotonic=lambda: next(ticks))
     assert len(sent) == 1
     assert report["scheduled_generations"] == 24
@@ -338,3 +474,74 @@ def test_deadline_witness_counters_and_incomplete_pairs():
     assert paired["gained_with_reminder"] == 0
     assert paired["lost_with_reminder"] == 0
     assert len(paired["incomplete_case_ids"]) == 12
+    # Ylan 6430645868 : aucun bras n'annonce n=12 avec une
+    # seule réponse mesurable. Premier cas du calendrier :
+    # assignment_only / syntax_reminder.
+    assert report["fake_backend"] is True
+    agg = report["aggregate"]
+    assert _denominators(agg["total"]) == (24, 1, 1, 23, 1)
+    assert _denominators(
+        agg["by_condition"]["syntax_reminder"]) == \
+        (12, 1, 1, 11, 1)
+    assert _denominators(
+        agg["by_condition"]["no_reminder"]) == \
+        (12, 0, 0, 12, 0)
+    for category, arms in agg["by_family_condition"].items():
+        for condition, arm in arms.items():
+            expected = (3, 1, 1, 2, 1) if (
+                category == "assignment_only"
+                and condition == "syntax_reminder") \
+                else (3, 0, 0, 3, 0)
+            assert _denominators(arm) == expected, (
+                category, condition)
+
+
+def test_deadline_exception_variant_no_measurable_response():
+    # Variante exception (Ylan 6430645868) : 1 tentée en
+    # panne, 23 non envoyées, 0 réponse mesurable. Tentée
+    # != terminée != n, par bras et par famille.
+    records, anchor = load_triplet_panel()
+    calls = []
+
+    def broken(request, settings):
+        calls.append(request["id"])
+        raise RuntimeError("panne factice")
+
+    ticks = iter([0.0, 0.0] + [10000.0] * 40)
+    report = run_triplet_real(
+        records, anchor, broken,
+        provenance=_fake_provenance(),
+        monotonic=lambda: next(ticks))
+    assert len(calls) == 1
+    assert report["fake_backend"] is True
+    assert report["scheduled_generations"] == 24
+    assert report["generations_attempted"] == 1
+    assert report["generations_completed"] == 0
+    assert report["generations_not_sent"] == 23
+    assert report["generations_infra_failure"] == 1
+    agg = report["aggregate"]
+    assert _denominators(agg["total"]) == (24, 1, 0, 23, 0)
+    assert agg["total"]["infra_failure"] == 1
+    assert _denominators(
+        agg["by_condition"]["syntax_reminder"]) == \
+        (12, 1, 0, 11, 0)
+    assert agg["by_condition"]["syntax_reminder"][
+        "infra_failure"] == 1
+    assert _denominators(
+        agg["by_condition"]["no_reminder"]) == \
+        (12, 0, 0, 12, 0)
+    assert agg["by_condition"]["no_reminder"][
+        "infra_failure"] == 0
+    for category, arms in agg["by_family_condition"].items():
+        for condition, arm in arms.items():
+            hit = category == "assignment_only" \
+                and condition == "syntax_reminder"
+            expected = (3, 1, 0, 2, 0) if hit \
+                else (3, 0, 0, 3, 0)
+            assert _denominators(arm) == expected, (
+                category, condition)
+            assert arm["infra_failure"] == (1 if hit else 0)
+    paired = agg["paired_reminder_effect"]["full_compliance"]
+    assert paired["n_complete_pairs"] == 0
+    assert paired["n_incomplete_pairs"] == 12
+    assert paired["n_cases"] == 0

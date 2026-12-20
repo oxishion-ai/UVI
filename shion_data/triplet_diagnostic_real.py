@@ -26,7 +26,12 @@ Journal/rapport sans contenu brut : empreintes des
 prompts transmis, raison d'arrêt, jetons, diagnostics
 séparés (format/syntaxe/VM, premier identifiant d'erreur
 assaini), lignes de score et agrégats appariés famille x
-condition. Jamais le texte des prompts ni des sorties.
+condition, avec dénominateurs scheduled/attempted/
+completed/not_sent par bras et famille (n = réponses
+terminées mesurables). Backend injecté = rapport factice
+explicite (fake_backend vrai, provenance factice) ; le
+rapport réel exige le backend llama étiqueté. Jamais le
+texte des prompts ni des sorties.
 Destination réservée en exclusif avant chargement du
 panel, ouverture du backend et tout appel ; sorties
 protégées refusées.
@@ -107,7 +112,22 @@ def pinned_settings():
     return _pinned()
 
 
-def expected_triplet_provenance(port):
+def expected_triplet_provenance(port=None, fake_backend=False):
+    """Provenance exacte, factice ou réelle, jamais mélangée.
+
+    Backend injecté (témoin à blanc) : provenance factice
+    explicite, sans artefact ni port réels. Backend réel :
+    provenance épinglée du lot boucles, port local seul
+    champ variable (Ylan 6430645868)."""
+    if type(fake_backend) is not bool:
+        raise ValueError(
+            "lot triplet réel: fake_backend doit être "
+            "booléen strict (fail-closed)")
+    if fake_backend:
+        from shion_data.qwen_micro_comparison_evaluator import (
+            expected_provenance)
+        return expected_provenance(
+            "qwen2_5_coder_7b", fake_backend=True)
     from shion_data.loop_failure_diagnostic_real import (
         expected_loop_provenance)
     return expected_loop_provenance(port)
@@ -122,7 +142,21 @@ def _aggregate(rows):
     def core(subset):
         out = {k: sum(1 for r in subset if r[k])
                for k in _ROW_KEYS}
-        out["n"] = len(subset)
+        # Dénominateurs distincts (Ylan 6430645868) :
+        # planifiées != tentées != mesurables. "n" est le
+        # dénominateur des métriques de score, donc les
+        # réponses terminées seulement : une requête non
+        # envoyée (échéance) ou en panne n'est pas une
+        # réponse mesurable et ne gonfle pas n.
+        scheduled = len(subset)
+        attempted = sum(1 for r in subset if r.get("sent"))
+        completed = sum(
+            1 for r in subset if r.get("completed"))
+        out["scheduled"] = scheduled
+        out["attempted"] = attempted
+        out["completed"] = completed
+        out["not_sent"] = scheduled - attempted
+        out["n"] = completed
         return out
 
     # Paires complètes seulement : les deux bras envoyés
@@ -178,15 +212,24 @@ def _aggregate(rows):
 
 
 def run_triplet_real(records, anchor, backend, *,
-                     provenance, monotonic=None):
-    """24 requêtes réelles ordonnées par manifeste.
+                     provenance, fake_backend=True,
+                     monotonic=None):
+    """24 requêtes ordonnées par manifeste.
 
     ``backend(request, settings)`` rend un dict
     ``{text, stop_reason, tokens}`` ; le texte n'est jamais
     journalisé. Panne/exception/réponse non conforme =
     panne d'infrastructure du cas, sans relance. Limite
-    murale vérifiée avant chaque requête. Ce chemin n'est
-    exercé qu'à blanc (backend injecté) avant revue Ylan
+    murale vérifiée avant chaque requête.
+
+    Provenance (Ylan 6430645868) : par défaut tout backend
+    passé ici est injecté, donc factice
+    (``fake_backend=True``, provenance factice exigée).
+    Le rapport réel (``fake_backend=False``) exige en plus
+    le backend étiqueté par ``llama_triplet_backend`` et la
+    provenance réelle épinglée ; un backend injecté ne peut
+    pas se déclarer réel, refus avant toute requête. Ce
+    chemin n'est exercé qu'à blanc avant revue Ylan
     séparée : aucun score modèle n'est produit ici."""
     from shion_data.synthetic import SYSTEM_PROMPT, prompt_digest
     from shion_data.triplet_diagnostic_dry_run import (
@@ -199,9 +242,22 @@ def run_triplet_real(records, anchor, backend, *,
             or not _HEX64.match(manifest_sha):
         raise ValueError("lot triplet réel: empreinte de "
                          "manifeste invalide (fail-closed)")
+    if type(fake_backend) is not bool:
+        raise ValueError(
+            "lot triplet réel: fake_backend doit être "
+            "booléen strict (fail-closed, avant toute "
+            "requête)")
+    if not fake_backend \
+            and getattr(backend, "fake_backend", None) \
+            is not False:
+        raise ValueError(
+            "lot triplet réel: backend injecté non étiqueté "
+            "réel par llama_triplet_backend, rapport réel "
+            "refusé (fail-closed, avant toute requête)")
     if not isinstance(provenance, dict) \
             or provenance != expected_triplet_provenance(
-                provenance.get("port")):
+                provenance.get("port"),
+                fake_backend=fake_backend):
         raise ValueError(
             "lot triplet réel: provenance divergente "
             "(fail-closed, avant toute requête)")
@@ -299,7 +355,7 @@ def run_triplet_real(records, anchor, backend, *,
         "schema_version": SCHEMA_VERSION,
         "produced_by": PRODUCER,
         "mode": "triplet_diagnostic_real",
-        "fake_backend": False,
+        "fake_backend": fake_backend,
         "manifest_sha256": manifest_sha,
         "protocol_sha256": manifest["protocol_sha256"],
         "scorer_sha256": scorer_identity(),
@@ -344,6 +400,10 @@ def llama_triplet_backend(gguf_path, llama_server_path,
     with llama_loop_backend(
             gguf_path, llama_server_path, port=port,
             **transport_kwargs) as backend:
+        # Seul ce chemin étiquette un backend réel ;
+        # run_triplet_real refuse fake_backend=False sans
+        # cette étiquette (backend injecté = factice).
+        backend.fake_backend = False
         yield backend
 
 
@@ -470,6 +530,12 @@ def main(argv=None, *, backend_factory=None,
     # ouverture du backend et tout appel runner.
     # backend_factory/panel_loader/runner injectables pour
     # le témoin à blanc ; défauts = chemin réel épinglé.
+    # Toute injection = chemin factice explicite, séparé du
+    # rapport réel (Ylan 6430645868) : fake_backend vrai,
+    # imposé au runner et vérifié sur le rapport avant
+    # écriture, pas seulement affiché.
+    fake_backend = backend_factory is not None \
+        or panel_loader is not None or runner is not None
     if panel_loader is None:
         from shion_data.triplet_diagnostic_dry_run import (
             load_triplet_panel)
@@ -490,7 +556,16 @@ def main(argv=None, *, backend_factory=None,
                 port=args.port) as backend:
             report = runner(
                 records, anchor, backend,
-                provenance=backend.provenance)
+                provenance=backend.provenance,
+                fake_backend=fake_backend)
+        if not isinstance(report, dict) \
+                or report.get("fake_backend") \
+                is not fake_backend:
+            raise SystemExit(
+                "lot triplet réel: rapport au marqueur "
+                "fake_backend incohérent avec le chemin "
+                "(injecté = factice), écriture refusée "
+                "(fail-closed)")
         _dump_report(report, handle)
     finally:
         reservation.__exit__(None, None, None)
@@ -500,13 +575,24 @@ def main(argv=None, *, backend_factory=None,
          "scheduled_generations":
              report["scheduled_generations"],
          "generations": report["generations"],
+         "generations_attempted":
+             report["generations_attempted"],
          "generations_completed":
              report["generations_completed"],
          "generations_not_sent":
              report["generations_not_sent"],
          "generations_infra_failure":
              report["generations_infra_failure"],
-         "aggregate": report["aggregate"]["by_condition"],
+         # scheduled/attempted/completed/not_sent et n
+         # (mesurables) par bras et par famille x bras :
+         # aucun bras n'annonce n=12 sans 12 réponses
+         # terminées (Ylan 6430645868).
+         "aggregate": {
+             "by_condition":
+                 report["aggregate"]["by_condition"],
+             "by_family_condition":
+                 report["aggregate"][
+                     "by_family_condition"]},
          "out": args.out}, ensure_ascii=False))
     return 0
 
