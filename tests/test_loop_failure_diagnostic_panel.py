@@ -232,33 +232,41 @@ def test_fake_twelve_pairs_references_and_negatives():
 
 
 def test_semantic_check_varies_each_parameter():
-    # Audit 7878220965 : exemples et contrôle ne faisaient
-    # varier que le premier argument ; les 9 variantes
-    # remplaçant un autre paramètre par la constante des
-    # exemples étaient déclarées conformes. Un appel hors
-    # exemples par paramètre, résultat attendu différent
-    # vérifié à la génération, doit les rejeter toutes.
+    # Audit 7878220965 + contrat Ylan 3788343 : exemples et
+    # contrôle ne faisaient varier que le premier argument ;
+    # les 9 variantes remplaçant un autre paramètre par la
+    # constante des exemples étaient déclarées conformes.
+    # parameter_controls : base + une variation discriminante
+    # par paramètre, validées fail-closed au scoring et
+    # exécutées séparément ; les 9 variantes échouent.
+    import copy
+
+    import pytest
+
     from shion_data.qwen_micro_comparison_evaluator import (
         imposed_signature, score)
     records, _ = _panel()
     variants = 0
     for record in records:
         _name, params = imposed_signature(record)
-        extras = record["semantic_check"]["extra_calls"]
-        assert [e["varied_param"] for e in extras] == params
-        base = extras[0]["args"]
+        semantic = record["semantic_check"]
+        assert semantic["type"] == "parameter_controls"
+        base = semantic["base_args"]
+        controls = semantic["controls"]
+        assert [c["parameter_index"] for c in controls] == \
+            list(range(len(params)))
         reference = record["messages"][2]["content"]
         calls = [line for line in reference.splitlines()
                  if line.startswith("CALL ")]
         second_args = [int(a) for a in re.search(
             r"\(([^)]*)\)", calls[1]).group(1).split(",")]
         for index, param in enumerate(params):
-            extra = extras[index]
+            control = controls[index]
             changed = [j for j in range(len(params))
-                       if extra["args"][j] != second_args[j]]
-            assert changed == [index], (record["id"], extra)
-            assert extra["expected_extra"] != \
-                record["expected_output"][1]
+                       if control["args"][j] != base[j]]
+            assert changed == [index], (record["id"], control)
+            assert control["expected_extra"] != \
+                semantic["base_output"]
             if index == 0:
                 continue
             variants += 1
@@ -277,4 +285,16 @@ def test_semantic_check_varies_each_parameter():
         row = score(record, reference)
         assert row["semantic_check_passed"], row
         assert row["full_compliance"], row
+        # Validation fail-closed des contrôles eux-mêmes :
+        # incomplet, multi-paramètre, non discriminant.
+        for mutate in (
+                lambda sem: sem["controls"].pop(),
+                lambda sem: sem["controls"][0]["args"].__setitem__(
+                    1, sem["controls"][0]["args"][1] + 1),
+                lambda sem: sem["controls"][0].__setitem__(
+                    "expected_extra", sem["base_output"])):
+            broken = copy.deepcopy(record)
+            mutate(broken["semantic_check"])
+            with pytest.raises(ValueError):
+                score(broken, reference)
     assert variants == 9

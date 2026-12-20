@@ -337,3 +337,101 @@ def test_provided_parts_rewrite_rejected_each_isolated_arm():
         + "! aire\n```")
     assert not row["provided_parts_preserved"]
     assert not row["full_compliance"]
+
+
+def test_component_isolation_section3_nine_negatives():
+    # Audit §3 (7878220965), Ylan 7878547813 : la
+    # conservation du squelette ne garantit pas l'isolation.
+    # 9 variantes (3 par famille) passaient provided_parts,
+    # component et full ; elles doivent désormais échouer
+    # component_isolation (diagnostic séparé des formes
+    # brutes, qui restent vraies), component et full.
+    from shion_data.triplet_diagnostic_panel import score_triplet
+    records, _ = _panel()
+    variants = 0
+    for record in records:
+        ref = record["messages"][2]["content"]
+        margin = re.search(
+            r"surface = surface \+ (\d+)", ref).group(1)
+        if record["category"] == "assignment_only":
+            # Écriture _retour dans le trou, avant celle
+            # fournie qui la recouvre.
+            mutated = ref.replace(
+                "    surface = largeur * hauteur\n",
+                "    _retour = 0\n"
+                "    surface = largeur * hauteur\n", 1)
+        elif record["category"] == "retour_only":
+            # Réaffectation de l'intermédiaire fournie dans
+            # le trou retour, compensée au retour.
+            mutated = ref.replace(
+                "    _retour = surface\n",
+                "    surface = surface + 1\n"
+                "    _retour = surface - 1\n", 1)
+        elif record["category"] == "triplet_combined":
+            # Intermédiaire inutilisée, retour refait tout le
+            # calcul depuis les paramètres.
+            mutated = ref.replace(
+                "    _retour = surface\n",
+                "    _retour = largeur * hauteur + %s\n"
+                % margin, 1)
+        else:
+            continue
+        variants += 1
+        row = score_triplet(record, mutated)
+        assert row["parse"] and row["run"], row
+        assert row["vm_faithful_dev"], row
+        assert row["assignment_form"] and row["retour_form"], row
+        assert row["call_form"], row
+        assert row["provided_parts_preserved"], row
+        assert not row["provided_parts_rewritten"], row
+        assert not row["component_isolation"], row
+        assert row["component_isolation_violation"], row
+        assert not row["component_diagnostic"], row
+        assert not row["full_compliance"], row
+        # Référence intacte : isolation vraie.
+        row = score_triplet(record, ref)
+        assert row["component_isolation"], row
+        assert not row["component_isolation_violation"], row
+        assert row["component_diagnostic"], row
+        assert row["full_compliance"], row
+    assert variants == 9
+
+
+def test_call_pair_contract_argument_order_and_exact_pairs():
+    # Contrat Ylan 3788343 (feu vert Axel 2026-12-20) :
+    # exactement deux paires CALL/affichage, arguments
+    # exacts dans l'ordre. Le produit étant commutatif,
+    # permuter les arguments garde trace et VM justes mais
+    # doit échouer call_form ; une action supplémentaire de
+    # niveau supérieur aussi. Référence absente du record :
+    # refus fail-closed propre, pas StopIteration.
+    import copy
+
+    import pytest
+
+    from shion_data.triplet_diagnostic_panel import score_triplet
+    records, _ = _panel()
+    targets = [r for r in records if r["category"] in
+               ("call_only", "triplet_combined")]
+    assert len(targets) == 6
+    for record in targets:
+        ref = record["messages"][2]["content"]
+        swapped = re.sub(
+            r"CALL (\w+)\((\d+), (\d+)\) -> aire",
+            r"CALL \1(\3, \2) -> aire", ref)
+        assert swapped != ref
+        row = score_triplet(record, swapped)
+        assert row["parse"] and row["run"], row
+        assert row["vm_faithful_dev"], row
+        assert not row["call_form"], row
+        assert not row["component_diagnostic"], row
+        assert not row["full_compliance"], row
+        extra = ref[:-3] + "! aire\n```"
+        row = score_triplet(record, extra)
+        assert not row["call_form"], row
+        assert not row["full_compliance"], row
+    broken = copy.deepcopy(records[0])
+    broken["messages"] = [m for m in broken["messages"]
+                          if m["role"] != "assistant"]
+    with pytest.raises(ValueError, match="sans référence"):
+        score_triplet(broken, records[0]["messages"][2]["content"])

@@ -156,3 +156,50 @@ régénérée avant toute mesure :
 (cas et calendrier inchangés, seul `protocol_sha256`
 change). Aucune génération ni entraînement ; banc figé
 fermé, Shion désactivé.
+
+## Intégration Ylan + isolation §3 (20 déc. 2026, feu vert Axel)
+
+Astra a retiré sa piste AST (aucun défaut reproductible ;
+voir `shion_data/AST_DIAGNOSTIC_REVIEW.md`). Un seul
+commit d'intégration sur PR #13, sans fusion de
+branches :
+
+- **Contrôle strict de Ylan retenu** (`3788343`) :
+  `call_form` exige exactement deux paires
+  CALL/affichage de niveau supérieur, nom et destination
+  imposés, **arguments exacts dans l'ordre demandé**,
+  aucune autre action de niveau supérieur. Arguments
+  permutés (trace juste, produit commutatif), appel
+  supplémentaire et affichage en dur échouent. Référence
+  absente du record : refus fail-closed propre au lieu
+  d'une exception non contrôlée. Les deux points laissés
+  ouverts plus haut (ordre des arguments, appel
+  supplémentaire) sont ainsi tranchés.
+- **Isolation du composant (audit §3, Ylan 7878547813)** :
+  pas d'écriture de `_retour` dans le trou assignation,
+  pas de réaffectation dans le trou retour, `_retour`
+  combiné dépendant de la variable intermédiaire
+  demandée (référencée, sans refaire le calcul depuis
+  les paramètres). Les 9 variantes (3 par famille) sont
+  des négatifs committés : formes brutes et
+  préservation vraies, `component_isolation` faux,
+  violation classée en diagnostic séparé,
+  `component_diagnostic` et `full_compliance` faux.
+  Le parcours à blanc transporte les deux champs.
+- Ancre manifeste résultante :
+  `a42b418e96c17f048280ff4939425fb0a53fcf2b5a819cb161155ce9f4711be7`
+  (cas, prompts et calendrier inchangés ; seul
+  `protocol_sha256` change). Les ancres citées dans les
+  sections antérieures sont historiques et remplacées
+  par celle-ci.
+- Hors intégration, à décider avant toute mesure :
+  politique de format des blocs (audit §4, diagnostics
+  de format séparés des scores bruts) et validation
+  d'ancre de l'appel direct `run_dry_run` (audit §5).
+
+Aucune génération ni entraînement ; reprise du
+diagnostic des causes d'échec sur les familles non
+maîtrisées seulement après rejeu de Ylan de ce commit,
+sans recycler les 24 cas et avant tout nouvel
+entraînement. Banc figé fermé, Shion désactivé, 7B
+référence externe uniquement.

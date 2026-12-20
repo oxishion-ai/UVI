@@ -429,11 +429,41 @@ def _imposed_scoped_constructs(code, imposed, calls):
 
 
 def _extra_call_check(record, code, defs, calls):
-    """Appel hors exemples sur la fonction réellement définie."""
+    """Appel hors exemples sur la fonction réellement définie.
+
+    Lot boucles (Ylan @ 3788343) : ``parameter_controls``
+    validé fail-closed — un contrôle par paramètre, un seul
+    paramètre touché, résultat différent de la base — puis
+    base et contrôles exécutés séparément sur le candidat
+    d'origine, sans requête modèle supplémentaire. Le
+    comparatif 24 garde son appel unique ``extra_call``.
+    """
     from shion_data.synthetic import verify_code
     semantic = record["semantic_check"]
-    if semantic["type"] != "extra_call":
-        raise ValueError("semantic_check inconnu: %r" % (semantic,))
+    if semantic["type"] == "extra_call":
+        probes = [(semantic["args"],
+                   semantic["expected_extra"])]
+    elif semantic["type"] == "parameter_controls":
+        base = semantic["base_args"]
+        controls = semantic["controls"]
+        if len(controls) != len(base):
+            raise ValueError(
+                "contrôles de paramètres incomplets")
+        probes = [(base, semantic["base_output"])]
+        for idx, control in enumerate(controls):
+            args = control["args"]
+            if (control["parameter_index"] != idx
+                    or len(args) != len(base)
+                    or [j for j, (a, b) in enumerate(
+                        zip(args, base)) if a != b] != [idx]
+                    or control["expected_extra"]
+                    == semantic["base_output"]):
+                raise ValueError(
+                    "contrôle de paramètre non discriminant")
+            probes.append((args, control["expected_extra"]))
+    else:
+        raise ValueError(
+            "semantic_check inconnu: %r" % (semantic,))
     imposed, _params = imposed_signature(record)
     if imposed in defs:
         name = imposed
@@ -443,23 +473,20 @@ def _extra_call_check(record, code, defs, calls):
         return False
     if name not in calls:
         return False
-    # Audit 7878220965 : quand le lot fournit un appel hors
-    # exemples par paramètre, tous sont exécutés et chacun
-    # doit produire son résultat attendu ; sinon repli sur
-    # l'appel unique historique.
-    extras = semantic.get("extra_calls") or [{
-        "args": semantic["args"],
-        "expected_extra": semantic["expected_extra"]}]
-    variant = code.rstrip("\n")
-    for extra in extras:
-        args = ", ".join(str(a) for a in extra["args"])
-        variant += ("\nCALL %s(%s) -> controle_hors_exemples\n"
-                    "! controle_hors_exemples\n" % (name, args))
-    expected = list(record["expected_output"]) + [
-        extra["expected_extra"] for extra in extras]
-    check = verify_code(variant, expected)
-    return bool(check["parse"] and check["run"]
-                and check["vm_agree"] and check["output_match"])
+    for values, expected_extra in probes:
+        args = ", ".join(str(a) for a in values)
+        variant = (code.rstrip("\n")
+                   + "\nCALL %s(%s) -> controle_hors_exemples\n"
+                     "! controle_hors_exemples\n"
+                   % (name, args))
+        expected = list(record["expected_output"]) + [
+            expected_extra]
+        check = verify_code(variant, expected)
+        if not (check["parse"] and check["run"]
+                and check["vm_agree"]
+                and check["output_match"]):
+            return False
+    return True
 
 
 def _required_constructs(category):

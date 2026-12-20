@@ -94,7 +94,8 @@ PROTOCOL = {
     "micro": "hors protocole (diagnostic 7B d'abord) ; aucun "
              "run Micro décidé ici",
     "primary_criteria": ["parse", "component_diagnostic",
-                         "provided_parts_preserved"],
+                         "provided_parts_preserved",
+                         "component_isolation"],
     "component_diagnostics": {
         "assignment_form": "assignation(s) intermédiaire(s) "
                            "dans le corps de la DEF imposée "
@@ -104,14 +105,18 @@ PROTOCOL = {
         "retour_form": "_retour assigné dans le corps de la "
                        "DEF imposée ; aucun affichage dans "
                        "la fonction",
-        "call_form": "CALL Nom(...) -> destination imposée "
-                     "par la consigne (`aire`) au niveau "
-                     "supérieur, chaque appel immédiatement "
-                     "suivi de l'affichage de sa destination "
-                     "avant réaffectation ; aucun appel en "
-                     "expression ; toute autre destination ou "
-                     "affichage en dur échoue (audits "
-                     "7878142035/7878220965)",
+        "call_form": "exactement deux CALL au niveau "
+                     "supérieur, nom et destination imposés "
+                     "(`aire`), arguments exacts dans "
+                     "l'ordre demandé, chacun immédiatement "
+                     "suivi de l'affichage de la destination "
+                     "imposée, aucune autre action de niveau "
+                     "supérieur ; aucun appel en expression ; "
+                     "renommage, affichage en dur, arguments "
+                     "permutés ou appel supplémentaire "
+                     "échouent (audits 7878142035/7878220965, "
+                     "contrat Ylan 3788343, feu vert Axel "
+                     "2026-12-20)",
     },
     "provided_parts_preserved": "contrainte d'isolation "
         "(Ylan 6426774743) : les instructions fournies hors "
@@ -128,7 +133,8 @@ PROTOCOL = {
     "separate_diagnostics": ["stop_reason", "tokens",
                              "parser_errors",
                              "extraction_only",
-                             "provided_parts_rewritten"],
+                             "provided_parts_rewritten",
+                             "component_isolation_violation"],
     "secondary_metrics": ["run", "vm_faithful_dev",
                           "imposed_name_compliance",
                           "signature_compliance",
@@ -140,6 +146,7 @@ PROTOCOL = {
                        "signature_compliance AND "
                        "assignment_form AND retour_form AND "
                        "call_form AND provided_parts_preserved "
+                       "AND component_isolation "
                        "AND no forbidden construct "
                        "(boucle/condition/DEF supplémentaire/"
                        "UnknownNode), même cas, toutes "
@@ -151,7 +158,8 @@ PROTOCOL = {
         "testé ; composants isolés réussis et combiné échoué "
         "sur le même calcul/arité = indice de composition, "
         "composant isolé échoué = composant à travailler ; "
-        "cas provided_parts_rewritten exclus de toute "
+        "cas provided_parts_rewritten ou en violation "
+        "d'isolation du composant exclus de toute "
         "lecture de composition ; pas de généralisation à "
         "partir de 12 cas",
     "exclusions": [
@@ -163,6 +171,24 @@ PROTOCOL = {
         "Shion reste désactivé par défaut",
         "banc figé fermé",
     ],
+    "component_isolation": "audit §3 (7878220965), "
+        "négatifs avant toute mesure (Ylan 7878547813, feu "
+        "vert Axel 2026-12-20) : dans le trou assignation, "
+        "aucune écriture de _retour (celle fournie suit) ; "
+        "dans le trou retour, aucune réaffectation de la "
+        "variable intermédiaire fournie ni d'autre écriture "
+        "que _retour ; en combiné, le _retour final doit "
+        "dépendre de la variable intermédiaire demandée "
+        "(référencée, sans refaire le calcul depuis les "
+        "paramètres). Une violation est classée "
+        "component_isolation_violation, diagnostic séparé "
+        "des formes brutes, et conditionne "
+        "component_diagnostic et full_compliance ; les 9 "
+        "variantes (3 par famille) sont des négatifs "
+        "committés",
+    "call_pair_contract": "exactly two top-level calls, "
+        "specified arguments in order, each directly "
+        "followed by printing its imposed destination",
     "budget": {"retries": 0, "repairs": 0, "training": 0,
                "frozen_bench_access": 0,
                "wall_clock_max_minutes_per_execution": 90},
@@ -533,6 +559,64 @@ def _provided_parts_preserved(record, nodes, engine):
                 and _scope_preserved(top, *top_parts))
 
 
+def _component_isolation(record, nodes, engine, params):
+    """Isolation du composant testé dans son trou (audit §3).
+
+    La préservation du squelette ne suffit pas : le trou ne
+    doit contenir que le composant demandé.
+    - assignment_only : aucune écriture de ``_retour`` dans
+      le trou (celle fournie suit le trou) ;
+    - retour_only : aucune réaffectation dans le trou autre
+      que ``_retour`` (la variable intermédiaire fournie
+      n'est ni modifiée ni compensée) ;
+    - triplet_combined : le ``_retour`` final dépend de la
+      variable intermédiaire demandée — il la référence et
+      ne refait pas le calcul depuis les paramètres (une
+      intermédiaire inutilisée ne suffit pas) ;
+    - call_only : corps entièrement fourni, le contrat de
+      paires CALL exactes porte l'isolation.
+    """
+    import re
+
+    defs = [n for n in nodes if isinstance(n, engine.DefNode)]
+    if len(defs) != 1:
+        return False
+    body = defs[0].body
+    _header, (prefix, suffix, _has_hole), _top = \
+        _provided_parts(record, engine)
+    hole = body[len(prefix):len(body) - len(suffix)] \
+        if len(body) >= len(prefix) + len(suffix) else []
+    category = record["category"]
+    if category == "assignment_only":
+        return bool(hole) and all(
+            isinstance(n, engine.AssignNode)
+            and n.var != "_retour" and not n.is_call
+            for n in hole)
+    if category == "retour_only":
+        return bool(hole) and all(
+            isinstance(n, engine.AssignNode)
+            and n.var == "_retour" and not n.is_call
+            for n in hole)
+    if category == "call_only":
+        return True
+    # triplet_combined
+    retour = [n for n in body
+              if isinstance(n, engine.AssignNode)
+              and n.var == "_retour"]
+    if not retour:
+        return False
+    final = retour[-1]
+    before = body[:body.index(final)]
+    intermediate = {
+        n.var for n in before
+        if isinstance(n, engine.AssignNode)
+        and n.var != "_retour" and not n.is_call}
+    identifiers = set(re.findall(r"[A-Za-z_]\w*",
+                                 final.expr))
+    return bool(identifiers & intermediate
+                and not identifiers & set(params))
+
+
 def score_triplet(record, text):
     """Scorer du lot triplet, contrat fixé avant test à blanc
     (Ylan 6426697054). Aucune génération ici.
@@ -542,15 +626,23 @@ def score_triplet(record, text):
       (vaut aussi pour le combiné) ;
     - retour_form : _retour assigné dans la DEF imposée,
       aucun affichage dans la fonction ;
-    - call_form : au moins deux CALL imposés au niveau
-      supérieur, destination imposée par la consigne
-      (`aire`), chaque appel immédiatement suivi de
-      l'affichage de sa destination avant réaffectation,
-      aucun appel en expression ; un renommage de la
-      destination (audit 7878142035) ou un premier
-      affichage en dur masquant un appel incorrect
-      (audit 7878220965) échoue même si la trace est
-      juste ;
+    - call_form : exactement deux CALL au niveau
+      supérieur, nom et destination imposés (`aire`),
+      arguments exacts dans l'ordre demandé, chacun
+      immédiatement suivi de l'affichage de la destination
+      imposée, aucune autre action de niveau supérieur,
+      aucun appel en expression (contrat Ylan 3788343) ;
+      renommage, premier affichage en dur, arguments
+      permutés ou appel supplémentaire échouent même si la
+      trace est juste ; référence absente du record =
+      refus fail-closed, pas d'exception non contrôlée ;
+    - component_isolation : audit §3 — le trou ne contient
+      que le composant demandé (pas d'écriture _retour
+      dans le trou assignation, pas de réaffectation dans
+      le trou retour, _retour combiné dépendant de
+      l'intermédiaire) ; violation classée séparément des
+      formes brutes, conditionne component_diagnostic et
+      full_compliance ;
     - provided_parts_preserved : contrainte d'isolation
       (Ylan 6426774743) — instructions fournies hors trous
       préservées en signatures AST (mise en forme tolérée,
@@ -645,24 +737,41 @@ def score_triplet(record, text):
              or re.search(r"\b%s\s*\(" % re.escape(imposed),
                           n.expr))
         for n in all_nodes)
-    # Lien appel -> affichage (audit 7878220965) : chaque
-    # CALL de niveau supérieur doit être immédiatement suivi
-    # de l'affichage de sa destination, avant toute
-    # réaffectation ; un premier affichage en dur suivi du
-    # second `! aire` ne suffit plus.
-    def _call_display_linked(call):
-        index = nodes.index(call)
-        return (index + 1 < len(nodes)
-                and isinstance(nodes[index + 1],
-                               engine.PrintNode)
-                and nodes[index + 1].expr.strip() == call.dest)
-    call_form = bool(
-        imposed_dest is not None
-        and len(top_calls) >= 2
-        and all(n.dest == imposed_dest
-                and _call_display_linked(n)
-                for n in top_calls)
-        and not call_in_expression)
+    # Contrat de paires exactes (Ylan 3788343) : exactement
+    # deux actions CALL/affichage de niveau supérieur, dans
+    # l'ordre, arguments exacts dans l'ordre demandé lus de
+    # la référence du record (aucun accès côté modèle).
+    actions = [n for n in nodes
+               if not isinstance(
+                   n, (engine.DefNode, engine.SignatureNode))]
+    reference = next(
+        (m["content"] for m in record["messages"]
+         if m["role"] == "assistant"), None)
+    if reference is None:
+        raise ValueError(
+            "record triplet sans référence: %s (fail-closed)"
+            % record["id"])
+    try:
+        expected_nodes = engine.UVIParser(
+            engine.UVILexer()).parse_program(
+                extract_code(reference).splitlines())
+    except Exception:
+        expected_nodes = []
+    expected_calls = [n for n in expected_nodes
+                      if isinstance(n, engine.CallNode)]
+    pairs_ok = len(actions) == 4 \
+        and len(expected_calls) == 2 and all(
+            isinstance(call, engine.CallNode)
+            and call.name == imposed
+            and call.dest == imposed_dest
+            and tuple(_norm_expr(a) for a in call.args)
+            == tuple(_norm_expr(a) for a in target.args)
+            and isinstance(show, engine.PrintNode)
+            and show.expr.strip() == imposed_dest
+            for call, show, target in zip(
+                actions[::2], actions[1::2], expected_calls))
+    call_form = bool(imposed_dest is not None and pairs_ok
+                     and not call_in_expression)
     name_ok = bool(len(imposed_defs) == 1 and top_calls)
     signature_ok = bool(
         len(imposed_defs) == 1
@@ -688,6 +797,12 @@ def score_triplet(record, text):
         check["parse"]
         and _provided_parts_preserved(record, nodes, engine))
     rewritten = bool(check["parse"] and not preserved)
+    isolation = bool(
+        check["parse"]
+        and _component_isolation(record, nodes, engine,
+                                 params))
+    isolation_violation = bool(check["parse"]
+                               and not isolation)
     component = {
         "assignment_only": assignment_form,
         "retour_only": retour_form,
@@ -698,11 +813,11 @@ def score_triplet(record, text):
     }[record["category"]]
     # Une réécriture des parties fournies n'est pas un
     # succès du composant isolé, même valeurs justes.
-    component = bool(component and preserved)
+    component = bool(component and preserved and isolation)
     full = bool(check["parse"] and check["run"] and vm
                 and name_ok and signature_ok
                 and assignment_form and retour_form
-                and call_form and preserved
+                and call_form and preserved and isolation
                 and not forbidden)
     return {
         "id": record["id"], "category": record["category"],
@@ -716,6 +831,9 @@ def score_triplet(record, text):
         "component_diagnostic": bool(component),
         "provided_parts_preserved": preserved,
         "provided_parts_rewritten": rewritten,
+        "component_isolation": isolation,
+        "component_isolation_violation":
+            isolation_violation,
         "imposed_name_compliance": name_ok,
         "signature_compliance": signature_ok,
         "semantic_check_passed": semantic_ok,

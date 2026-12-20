@@ -143,3 +143,32 @@ test de régression commité. Ancre régénérée :
 `protocol_sha256` et les empreintes `semantic_check`
 des 6 cas changent). Aucune génération ni entraînement ;
 banc figé fermé, Shion désactivé.
+
+## Intégration des contrats de Ylan (20 déc. 2026, feu vert Axel)
+
+Astra a retiré sa piste AST (aucun défaut reproductible,
+convergence Piko/Ylan/Astra ; voir
+`shion_data/AST_DIAGNOSTIC_REVIEW.md`). Un seul commit
+d'intégration sur PR #13, sans fusion de branches,
+reprend verbatim le contrat scorer de Ylan
+(`ylan/ast-audit-diagnostic-guards` @ `3788343`) :
+`parameter_controls` — base hors exemples plus une
+variation discriminante par paramètre, validée
+fail-closed au scoring (complet, un seul paramètre
+touché, résultat différent de la base), base et contrôles
+exécutés séparément sur le candidat d'origine, sans
+requête modèle supplémentaire. Il remplace le schéma
+`extra_calls` de la section précédente (même faux positif
+fermé, contrat plus strict). Les 9 mutants « paramètre
+ignoré » sont rejetés, références 6/6. Ancre manifeste
+résultante, identique à celle de la branche de Ylan :
+`fd7d1c0349b4bb845f8e46a034b9bcd9f8aa5dc7e13a7fedb773f03dbc0a3938`
+(consignes, codes et calendrier inchangés ; seuls
+`protocol_sha256` et les empreintes `semantic_check`
+changent par rapport à l'ancre précédente). Les ancres
+citées dans les sections antérieures sont historiques et
+remplacées par celle-ci. Aucune génération ni
+entraînement ; reprise du diagnostic des causes d'échec
+seulement après rejeu de Ylan de ce commit. Banc figé
+fermé, Shion désactivé, 7B référence externe uniquement,
+24 cas non recyclés.

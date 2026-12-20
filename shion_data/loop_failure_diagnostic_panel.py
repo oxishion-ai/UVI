@@ -97,14 +97,6 @@ PROTOCOL = {
                        "structural_scoped_imposed AND "
                        "imposed_name_compliance AND "
                        "signature_compliance (same case)",
-    "semantic_check": "un appel hors exemples par "
-                      "paramètre (audit 7878220965) : chaque "
-                      "variation ne change qu'un paramètre "
-                      "par rapport au second appel et change "
-                      "réellement le résultat attendu, "
-                      "vérifié à la génération avant tout "
-                      "lancement ; tous les appels doivent "
-                      "produire leur résultat",
     "exclusions": [
         "les 24 cas du comparatif Qwen/Micro ne sont ni "
         "recyclés ni réutilisés comme entraînement",
@@ -113,6 +105,10 @@ PROTOCOL = {
         "Shion reste désactivé par défaut",
         "banc figé fermé",
     ],
+    "semantic_controls": "one independent output-changing "
+                         "variation per parameter; baseline "
+                         "and controls run on the original "
+                         "candidate, no extra model requests",
     "budget": {"retries": 0, "repairs": 0, "training": 0,
                "frozen_bench_access": 0,
                "wall_clock_max_minutes_per_execution": 90},
@@ -133,31 +129,30 @@ PROTOCOL = {
 }
 
 
-def _extra_calls(base_args, param_names, run_fn, candidates):
-    """Un appel hors exemples par paramètre (audit
-    7878220965) : chaque variation ne change qu'un paramètre
-    par rapport au second appel et doit changer le résultat
-    attendu, vérifié ici avant tout lancement — sinon un
-    paramètre remplacé par une constante passerait."""
-    base_expected = run_fn(*base_args)
-    extras = []
-    for index, name in enumerate(param_names):
-        chosen = None
-        for value in candidates[index]:
-            if value == base_args[index]:
-                continue
-            args = list(base_args)
-            args[index] = value
-            if run_fn(*args) != base_expected:
-                chosen = args
+def _parameter_controls(base, oracle):
+    """Fixed one-parameter interventions, each observable
+    by its oracle (Ylan, branche
+    ylan/ast-audit-diagnostic-guards @ 3788343)."""
+    expected = oracle(*base)
+    controls = []
+    for index in range(len(base)):
+        for delta in range(1, 21):
+            args = list(base)
+            args[index] += delta
+            actual = oracle(*args)
+            if actual != expected:
+                controls.append({
+                    "parameter_index": index, "args": args,
+                    "expected_extra": str(actual)})
                 break
-        if chosen is None:
+        else:
             raise ValueError(
-                "aucune variation efficace pour %s" % name)
-        extras.append({
-            "varied_param": name, "args": chosen,
-            "expected_extra": str(run_fn(*chosen))})
-    return extras
+                "Aucune variation discriminante pour le "
+                "paramètre")
+    return {"type": "parameter_controls",
+            "base_args": list(base),
+            "base_output": str(expected),
+            "controls": controls}
 
 
 def _rec(cat, idx, prompt, code, expected, semantic):
@@ -216,17 +211,11 @@ def generate_panel(eval_prompt_hashes=(), eval_output_hashes=()):
             "renvoie ce nombre de tours. Premier appel "
             "(%d, %d), second appel (%d, %d)."
             % (fn, stock, retrait, stock2, retrait))
-        extras = _extra_calls(
-            (stock2, retrait), ("restant", "retrait"), run,
-            ([stock2 + retrait, stock2 + 2 * retrait],
-             [retrait + 1, retrait + 2, retrait + 3,
-              max(1, retrait - 1), retrait + 5]))
+        extra = (stock2 + retrait, retrait)
         records.append(_rec(
             "def_while_countdown_named", i, prompt, code,
             [str(run(stock, retrait)), str(run(stock2, retrait))],
-            {"type": "extra_call", "args": extras[0]["args"],
-             "expected_extra": extras[0]["expected_extra"],
-             "extra_calls": extras}))
+            _parameter_controls(extra, run)))
 
     # Famille B : condition dans la répétition avec plafond,
     # branche descendante (différente du comparatif : seuil
@@ -238,12 +227,10 @@ def generate_panel(eval_prompt_hashes=(), eval_output_hashes=()):
             rng.randint(4, 8), rng.randint(14, 26)
         depart2 = depart + rng.randint(6, 12)
 
-        def run(a, passages=None, cap=None):
+        def run(a, n, cap):
             total = a
-            for _ in range(tours if passages is None
-                           else passages):
-                total += 3 if total < (
-                    plafond if cap is None else cap) else -2
+            for _ in range(n):
+                total += 3 if total < cap else -2
             return total
 
         code = (HEADER + "DEF %s(valeur, passages, plafond) ->\n"
@@ -268,21 +255,12 @@ def generate_panel(eval_prompt_hashes=(), eval_output_hashes=()):
             % (fn, depart, tours, plafond,
                depart2, tours, plafond))
         extra_start = plafond + rng.randint(1, 6)
-        extras = _extra_calls(
-            (depart2, tours, plafond),
-            ("valeur", "passages", "plafond"),
-            lambda a, p, c: run(a, p, c),
-            ([extra_start, extra_start + 7, depart2 + 11],
-             [tours + 1, tours + 2, tours + 3,
-              max(1, tours - 1), tours + 5],
-             [plafond + 6, plafond + 12,
-              max(2, plafond - 6), plafond + 20]))
         records.append(_rec(
             "def_condition_loop_cap_named", i, prompt, code,
-            [str(run(depart)), str(run(depart2))],
-            {"type": "extra_call", "args": extras[0]["args"],
-             "expected_extra": extras[0]["expected_extra"],
-             "extra_calls": extras}))
+            [str(run(depart, tours, plafond)),
+             str(run(depart2, tours, plafond))],
+            _parameter_controls(
+                (extra_start, tours, plafond), run)))
 
     prompts = [r["messages"][1]["content"] for r in records]
     codes = [r["messages"][2]["content"] for r in records]
