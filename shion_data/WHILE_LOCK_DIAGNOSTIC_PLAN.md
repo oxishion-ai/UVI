@@ -137,13 +137,36 @@ brut jamais journalisé ; provenance factice imposée à
 toute injection, rapport réel réservé au backend llama
 étiqueté. Aucune inférence dans ce passage.
 
+Deux points avant de charger le 7B (Ylan 6433033131,
+rejeu `78f37e1` 87/87, compteurs d'arrêt partiel et
+motifs assainis confirmés), traités sans génération :
+(1) validation finale ancre/calendrier du runner avant
+ouverture du backend au CLI — ancre invalide fournie par
+le chargeur simulé = 0 activation, 0 appel ; (2) budget
+mural effectif sur la requête en cours — timeout
+transport plafonné au budget restant (et au timeout
+épinglé par cas, refusé au-delà dans le transport),
+réponse ou échec rendus après l'échéance comptés
+`wall_clock_overrun` distincts (tentée, non mesurée, pas
+un échec technique, texte écarté), reste non-envoyé, et
+rapport partiel durable écrit (fsync) dans la
+réservation avant chaque appel (entrée `in_flight`) puis
+après chaque entrée, récupérable si le processus est
+interrompu — un timeout externe seul ne laisse plus la
+réservation vide. Témoins simulés : ancre invalide CLI,
+dépassement en vol (plafonds 180 s puis 100 s, réponse à
+5 450 s non mesurée), timeout en vol, interruption
+pendant la 3e requête (partiel : 2 mesurées, 1 en cours,
+21 non-envoyées).
+
 Manifeste hashes seuls :
 `shion_data/data/while_lock_diagnostic_panel_manifest.json`,
-ancre `8282bfd9edc9c382c1dfe0467d97548a707245879d4185a7ef02f2e83738e604`
+ancre `11c4a424f2aa7a41616c43ca2033e9fe17364cd658bcd99914a03c038741b213`
 figée avant génération (seul `protocol_sha256` a changé
-pour ce passage, cas et calendrier identiques).
+pour ces deux points, cas et calendrier identiques).
 
 **Aucune génération avant revue Ylan** de ce plan, du
-scorer diagnostic, du lanceur à blanc et du passage réel
-simulé. Aucun entraînement, banc figé fermé, rien
-fusionné, Shion désactivé.
+scorer diagnostic, du lanceur à blanc, du passage réel
+simulé et des deux points 6433033131. Aucun
+entraînement, banc figé fermé, rien fusionné, Shion
+désactivé.

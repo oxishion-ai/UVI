@@ -181,11 +181,40 @@ PROTOCOL = {
                               "length), motif brut jamais "
                               "journalisé ; aucune "
                               "inférence avant revue",
+    "validation_before_backend": "validation finale "
+                              "ancre/calendrier du "
+                              "runner avant ouverture "
+                              "du backend au CLI "
+                              "(Ylan 6433033131, rejeu "
+                              "78f37e1 87/87) : ancre "
+                              "invalide du chargeur = "
+                              "0 activation, 0 appel",
+    "wall_clock_in_flight": "budget mural effectif sur "
+                            "la requête en cours "
+                            "(Ylan 6433033131) : timeout "
+                            "transport plafonné au "
+                            "budget restant et au "
+                            "timeout épinglé par cas ; "
+                            "réponse ou échec rendus "
+                            "après l'échéance comptés "
+                            "wall_clock_overrun "
+                            "distincts (tentée, non "
+                            "mesurée, pas un échec "
+                            "technique), reste "
+                            "non-envoyé ; rapport "
+                            "partiel durable dans la "
+                            "réservation avant chaque "
+                            "appel (in_flight) et après "
+                            "chaque entrée, récupérable "
+                            "si le processus est "
+                            "interrompu",
     "gate": "aucune génération avant revue Ylan du plan, du "
             "scorer diagnostic, du témoin à blanc du "
-            "lanceur (journal par sonde) et du passage "
+            "lanceur (journal par sonde), du passage "
             "réel simulé (arrêt partiel, compteurs "
-            "séparés, motifs assainis)",
+            "séparés, motifs assainis) et des deux points "
+            "6433033131 (validation avant backend, budget "
+            "en vol + rapport partiel durable)",
 }
 
 # (nom, appels affichés, base hors exemples)

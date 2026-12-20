@@ -1,4 +1,4 @@
-"""Passage réel simulé WHILE (Ylan 6432595148).
+"""Passage réel simulé WHILE (Ylan 6432595148, 6433033131).
 
 Rejeu 90a1d9d 81/81 à blanc ; mode réel absent donc non
 validé. Témoins simulés uniquement (backend injecté,
@@ -108,13 +108,17 @@ def test_simulated_partial_stop_counters_separate():
                 "stop_reason": "length" if n == 5 else "stop",
                 "tokens": 42}
 
-    ticks = {"t": 0.0}
+    ticks = {"t": 0.0, "after_seventh": 0}
 
     def monotonic():
-        # Échéance atteinte après 7 tentatives : les
-        # contrôles avant requête 8+ dépassent le budget.
+        # Échéance atteinte après 7 tentatives rendues :
+        # le contrôle post-réponse de la 7e est encore dans
+        # le budget, les contrôles avant requête 8+
+        # dépassent le budget (non-envoyées).
         if len(calls) >= 7:
-            return BUDGET["wall_clock_max_seconds"] + 1.0
+            ticks["after_seventh"] += 1
+            if ticks["after_seventh"] > 1:
+                return BUDGET["wall_clock_max_seconds"] + 1.0
         return ticks["t"]
 
     report = run_while_real(
@@ -242,3 +246,152 @@ def test_cli_without_confirmation_no_activation(tmp_path):
              backend_factory=factory)
     assert opened == []
     assert not (tmp_path / "r.json").exists()
+
+
+def test_cli_invalid_anchor_zero_activation_zero_call(tmp_path):
+    # Ylan 6433033131 point 1 : ancre invalide fournie par
+    # le chargeur simulé -> validation finale avant
+    # ouverture du backend, 0 activation, 0 appel.
+    import copy
+    records, anchor = load_while_panel()
+    tampered = copy.deepcopy(anchor)
+    tampered["manifest_sha256"] = "0" * 64
+    opened, calls = [], []
+
+    @contextlib.contextmanager
+    def factory(gguf, server, port=0):
+        opened.append(True)
+        backend = _reference_backend(records, calls)
+        backend.provenance = _fake_provenance()
+        yield backend
+
+    out = tmp_path / "invalid-anchor.json"
+    with pytest.raises(SystemExit, match="avant activation"):
+        main(["--run-qwen-while",
+              "--confirm-real-generation",
+              "--gguf", "x.gguf",
+              "--llama-server", "llama-server",
+              "--out", str(out)],
+             backend_factory=factory,
+             panel_loader=lambda: (records, tampered))
+    assert opened == []
+    assert calls == []
+
+
+def test_in_flight_overrun_not_measured_timeout_capped():
+    # Ylan 6433033131 point 2 : réponse rendue après
+    # l'échéance (5 500 s > 5 400 s) non mesurée,
+    # dépassement en vol distinct, reste non-envoyé ;
+    # timeout transport plafonné au budget restant.
+    records, anchor = load_while_panel()
+    by_id = {r["id"]: r for r in records}
+    caps, calls = [], []
+    clock = {"t": 0.0}
+
+    def backend(request, settings, timeout_seconds=None):
+        calls.append(request["case_id"])
+        caps.append(timeout_seconds)
+        if len(calls) == 1:
+            clock["t"] += 5300.0
+        else:
+            clock["t"] += 150.0
+        return {"text": by_id[request["case_id"]][
+                    "messages"][2]["content"],
+                "stop_reason": "stop", "tokens": 42}
+
+    report = run_while_real(
+        records, anchor, backend,
+        provenance=_fake_provenance(),
+        monotonic=lambda: clock["t"])
+    # 1re requête : plafond épinglé 180 s ; 2e : budget
+    # restant 100 s seulement.
+    assert caps == [180, 100.0]
+    assert report["partial"] is False
+    assert report["generations_attempted"] == 2
+    assert report["generations_measured"] == 1
+    assert report["generations_wall_clock_overrun"] == 1
+    assert report["generations_infra_failure"] == 0
+    assert report["generations_not_sent"] == 22
+    assert report["complete_pairs"] == 0
+    journal = report["journal"]
+    assert journal[0]["status"] == "completed"
+    assert journal[1]["status"] == \
+        "wall_clock_overrun_in_flight"
+    assert journal[1]["stop_reason"] == \
+        "wall_clock_budget_exceeded_in_flight"
+    assert journal[1]["attempt"] == 1
+    assert journal[1]["completed"] is False
+    assert all(j["status"] == "not_sent_wall_clock"
+               for j in journal[2:])
+    agg = report["aggregate"]["total"]
+    assert agg["n"] == 1
+    assert agg["wall_clock_overrun"] == 1
+    assert agg["infra_failure"] == 0
+    assert agg["not_sent"] == 22
+    # Texte de la réponse en dépassement écarté du score.
+    assert report["rows"][1]["full_compliance"] is False
+    assert report["rows"][1]["infra_failure"] is False
+
+
+def test_in_flight_timeout_exception_is_overrun_not_infra():
+    records, anchor = load_while_panel()
+    clock = {"t": 0.0}
+
+    def backend(request, settings, timeout_seconds=None):
+        clock["t"] = BUDGET["wall_clock_max_seconds"] + 100.0
+        raise TimeoutError("transport simulé")
+
+    report = run_while_real(
+        records, anchor, backend,
+        provenance=_fake_provenance(),
+        monotonic=lambda: clock["t"])
+    assert report["generations_attempted"] == 1
+    assert report["generations_measured"] == 0
+    assert report["generations_wall_clock_overrun"] == 1
+    assert report["generations_infra_failure"] == 0
+    assert report["generations_not_sent"] == 23
+    assert "transport simulé" not in json.dumps(report)
+
+
+def test_cli_partial_report_durable_on_interruption(tmp_path):
+    # Interruption pendant la 3e requête : la réservation
+    # contient le rapport partiel récupérable (2 mesurées,
+    # 1 en cours tentée, reste non-envoyé), pas un vide.
+    records, anchor = load_while_panel()
+    by_id = {r["id"]: r for r in records}
+    calls = []
+
+    def backend(request, settings, timeout_seconds=None):
+        calls.append(request["case_id"])
+        if len(calls) == 3:
+            raise KeyboardInterrupt
+        return {"text": by_id[request["case_id"]][
+                    "messages"][2]["content"],
+                "stop_reason": "stop", "tokens": 42}
+
+    backend.provenance = _fake_provenance()
+
+    @contextlib.contextmanager
+    def factory(gguf, server, port=0):
+        yield backend
+
+    out = tmp_path / "partial.json"
+    with pytest.raises(KeyboardInterrupt):
+        main(["--run-qwen-while",
+              "--confirm-real-generation",
+              "--gguf", "x.gguf",
+              "--llama-server", "llama-server",
+              "--out", str(out)],
+             backend_factory=factory)
+    report = json.loads(out.read_text(encoding="utf-8"))
+    assert report["partial"] is True
+    assert report["fake_backend"] is True
+    assert report["scheduled_generations"] == 24
+    assert report["generations_attempted"] == 3
+    assert report["generations_measured"] == 2
+    assert report["generations_in_flight"] == 1
+    assert report["generations_not_sent"] == 21
+    assert report["journal"][2]["status"] == "in_flight"
+    assert report["journal"][2]["attempt"] == 1
+    assert all(j["status"] == "not_sent_partial_snapshot"
+               for j in report["journal"][3:])

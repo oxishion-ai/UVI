@@ -183,7 +183,7 @@
         "prompt_sha256": "32231be80951a1e0dd116ec8b3026944168bade291631847b9f11dc3af5cbf9b"
       }
     ],
-    "protocol_sha256": "0abbc5825d5828c705a3d2d1e24b439aeecc322121d386840f926d4a498fc05b",
+    "protocol_sha256": "ae0db06d51f60167bf46470c5d588483ddee5bb46ffaca0cded1e5319cf4075f",
     "scope": "lot WHILE distinct figé avant génération ; 24 initiaux, 6 boucles et 12 triplet non recyclés ; diagnostic, pas généralisation",
     "cases": [
       {
@@ -380,5 +380,5 @@
       }
     ]
   },
-  "manifest_sha256": "8282bfd9edc9c382c1dfe0467d97548a707245879d4185a7ef02f2e83738e604"
+  "manifest_sha256": "11c4a424f2aa7a41616c43ca2033e9fe17364cd658bcd99914a03c038741b213"
 }

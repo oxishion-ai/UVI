@@ -42,10 +42,28 @@ réel exige le backend llama étiqueté. Destination
 réservée en exclusif avant chargement du panel,
 ouverture/activation du backend et tout appel ;
 sorties protégées refusées.
+
+Ylan 6433033131 (21 déc. 2026, 00:02 Paris) : rejeu
+``78f37e1`` 87/87, compteurs d'arrêt partiel et motifs
+assainis confirmés ; deux points avant de charger le
+7B, traités ici sans génération : (1) validation finale
+ancre/calendrier du runner AVANT ouverture du backend
+au CLI (ancre invalide = 0 activation, 0 appel, même si
+le chargeur injecté la fournit) ; (2) budget mural
+effectif sur la requête en cours : timeout transport
+plafonné au budget restant (et au timeout épinglé par
+cas), réponse ou échec rendus après l'échéance comptés
+``wall_clock_overrun`` distincts (tentée, non mesurée,
+pas un échec technique), reste non-envoyé, et rapport
+partiel durable écrit dans la réservation avant chaque
+appel (entrée ``in_flight``) puis après chaque entrée,
+récupérable si le processus est interrompu — un timeout
+externe seul ne laisse plus la réservation vide.
 """
 from __future__ import annotations
 
 import argparse
+import inspect
 from contextlib import contextmanager
 import hashlib
 import json
@@ -159,6 +177,11 @@ def _aggregate(rows):
         out["measured"] = completed
         out["infra_failure"] = sum(
             1 for r in subset if r.get("infra_failure"))
+        out["wall_clock_overrun"] = sum(
+            1 for r in subset
+            if r.get("wall_clock_overrun"))
+        out["in_flight"] = sum(
+            1 for r in subset if r.get("in_flight"))
         out["not_sent"] = scheduled - attempted
         out["n"] = completed
         return out
@@ -214,9 +237,95 @@ def _aggregate(rows):
     }
 
 
+def validate_while_anchor_schedule(records, anchor):
+    """Validation finale ancre + calendrier (Ylan 6433033131).
+
+    Appelée par le CLI après réservation et chargement du
+    panel, AVANT ouverture/activation du backend : une
+    ancre invalide fournie par le chargeur est rejetée
+    avec 0 activation et 0 appel. Le runner la répète en
+    défense en profondeur avant toute requête."""
+    from shion_data.while_lock_diagnostic_dry_run import (
+        validate_anchor, validate_schedule)
+    manifest = validate_anchor(records, anchor)
+    schedule = validate_schedule(records, manifest)
+    manifest_sha = anchor.get("manifest_sha256")
+    if not isinstance(manifest_sha, str) \
+            or not _HEX64.match(manifest_sha):
+        raise ValueError("lot WHILE réel: empreinte de "
+                         "manifeste invalide (fail-closed)")
+    return manifest, schedule, manifest_sha
+
+
+def _accepts_kwarg(fn, name):
+    try:
+        params = inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return False
+    if name in params:
+        return True
+    return any(param.kind is inspect.Parameter.VAR_KEYWORD
+               for param in params.values())
+
+
+def _build_report(rows, journal, *, manifest,
+                  manifest_sha, settings, settings_sha,
+                  provenance, fake_backend, elapsed,
+                  partial=False):
+    generations = sum(1 for j in journal if j["sent"])
+    report = {
+        "schema_version": SCHEMA_VERSION,
+        "produced_by": PRODUCER,
+        "mode": "while_lock_diagnostic_real",
+        "partial": partial,
+        "fake_backend": fake_backend,
+        "generation_performed": bool(
+            not fake_backend and generations),
+        "model_score": bool(not fake_backend),
+        "manifest_sha256": manifest_sha,
+        "protocol_sha256": manifest["protocol_sha256"],
+        "scorer_sha256": scorer_identity(),
+        "settings": settings,
+        "settings_sha256": settings_sha,
+        "budget": dict(BUDGET),
+        # Compteurs distincts, arrêt partiel inclus :
+        # planifiées != tentées != mesurées ; échecs
+        # techniques, dépassement en vol, en cours et
+        # non-envoyés séparés.
+        "scheduled_generations": len(journal),
+        "generations": generations,
+        "generations_attempted": generations,
+        "generations_completed":
+            sum(1 for j in journal if j["completed"]),
+        "generations_measured":
+            sum(1 for j in journal if j["completed"]),
+        "generations_not_sent":
+            sum(1 for j in journal if not j["sent"]),
+        "generations_infra_failure":
+            sum(1 for j in journal
+                if j["status"] == "infra_failure"),
+        "generations_wall_clock_overrun":
+            sum(1 for j in journal
+                if j["status"]
+                == "wall_clock_overrun_in_flight"),
+        "generations_in_flight":
+            sum(1 for j in journal
+                if j["status"] == "in_flight"),
+        "complete_pairs": report_complete_pairs(rows),
+        "incomplete_pairs": report_incomplete_pairs(rows),
+        "wall_clock_seconds": round(elapsed, 3),
+        "rows": rows,
+        "aggregate": _aggregate(rows),
+        "journal": journal,
+        "provenance": provenance,
+    }
+    report["report_sha256"] = _canonical_sha256(report)
+    return report
+
+
 def run_while_real(records, anchor, backend, *,
                    provenance, fake_backend=True,
-                   monotonic=None):
+                   monotonic=None, progress_callback=None):
     """24 requêtes ordonnées par manifeste.
 
     ``backend(request, settings)`` rend un dict
@@ -225,7 +334,17 @@ def run_while_real(records, anchor, backend, *,
     d'arrêt non reconnu = échec technique du cas, sans
     relance, motif brut jamais recopié. Limite murale
     vérifiée avant chaque requête : le reste est
-    non-envoyé, pas un échec.
+    non-envoyé, pas un échec. Budget effectif en vol
+    (Ylan 6433033131) : si le backend accepte
+    ``timeout_seconds``, il reçoit le plafond
+    ``min(timeout épinglé par cas, budget restant)`` ;
+    une réponse ou un échec rendus après l'échéance sont
+    comptés ``wall_clock_overrun`` (tentée, non mesurée,
+    distinct de l'échec technique), le reste non-envoyé.
+    ``progress_callback`` reçoit un rapport partiel
+    durable avant chaque appel (entrée ``in_flight``) et
+    après chaque entrée terminée, récupérable en cas
+    d'interruption du processus.
 
     Provenance : par défaut tout backend passé ici est
     injecté, donc factice (``fake_backend=True``,
@@ -238,15 +357,9 @@ def run_while_real(records, anchor, backend, *,
     from shion_data.qwen_micro_comparison_evaluator import score
     from shion_data.synthetic import SYSTEM_PROMPT, prompt_digest
     from shion_data.while_lock_diagnostic_dry_run import (
-        _diagnostics, transmitted_prompt, validate_anchor,
-        validate_schedule)
-    manifest = validate_anchor(records, anchor)
-    schedule = validate_schedule(records, manifest)
-    manifest_sha = anchor.get("manifest_sha256")
-    if not isinstance(manifest_sha, str) \
-            or not _HEX64.match(manifest_sha):
-        raise ValueError("lot WHILE réel: empreinte de "
-                         "manifeste invalide (fail-closed)")
+        _diagnostics, transmitted_prompt)
+    manifest, schedule, manifest_sha = \
+        validate_while_anchor_schedule(records, anchor)
     if type(fake_backend) is not bool:
         raise ValueError(
             "lot WHILE réel: fake_backend doit être "
@@ -269,9 +382,75 @@ def run_while_real(records, anchor, backend, *,
     settings = pinned_settings()
     settings_sha = _canonical_sha256(settings)
     monotonic = monotonic or time.monotonic
+    wall_budget = BUDGET["wall_clock_max_seconds"]
     started = monotonic()
     by_id = {r["id"]: r for r in records}
     rows, journal = [], []
+
+    def zeroed_row(record, entry, *, sent, completed,
+                   infra, overrun=False, in_flight=False):
+        row = score(record, "")
+        for key in _ROW_KEYS:
+            row[key] = key == "infra_failure" and infra
+        row["sent"] = sent
+        row["completed"] = completed
+        row["wall_clock_overrun"] = overrun
+        row["in_flight"] = in_flight
+        row["condition"] = entry["condition"]
+        row["position_in_case"] = entry["position_in_case"]
+        return row
+
+    def journal_entry(sequence, entry, sent_sha, *,
+                      sent, completed, status, stop_reason,
+                      tokens, diagnostics):
+        return {
+            "sequence": sequence,
+            "case_id": entry["case_id"],
+            "category": entry["category"],
+            "condition": entry["condition"],
+            "position_in_case": entry["position_in_case"],
+            "attempt": 1 if sent else 0,
+            "sent": sent,
+            "completed": completed,
+            "status": status,
+            "prompt_sha256": sent_sha,
+            "messages_sha256": None,
+            "settings_sha256": settings_sha,
+            "stop_reason": stop_reason,
+            "tokens": tokens,
+            "diagnostics": diagnostics,
+        }
+
+    def emit_partial(extra_rows, extra_journal):
+        # Instantané partiel durable : entrées terminées +
+        # éventuelle entrée en cours + reste non-envoyé
+        # explicitement étiqueté instantané.
+        if progress_callback is None:
+            return
+        snap_rows = list(rows) + list(extra_rows)
+        snap_journal = list(journal) + list(extra_journal)
+        done = len(snap_journal)
+        for offset, entry in enumerate(
+                schedule[done:], start=done + 1):
+            record = by_id[entry["case_id"]]
+            snap_rows.append(zeroed_row(
+                record, entry, sent=False,
+                completed=False, infra=False))
+            snap_journal.append(journal_entry(
+                offset, entry, entry["prompt_sha256"],
+                sent=False, completed=False,
+                status="not_sent_partial_snapshot",
+                stop_reason="partial_snapshot_not_sent",
+                tokens=0,
+                diagnostics=_diagnostics(record, "")))
+        progress_callback(_build_report(
+            snap_rows, snap_journal, manifest=manifest,
+            manifest_sha=manifest_sha, settings=settings,
+            settings_sha=settings_sha,
+            provenance=provenance,
+            fake_backend=fake_backend,
+            elapsed=monotonic() - started, partial=True))
+
     for sequence, entry in enumerate(schedule, start=1):
         record = by_id[entry["case_id"]]
         prompt = transmitted_prompt(record, entry["condition"])
@@ -291,18 +470,42 @@ def run_while_real(records, anchor, backend, *,
             raise ValueError(
                 "lot WHILE réel: prompt transmis != "
                 "calendrier (fail-closed)")
-        infra = False
+        infra = overrun = False
         sent = completed = False
         text, stop_reason, tokens = "", "infra_failure", 0
-        if monotonic() - started \
-                >= BUDGET["wall_clock_max_seconds"]:
+        elapsed_before = monotonic() - started
+        if elapsed_before >= wall_budget:
             # Jamais envoyée : pas une tentative, pas un
             # échec technique. Compteurs distincts.
             stop_reason = "wall_clock_budget_exceeded"
         else:
             sent = True
+            # Rapport partiel durable AVANT l'appel :
+            # l'entrée en cours y figure tentée/non
+            # mesurée si le processus est interrompu.
+            inflight_row = zeroed_row(
+                record, entry, sent=True, completed=False,
+                infra=False, in_flight=True)
+            inflight_journal = journal_entry(
+                sequence, entry, sent_sha, sent=True,
+                completed=False, status="in_flight",
+                stop_reason="in_flight", tokens=0,
+                diagnostics=_diagnostics(record, ""))
+            inflight_journal["messages_sha256"] = \
+                _canonical_sha256(request["messages"])
+            emit_partial([inflight_row], [inflight_journal])
+            # Timeout transport plafonné au budget mural
+            # restant (et au timeout épinglé par cas).
+            timeout_cap = min(
+                settings["per_case_timeout_seconds"],
+                wall_budget - elapsed_before)
             try:
-                reply = backend(request, dict(settings))
+                if _accepts_kwarg(backend, "timeout_seconds"):
+                    reply = backend(
+                        request, dict(settings),
+                        timeout_seconds=timeout_cap)
+                else:
+                    reply = backend(request, dict(settings))
                 if not isinstance(reply, dict) \
                         or not isinstance(
                             reply.get("text"), str) \
@@ -324,76 +527,54 @@ def run_while_real(records, anchor, backend, *,
                 infra = True
                 text, stop_reason, tokens = \
                     "", "infra_failure", 0
-        row = score(record, text)
-        row["infra_failure"] = infra
-        if infra or not sent:
-            for key in _ROW_KEYS:
-                row[key] = key == "infra_failure" and infra
-        row["sent"] = sent
-        row["completed"] = completed
-        row["condition"] = entry["condition"]
-        row["position_in_case"] = entry["position_in_case"]
+            if monotonic() - started > wall_budget:
+                # Rendu après l'échéance (réponse ou échec,
+                # timeout transport inclus) : dépassement
+                # en vol distinct — tentée, non mesurée,
+                # pas un échec technique, texte écarté.
+                overrun = True
+                infra = False
+                completed = False
+                text = ""
+                stop_reason = \
+                    "wall_clock_budget_exceeded_in_flight"
+                tokens = 0
+        if completed:
+            row = score(record, text)
+            row["infra_failure"] = False
+            row["sent"] = True
+            row["completed"] = True
+            row["wall_clock_overrun"] = False
+            row["in_flight"] = False
+            row["condition"] = entry["condition"]
+            row["position_in_case"] = \
+                entry["position_in_case"]
+        else:
+            row = zeroed_row(
+                record, entry, sent=sent,
+                completed=False, infra=infra,
+                overrun=overrun)
         rows.append(row)
-        journal.append({
-            "sequence": sequence,
-            "case_id": entry["case_id"],
-            "category": entry["category"],
-            "condition": entry["condition"],
-            "position_in_case": entry["position_in_case"],
-            "attempt": 1 if sent else 0,
-            "sent": sent,
-            "completed": completed,
-            "status": ("not_sent_wall_clock" if not sent
-                       else "infra_failure" if infra
-                       else "completed"),
-            "prompt_sha256": sent_sha,
-            "messages_sha256": _canonical_sha256(
-                request["messages"]),
-            "settings_sha256": settings_sha,
-            "stop_reason": stop_reason,
-            "tokens": tokens,
-            "diagnostics": _diagnostics(record, text, row=row),
-        })
-    generations = sum(1 for j in journal if j["sent"])
-    report = {
-        "schema_version": SCHEMA_VERSION,
-        "produced_by": PRODUCER,
-        "mode": "while_lock_diagnostic_real",
-        "fake_backend": fake_backend,
-        "generation_performed": bool(
-            not fake_backend and generations),
-        "model_score": bool(not fake_backend),
-        "manifest_sha256": manifest_sha,
-        "protocol_sha256": manifest["protocol_sha256"],
-        "scorer_sha256": scorer_identity(),
-        "settings": settings,
-        "settings_sha256": settings_sha,
-        "budget": dict(BUDGET),
-        # Compteurs distincts, arrêt partiel inclus :
-        # planifiées != tentées != mesurées ; échecs
-        # techniques et non-envoyés séparés.
-        "scheduled_generations": len(schedule),
-        "generations": generations,
-        "generations_attempted": generations,
-        "generations_completed":
-            sum(1 for j in journal if j["completed"]),
-        "generations_measured":
-            sum(1 for j in journal if j["completed"]),
-        "generations_not_sent":
-            sum(1 for j in journal if not j["sent"]),
-        "generations_infra_failure":
-            sum(1 for j in journal
-                if j["sent"] and not j["completed"]),
-        "complete_pairs": report_complete_pairs(rows),
-        "incomplete_pairs": report_incomplete_pairs(rows),
-        "wall_clock_seconds": round(monotonic() - started, 3),
-        "rows": rows,
-        "aggregate": _aggregate(rows),
-        "journal": journal,
-        "provenance": provenance,
-    }
-    report["report_sha256"] = _canonical_sha256(report)
-    return report
+        entry_journal = journal_entry(
+            sequence, entry, sent_sha, sent=sent,
+            completed=completed,
+            status=("not_sent_wall_clock" if not sent
+                    else "wall_clock_overrun_in_flight"
+                    if overrun
+                    else "infra_failure" if infra
+                    else "completed"),
+            stop_reason=stop_reason, tokens=tokens,
+            diagnostics=_diagnostics(record, text, row=row))
+        entry_journal["messages_sha256"] = \
+            _canonical_sha256(request["messages"])
+        journal.append(entry_journal)
+        emit_partial([], [])
+    return _build_report(
+        rows, journal, manifest=manifest,
+        manifest_sha=manifest_sha, settings=settings,
+        settings_sha=settings_sha, provenance=provenance,
+        fake_backend=fake_backend,
+        elapsed=monotonic() - started, partial=False)
 
 
 def _pair_ids(rows):
@@ -434,8 +615,16 @@ def llama_while_backend(gguf_path, llama_server_path,
     with llama_loop_backend(
             gguf_path, llama_server_path, port=port,
             **transport_kwargs) as backend:
-        backend.fake_backend = False
-        yield backend
+        def call(request, settings, timeout_seconds=None):
+            # Plafond transport du runner (budget mural
+            # restant) transmis au transport épinglé, qui
+            # le refuse au-delà du timeout par cas.
+            return backend(
+                request, settings,
+                timeout_seconds=timeout_seconds)
+        call.provenance = backend.provenance
+        call.fake_backend = False
+        yield call
 
 
 def preflight_while_real(gguf_path, llama_server_path,
@@ -503,6 +692,12 @@ def reserve_output(out=DEFAULT_OUT):
 
 
 def _dump_report(report, handle):
+    # Réécriture en place dans la réservation : chaque
+    # instantané partiel remplace le précédent, le rapport
+    # final remplace le dernier partiel ; fsync à chaque
+    # écriture pour survivre à une interruption.
+    handle.seek(0)
+    handle.truncate()
     json.dump(report, handle, ensure_ascii=False, indent=2)
     handle.write("\n")
     handle.flush()
@@ -577,13 +772,30 @@ def main(argv=None, *, backend_factory=None,
             "(fail-closed): %s" % exc)
     try:
         records, anchor = panel_loader()
+        # Validation finale ancre/calendrier AVANT
+        # ouverture du backend (Ylan 6433033131) : ancre
+        # invalide du chargeur = 0 activation, 0 appel.
+        try:
+            validate_while_anchor_schedule(records, anchor)
+        except ValueError as exc:
+            raise SystemExit(
+                "lot WHILE réel refusé avant activation "
+                "du backend (fail-closed): %s" % exc)
         with backend_factory(
                 args.gguf, args.llama_server,
                 port=args.port) as backend:
+            runner_kwargs = {}
+            if _accepts_kwarg(runner, "progress_callback"):
+                # Rapport partiel durable dans la
+                # réservation, avant chaque appel et après
+                # chaque entrée ; le final le remplace.
+                runner_kwargs["progress_callback"] = (
+                    lambda partial: _dump_report(
+                        partial, handle))
             report = runner(
                 records, anchor, backend,
                 provenance=backend.provenance,
-                fake_backend=fake_backend)
+                fake_backend=fake_backend, **runner_kwargs)
         if not isinstance(report, dict) \
                 or report.get("fake_backend") \
                 is not fake_backend:
@@ -610,6 +822,8 @@ def main(argv=None, *, backend_factory=None,
              report["generations_not_sent"],
          "generations_infra_failure":
              report["generations_infra_failure"],
+         "generations_wall_clock_overrun":
+             report.get("generations_wall_clock_overrun", 0),
          "complete_pairs": report["complete_pairs"],
          "incomplete_pairs": report["incomplete_pairs"],
          "aggregate": {

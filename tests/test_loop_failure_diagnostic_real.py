@@ -201,6 +201,22 @@ def test_llama_transport_with_pinned_size_sparse(tmp_path):
                          "tokens": 192}
         assert backend.provenance == expected_loop_provenance(
             8124)
+        # Plafond transport (Ylan 6433033131) : transmis
+        # tel quel sous le timeout épinglé, refusé au-delà.
+        backend(
+            {"messages": [
+                {"role": "system", "content": "sys"},
+                {"role": "user", "content": "user"}]},
+            pinned_settings(), timeout_seconds=37.5)
+        assert seen["calls"][-1][3] == 37.5
+        for bad in (0, -1, 181, "180"):
+            with pytest.raises(ValueError,
+                               match="timeout transport"):
+                backend(
+                    {"messages": [
+                        {"role": "system", "content": "sys"},
+                        {"role": "user", "content": "user"}]},
+                    pinned_settings(), timeout_seconds=bad)
     command = seen["command"]
     assert "--parallel" in command
     assert command[command.index("--parallel") + 1] == "1"

@@ -369,10 +369,24 @@ def llama_loop_backend(gguf_path, llama_server_path, port=0,
                         "épinglé")
                 break
 
-        def call(case_request, transmitted_settings):
+        def call(case_request, transmitted_settings,
+                 timeout_seconds=None):
             if transmitted_settings != settings:
                 raise ValueError(
                     "lot boucles réel: réglages != épinglés")
+            # Plafond transport optionnel (Ylan 6433033131) :
+            # jamais au-delà du timeout épinglé par cas ; le
+            # lanceur WHILE le plafonne au budget mural
+            # restant pour borner la requête en cours.
+            if timeout_seconds is None:
+                timeout_seconds = settings[
+                    "per_case_timeout_seconds"]
+            if type(timeout_seconds) not in (int, float) \
+                    or not 0 < timeout_seconds <= settings[
+                        "per_case_timeout_seconds"]:
+                raise ValueError(
+                    "lot boucles réel: timeout transport "
+                    "hors plafond épinglé (fail-closed)")
             messages = case_request.get("messages") or []
             if [m.get("role") for m in messages] != \
                     ["system", "user"] or any(
@@ -396,7 +410,7 @@ def llama_loop_backend(gguf_path, llama_server_path, port=0,
             }
             reply = request(
                 port, "/v1/chat/completions", payload, api_key,
-                timeout=settings["per_case_timeout_seconds"])
+                timeout=timeout_seconds)
             try:
                 choice = reply["choices"][0]
                 content = choice["message"]["content"]
