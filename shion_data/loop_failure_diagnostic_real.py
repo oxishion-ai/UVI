@@ -122,15 +122,18 @@ def _diagnostics(record, text):
     parseur, qui peut citer du code) ; extraction seule =
     le bloc ```uvi extrait parse alors que le texte brut ne
     parse pas (diagnostic séparé, pas un score)."""
-    from shion_data.dev_evaluator import extract_code
+    from shion_data.dev_evaluator import (
+        extract_code, format_diagnostic)
     from shion_data.synthetic import verify_code
     raw = text or ""
+    fmt = format_diagnostic(raw)
     code = extract_code(raw)
     extraction_applied = code != raw
     if not code.strip():
         return {"parser_error_class": "empty_output",
                 "extraction_applied": extraction_applied,
-                "extraction_only_recovered_parse": False}
+                "extraction_only_recovered_parse": False,
+                **fmt}
     check = verify_code(code, record["expected_output"])
     if check["parse"] and check["run"]:
         error_class = "none"
@@ -144,7 +147,8 @@ def _diagnostics(record, text):
         recovered = not raw_check["parse"]
     return {"parser_error_class": error_class,
             "extraction_applied": extraction_applied,
-            "extraction_only_recovered_parse": bool(recovered)}
+            "extraction_only_recovered_parse": bool(recovered),
+            **fmt}
 
 
 def _aggregate(rows):
@@ -201,12 +205,11 @@ def run_loop_real(records, anchor, backend, *, provenance,
     par la préparation : ce chemin n'est exercé qu'à blanc
     (backend injecté) avant revue Ylan."""
     from shion_data.loop_failure_diagnostic_dry_run import (
-        transmitted_prompt, validate_schedule)
+        transmitted_prompt, validate_anchor, validate_schedule)
     from shion_data.qwen_micro_comparison_evaluator import (
         score, validate_row_implications)
     from shion_data.synthetic import SYSTEM_PROMPT, prompt_digest
-    manifest = anchor["manifest"] if isinstance(anchor, dict) \
-        else None
+    manifest = validate_anchor(records, anchor)
     schedule = validate_schedule(records, manifest)
     manifest_sha = anchor.get("manifest_sha256")
     if not isinstance(manifest_sha, str) \

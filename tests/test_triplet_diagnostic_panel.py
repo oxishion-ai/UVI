@@ -407,8 +407,6 @@ def test_call_pair_contract_argument_order_and_exact_pairs():
     # refus fail-closed propre, pas StopIteration.
     import copy
 
-    import pytest
-
     from shion_data.triplet_diagnostic_panel import score_triplet
     records, _ = _panel()
     targets = [r for r in records if r["category"] in
@@ -430,8 +428,49 @@ def test_call_pair_contract_argument_order_and_exact_pairs():
         row = score_triplet(record, extra)
         assert not row["call_form"], row
         assert not row["full_compliance"], row
+    # Arguments structurés ancrés absents (e866577) :
+    # refus fail-closed propre, aucun corrigé parsé.
     broken = copy.deepcopy(records[0])
-    broken["messages"] = [m for m in broken["messages"]
-                          if m["role"] != "assistant"]
-    with pytest.raises(ValueError, match="sans référence"):
-        score_triplet(broken, records[0]["messages"][2]["content"])
+    del broken["expected_call_args"]
+    row = score_triplet(broken, records[0]["messages"][2]["content"])
+    assert not row["call_form"] and not row["full_compliance"], row
+
+
+def test_component_isolated_e866577_nine_extra_controls():
+    # Ylan 6427648929 : 9 contrôles supplémentaires (3 par
+    # famille) faussement conformes sous l'ancien scorer,
+    # VM pourtant fidèle. Contrat e866577 porté.
+    from shion_data.triplet_diagnostic_panel import score_triplet
+    records, _ = _panel()
+    variants = 0
+    for record in records:
+        ref = record["messages"][2]["content"]
+        if record["category"] == "assignment_only":
+            mutated = ref.replace(
+                "    surface = largeur * hauteur\n",
+                "    largeur = largeur + 0\n"
+                "    surface = largeur * hauteur\n", 1)
+        elif record["category"] == "retour_only":
+            mutated = ref.replace(
+                "    _retour = surface\n",
+                "    _retour = 0\n    _retour = surface\n", 1)
+        elif record["category"] == "triplet_combined":
+            mutated = ref.replace(
+                "    surface = largeur * hauteur\n",
+                "    surface = 0\n"
+                "    surface = largeur * hauteur\n", 1)
+        else:
+            continue
+        variants += 1
+        row = score_triplet(record, mutated)
+        assert row["parse"] and row["run"], row
+        assert row["vm_faithful_dev"], row
+        assert not row["component_isolated"], row
+        assert not row["component_isolation"], row
+        assert row["component_isolation_violation"], row
+        assert not row["component_diagnostic"], row
+        assert not row["full_compliance"], row
+        row = score_triplet(record, ref)
+        assert row["component_isolated"], row
+        assert row["full_compliance"], row
+    assert variants == 9

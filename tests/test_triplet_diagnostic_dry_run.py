@@ -145,3 +145,41 @@ def test_incoherent_schedule_refused_before_call_and_guards(
             write_report(report, str(tmp_path / protected))
     with pytest.raises(SystemExit):
         main([])  # --fake-dry-run requis, aucun mode réel
+
+
+def test_direct_anchor_validation_and_format_diagnostic():
+    # Audit §5 : calendrier intact mais ancre fausse
+    # (empreinte ou protocole) refusée avant tout appel.
+    # Audit §4 : format classé séparément, score brut inchangé.
+    records, anchor = load_triplet_panel()
+    calls = []
+
+    def fake(request):
+        calls.append(request)
+        return {"text": "", "stop_reason": "fake_stop",
+                "tokens": 0}
+
+    wrong_sha = copy.deepcopy(anchor)
+    wrong_sha["manifest_sha256"] = "0" * 64
+    with pytest.raises(ValueError, match="ancre"):
+        run_dry_run(records, wrong_sha, backend=fake)
+    wrong_protocol = copy.deepcopy(anchor)
+    wrong_protocol["manifest"]["protocol_sha256"] = "0" * 64
+    with pytest.raises(ValueError, match="ancre"):
+        run_dry_run(records, wrong_protocol, backend=fake)
+    assert calls == []
+
+    from shion_data.dev_evaluator import format_diagnostic
+    from shion_data.triplet_diagnostic_panel import score_triplet
+    ref = records[0]["messages"][2]["content"]
+    crlf = ref.replace("\n", "\r\n")
+    diag = format_diagnostic(crlf)
+    assert diag["format_crlf"] and diag["format_uvi_block_count"] == 0
+    multi = format_diagnostic(ref + "\n" + ref)
+    assert multi["format_multiple_blocks"]
+    assert multi["format_uvi_block_count"] == 2
+    case = format_diagnostic(ref.replace("```uvi", "```UVI"))
+    assert case["format_fence_case_variant"]
+    # Score brut inchangé par le diagnostic : la référence
+    # propre reste conforme, le CRLF échoue au brut tel quel.
+    assert score_triplet(records[0], ref)["full_compliance"]

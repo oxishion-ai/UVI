@@ -15,6 +15,7 @@ désactivé, banc figé fermé.
 """
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 import random
@@ -185,7 +186,12 @@ PROTOCOL = {
         "des formes brutes, et conditionne "
         "component_diagnostic et full_compliance ; les 9 "
         "variantes (3 par famille) sont des négatifs "
-        "committés",
+        "committés ; contrat e866577 (Ylan 6427648929) : "
+        "chaîne d'intermédiaires vivante sans réécriture "
+        "de paramètre ni affectation morte, retour = copie "
+        "directe unique de l'intermédiaire, arguments CALL "
+        "structurés ancrés (expected_call_args) ; 9 "
+        "contrôles supplémentaires rejetés",
     "call_pair_contract": "exactly two top-level calls, "
         "specified arguments in order, each directly "
         "followed by printing its imposed destination",
@@ -201,7 +207,7 @@ PROTOCOL = {
 
 
 def _rec(cat, idx, prompt, code, expected, semantic,
-         group_id, skeleton):
+         group_id, skeleton, expected_call_args):
     check = verify_code(code, expected)
     if not (check["parse"] and check["run"] and check["vm_agree"]
             and check["output_match"]):
@@ -222,6 +228,7 @@ def _rec(cat, idx, prompt, code, expected, semantic,
             {"role": "assistant",
              "content": "```uvi\n" + code + "```"}],
         "expected_output": expected,
+        "expected_call_args": [list(a) for a in expected_call_args],
         "imposed_name_applicable": True,
         "required_constructs": list(REQUIRED[cat]),
         "semantic_check": semantic}
@@ -320,6 +327,8 @@ def generate_panel(eval_prompt_hashes=(), eval_output_hashes=()):
                 "total. Appels : (%d, %d) puis (%d, %d), "
                 "résultat rangé dans `aire` et affiché à "
                 "chaque fois. Complète ce squelette : %s. "
+                "Fais renvoyer directement la valeur déjà calculée dans "
+                "la variable intermédiaire, sans la recalculer au retour. "
                 "Renvoie le programme complet, sans ligne "
                 "en pointillés.\n```uvi\n%s```"
                 % (fn, k, x, y, x2, y2, _TASKS[category],
@@ -328,7 +337,7 @@ def generate_panel(eval_prompt_hashes=(), eval_output_hashes=()):
                 category, group["index"], prompt, code,
                 expected, semantic,
                 "triplet-group-%04d" % group["index"],
-                skeleton))
+                skeleton, group["calls"]))
 
     prompts = [r["messages"][1]["content"] for r in records]
     if len(set(prompts)) != len(prompts):
@@ -430,6 +439,9 @@ def panel_manifest(records):
                 r["messages"][1]["content"]),
             "code_normalized_sha256": normalized_signature(
                 r["messages"][2]["content"]),
+            "expected_call_args_sha256": hashlib.sha256(json.dumps(
+                r["expected_call_args"], separators=(",", ":")
+            ).encode()).hexdigest(),
             "required_constructs": r["required_constructs"],
             "imposed_name_applicable":
                 r["imposed_name_applicable"],
@@ -559,62 +571,84 @@ def _provided_parts_preserved(record, nodes, engine):
                 and _scope_preserved(top, *top_parts))
 
 
-def _component_isolation(record, nodes, engine, params):
-    """Isolation du composant testé dans son trou (audit §3).
+def _copy_target(node, engine):
+    """Cible si node est `_retour = <nom>` (copie directe)."""
+    if (not isinstance(node, engine.AssignNode) or node.is_call
+            or node.var != "_retour"):
+        return None
+    try:
+        rhs = ast.parse(node.expr.strip(), mode="eval").body
+    except SyntaxError:
+        return None
+    return rhs.id if isinstance(rhs, ast.Name) else None
 
-    La préservation du squelette ne suffit pas : le trou ne
-    doit contenir que le composant demandé.
-    - assignment_only : aucune écriture de ``_retour`` dans
-      le trou (celle fournie suit le trou) ;
-    - retour_only : aucune réaffectation dans le trou autre
-      que ``_retour`` (la variable intermédiaire fournie
-      n'est ni modifiée ni compensée) ;
-    - triplet_combined : le ``_retour`` final dépend de la
-      variable intermédiaire demandée — il la référence et
-      ne refait pas le calcul depuis les paramètres (une
-      intermédiaire inutilisée ne suffit pas) ;
-    - call_only : corps entièrement fourni, le contrat de
-      paires CALL exactes porte l'isolation.
+
+def _live_intermediates(assignments, target, params, engine):
+    """Chaîne rectiligne vivante d'intermédiaires (e866577).
+
+    Lecture avant écriture vers l'avant, puis définitions
+    suivies à rebours : une réécriture de paramètre, une
+    affectation morte/écrasée ou inutilisée échoue, même si
+    la VM reste fidèle.
     """
-    import re
+    if not assignments or not target or target in params:
+        return False
+    known = set(params)
+    reads = []
+    for node in assignments:
+        if (not isinstance(node, engine.AssignNode) or node.is_call
+                or node.var == "_retour" or node.var in params):
+            return False
+        try:
+            rhs = ast.parse(node.expr.strip(), mode="eval")
+        except SyntaxError:
+            return False
+        if any(not isinstance(n, (ast.Expression, ast.Name, ast.Load,
+                                 ast.Constant, ast.BinOp, ast.UnaryOp,
+                                 ast.Add, ast.Sub, ast.Mult, ast.Div,
+                                 ast.Mod, ast.UAdd, ast.USub))
+               for n in ast.walk(rhs)):
+            return False
+        deps = {n.id for n in ast.walk(rhs) if isinstance(n, ast.Name)}
+        if not deps <= known:
+            return False
+        reads.append((node.var, deps))
+        known.add(node.var)
+    if target not in known:
+        return False
+    live = {target}
+    for dst, deps in reversed(reads):
+        if dst not in live:
+            return False
+        live.remove(dst)
+        live.update(deps)
+    return bool(live) and live <= set(params)
 
-    defs = [n for n in nodes if isinstance(n, engine.DefNode)]
-    if len(defs) != 1:
-        return False
-    body = defs[0].body
-    _header, (prefix, suffix, _has_hole), _top = \
-        _provided_parts(record, engine)
-    hole = body[len(prefix):len(body) - len(suffix)] \
-        if len(body) >= len(prefix) + len(suffix) else []
+
+def _component_isolated(record, body, params, engine, call_form):
+    """Isolation stricte du composant (contrat e866577).
+
+    - assignment_only / triplet_combined : corps = chaîne
+      vivante d'intermédiaires locaux puis copie directe
+      unique `_retour = <intermédiaire>` en dernier ;
+    - retour_only : exactement une instruction ajoutée au
+      préfixe fourni, copie directe de son intermédiaire
+      (double écriture de _retour rejetée) ;
+    - call_only : contrat de paires CALL exactes.
+    """
     category = record["category"]
-    if category == "assignment_only":
-        return bool(hole) and all(
-            isinstance(n, engine.AssignNode)
-            and n.var != "_retour" and not n.is_call
-            for n in hole)
-    if category == "retour_only":
-        return bool(hole) and all(
-            isinstance(n, engine.AssignNode)
-            and n.var == "_retour" and not n.is_call
-            for n in hole)
     if category == "call_only":
-        return True
-    # triplet_combined
-    retour = [n for n in body
-              if isinstance(n, engine.AssignNode)
-              and n.var == "_retour"]
-    if not retour:
+        return call_form
+    if not body:
         return False
-    final = retour[-1]
-    before = body[:body.index(final)]
-    intermediate = {
-        n.var for n in before
-        if isinstance(n, engine.AssignNode)
-        and n.var != "_retour" and not n.is_call}
-    identifiers = set(re.findall(r"[A-Za-z_]\w*",
-                                 final.expr))
-    return bool(identifiers & intermediate
-                and not identifiers & set(params))
+    target = _copy_target(body[-1], engine)
+    if category == "retour_only":
+        _, (prefix, suffix, has_hole), _ = _provided_parts(record, engine)
+        return bool(has_hole and not suffix and prefix
+                    and len(body) == len(prefix) + 1
+                    and prefix[-1][0] == "assign"
+                    and target == prefix[-1][1])
+    return _live_intermediates(body[:-1], target, params, engine)
 
 
 def score_triplet(record, text):
@@ -737,39 +771,30 @@ def score_triplet(record, text):
              or re.search(r"\b%s\s*\(" % re.escape(imposed),
                           n.expr))
         for n in all_nodes)
-    # Contrat de paires exactes (Ylan 3788343) : exactement
-    # deux actions CALL/affichage de niveau supérieur, dans
-    # l'ordre, arguments exacts dans l'ordre demandé lus de
-    # la référence du record (aucun accès côté modèle).
+    # Contrat de paires exactes (Ylan 3788343 + e866577) :
+    # exactement deux paires CALL/affichage, arguments
+    # structurés ancrés dans le record (expected_call_args,
+    # aucun corrigé parsé, aucun accès côté modèle) ;
+    # absence/invalidité = refus fail-closed propre.
     actions = [n for n in nodes
                if not isinstance(
                    n, (engine.DefNode, engine.SignatureNode))]
-    reference = next(
-        (m["content"] for m in record["messages"]
-         if m["role"] == "assistant"), None)
-    if reference is None:
-        raise ValueError(
-            "record triplet sans référence: %s (fail-closed)"
-            % record["id"])
-    try:
-        expected_nodes = engine.UVIParser(
-            engine.UVILexer()).parse_program(
-                extract_code(reference).splitlines())
-    except Exception:
-        expected_nodes = []
-    expected_calls = [n for n in expected_nodes
-                      if isinstance(n, engine.CallNode)]
-    pairs_ok = len(actions) == 4 \
-        and len(expected_calls) == 2 and all(
-            isinstance(call, engine.CallNode)
-            and call.name == imposed
-            and call.dest == imposed_dest
-            and tuple(_norm_expr(a) for a in call.args)
-            == tuple(_norm_expr(a) for a in target.args)
-            and isinstance(show, engine.PrintNode)
-            and show.expr.strip() == imposed_dest
-            for call, show, target in zip(
-                actions[::2], actions[1::2], expected_calls))
+    expected_calls = record.get("expected_call_args")
+    valid_expected = (isinstance(expected_calls, list)
+                      and len(expected_calls) == 2
+                      and all(isinstance(a, list)
+                              and len(a) == len(params)
+                              and all(type(v) is int for v in a)
+                              for a in expected_calls))
+    pairs_ok = valid_expected and len(actions) == 4 and all(
+        isinstance(call, engine.CallNode)
+        and call.name == imposed and call.dest == imposed_dest
+        and tuple(_norm_expr(a) for a in call.args)
+            == tuple(str(v) for v in target)
+        and isinstance(show, engine.PrintNode)
+        and show.expr.strip() == imposed_dest
+        for call, show, target in zip(
+            actions[::2], actions[1::2], expected_calls))
     call_form = bool(imposed_dest is not None and pairs_ok
                      and not call_in_expression)
     name_ok = bool(len(imposed_defs) == 1 and top_calls)
@@ -798,9 +823,9 @@ def score_triplet(record, text):
         and _provided_parts_preserved(record, nodes, engine))
     rewritten = bool(check["parse"] and not preserved)
     isolation = bool(
-        check["parse"]
-        and _component_isolation(record, nodes, engine,
-                                 params))
+        check["parse"] and preserved
+        and _component_isolated(record, body, params, engine,
+                                call_form))
     isolation_violation = bool(check["parse"]
                                and not isolation)
     component = {
@@ -832,6 +857,7 @@ def score_triplet(record, text):
         "provided_parts_preserved": preserved,
         "provided_parts_rewritten": rewritten,
         "component_isolation": isolation,
+        "component_isolated": isolation,
         "component_isolation_violation":
             isolation_violation,
         "imposed_name_compliance": name_ok,

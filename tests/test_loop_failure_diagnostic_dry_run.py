@@ -140,3 +140,19 @@ def test_write_refuses_existing_and_protected_outputs(tmp_path):
     _no_score_keys(written)
     with pytest.raises(FileExistsError):
         write_journal(report, str(out))
+
+
+def test_direct_anchor_validation_before_call():
+    # Audit §5 : ancre fausse refusée à l'appel direct.
+    records, anchor = load_loop_panel()
+    calls = []
+
+    def fake(request):
+        calls.append(request)
+        return {"stop_reason": "fake_stop", "tokens": 0}
+
+    wrong = copy.deepcopy(anchor)
+    wrong["manifest_sha256"] = "0" * 64
+    with pytest.raises(ValueError, match="ancre"):
+        run_dry_run(records, wrong, backend=fake)
+    assert calls == []

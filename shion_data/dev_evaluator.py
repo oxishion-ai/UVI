@@ -29,6 +29,32 @@ def extract_code(text):
     return match.group(1) if match else text
 
 
+def format_diagnostic(text):
+    """Diagnostic de format séparé du score brut (audit §4).
+
+    Politique confirmée (Ylan 7878547813/6427648929, Axel
+    20 déc.) : le score brut reste celui d'extract_code tel
+    quel ; CRLF, casse de la clôture, blocs multiples et
+    prose hors bloc sont classés ici, en diagnostic séparé,
+    et ne modifient ni parse ni conformité.
+    """
+    raw = text or ""
+    fences = re.findall(r"```([^\n`\r]*)", raw)
+    blocks = re.findall(r"```uvi\n(.*?)```", raw, re.S)
+    prose = re.sub(r"```uvi\n.*?```", "", raw, flags=re.S)
+    return {
+        "format_crlf": "\r\n" in raw or "\r" in raw,
+        "format_fence_count": len(fences),
+        "format_uvi_block_count": len(blocks),
+        "format_multiple_blocks": len(blocks) > 1,
+        "format_fence_case_variant": any(
+            f.strip() and f.strip() != "uvi"
+            and f.strip().lower() == "uvi" for f in fences),
+        "format_prose_outside_block": bool(
+            blocks and prose.strip()),
+    }
+
+
 def load_anchor():
     with open(MANIFEST_PATH, encoding="utf-8") as handle:
         return json.load(handle)

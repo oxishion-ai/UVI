@@ -197,6 +197,40 @@ branches :
   de format séparés des scores bruts) et validation
   d'ancre de l'appel direct `run_dry_run` (audit §5).
 
+## Portage e866577 + §4/§5 (Ylan 6427648929, Axel 20 déc.)
+
+Astra en pause pendant cette phase (contre-audit ciblé
+en fin d'étape seulement). Le scorer intégré à `36cb212`
+acceptait encore 9 contrôles supplémentaires ; contrat
+`e866577` porté avant tout prévol :
+
+- chaîne d'intermédiaires vivante (`_live_intermediates`) :
+  réécriture de paramètre sans effet, affectation morte
+  écrasée et intermédiaire inutilisée rejetées ;
+- retour = copie directe unique de l'intermédiaire
+  (`_copy_target`) : double écriture de `_retour` rejetée ;
+- arguments CALL structurés ancrés
+  (`expected_call_args`, empreinte au manifeste), plus
+  d'extraction du corrigé ; absence = refus fail-closed ;
+- les 9 contrôles supplémentaires sont des négatifs
+  committés, références 12/12 ;
+- consigne alignée : renvoyer directement la valeur déjà
+  calculée, sans la recalculer au retour.
+- Ancre manifeste régénérée avant toute mesure :
+  `7c182ea10692802f2762c30bd5d7985bffef6178c19d19bd6637cf3674d4c6e6`
+  (remplace `a42b418e…`).
+- §4 format : diagnostic séparé du score brut
+  (`format_diagnostic` : CRLF, nombre de clôtures/blocs,
+  blocs multiples, casse de clôture, prose hors bloc) ;
+  le brut reste celui d'`extract_code` tel quel.
+- §5 ancre : `validate_anchor` à l'appel direct des
+  lanceurs à blanc (triplet et boucles) et du point
+  d'entrée réel boucles, avant tout appel backend.
+
+Aucune génération avant le rejeu de Ylan de ce commit ;
+ensuite diagnostic format/syntaxe/VM sur le nouveau lot,
+sans recycler les 24 cas, avant tout entraînement.
+
 Aucune génération ni entraînement ; reprise du
 diagnostic des causes d'échec sur les familles non
 maîtrisées seulement après rejeu de Ylan de ce commit,

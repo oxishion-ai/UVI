@@ -19,171 +19,171 @@
         "category": "assignment_only",
         "condition": "syntax_reminder",
         "position_in_case": 0,
-        "prompt_sha256": "903d9a6bee2faf77ef9bd698590c8e57c5f0fc96ff66e1d0c2392bfa553a32f2"
+        "prompt_sha256": "03f26ed763154b6f471d645471758944b426cc602c7dc2cb6783588613c78dbc"
       },
       {
         "case_id": "triplet-assignment_only-0000",
         "category": "assignment_only",
         "condition": "no_reminder",
         "position_in_case": 1,
-        "prompt_sha256": "9e508de6fc674fd298c09d96d1497241565aff7dad75137519d5848c4c5ad0a5"
+        "prompt_sha256": "21810e1fd886770248956be03513e4a3faec3e5bf780c15cb880bcf17d10b11e"
       },
       {
         "case_id": "triplet-assignment_only-0001",
         "category": "assignment_only",
         "condition": "no_reminder",
         "position_in_case": 0,
-        "prompt_sha256": "3d7551caba5f3fa5ed58783bedc15e33f9d7cc5e1c0051cdeffefcedb5d2ef32"
+        "prompt_sha256": "d2e3dbf5f1849cc9097f4cb67694a045af03d3aeb691c288e54d90db32a52ba5"
       },
       {
         "case_id": "triplet-assignment_only-0001",
         "category": "assignment_only",
         "condition": "syntax_reminder",
         "position_in_case": 1,
-        "prompt_sha256": "e0fa8c89fec112318593d290e0a28f8a77b17ed15f12dc560259e9d1a9019802"
+        "prompt_sha256": "2b9ebd8aeff88d012135b579da45d47add5481d5205ff0c407e138fbe1f18ba7"
       },
       {
         "case_id": "triplet-assignment_only-0002",
         "category": "assignment_only",
         "condition": "syntax_reminder",
         "position_in_case": 0,
-        "prompt_sha256": "c9c3c26ad1395c0f2344412687d6412e7366af44f41cebf355f720d6dbc929ce"
+        "prompt_sha256": "4c80a225643abe53537a873e69a1d2274b8474fbced51937186e6d0898bf367e"
       },
       {
         "case_id": "triplet-assignment_only-0002",
         "category": "assignment_only",
         "condition": "no_reminder",
         "position_in_case": 1,
-        "prompt_sha256": "ea84773ef62bd2bcca155bbd2012baadd93ef44b912831bbec27c61fb586271b"
+        "prompt_sha256": "c1793b1b0f6989c538dcabf7492591b90fd6ed231abb1cf75b1d872020518591"
       },
       {
         "case_id": "triplet-retour_only-0000",
         "category": "retour_only",
         "condition": "no_reminder",
         "position_in_case": 0,
-        "prompt_sha256": "1570f6df701e5aaba310e62e5a862ea2c61026afba6749e98818d984e630a2c9"
+        "prompt_sha256": "14f6e9d28284b1730124b731e4d31438ea0a4f1e435b71296825151ab28040c7"
       },
       {
         "case_id": "triplet-retour_only-0000",
         "category": "retour_only",
         "condition": "syntax_reminder",
         "position_in_case": 1,
-        "prompt_sha256": "3c6bcde78534c8a15be2122b7701b34be553ebe0bbd1e94c4c178f72781213aa"
+        "prompt_sha256": "f9867fc40479abf5c5f12569312820fa15b8f07fc084e95b088d01dff4b5f6db"
       },
       {
         "case_id": "triplet-retour_only-0001",
         "category": "retour_only",
         "condition": "syntax_reminder",
         "position_in_case": 0,
-        "prompt_sha256": "97ca1864c8194c1904d71c2c062d68e1a1d5813cbfce65a01ce3807079ab8c71"
+        "prompt_sha256": "4b9e6ccda3d05c9046530c3da20cff8335149cc2fe19218df99e0381bc30c586"
       },
       {
         "case_id": "triplet-retour_only-0001",
         "category": "retour_only",
         "condition": "no_reminder",
         "position_in_case": 1,
-        "prompt_sha256": "8f7f450855ac86694e5b9b3ce6ffd9dd281cc4d0ef993180e32f714597ee8f2c"
+        "prompt_sha256": "4ad2a4527027ad2cecdcbc0d18f4cf36736f5ad011495dcdc852cbabb3681450"
       },
       {
         "case_id": "triplet-retour_only-0002",
         "category": "retour_only",
         "condition": "no_reminder",
         "position_in_case": 0,
-        "prompt_sha256": "9d2814e6c2ff1c75f9cc4c4da3b42181ae62fb933fb933443b5ec492dfbca663"
+        "prompt_sha256": "da145cc708af9b6984da264ff0f10c64e35ca20b92d485664571df9712b9f6eb"
       },
       {
         "case_id": "triplet-retour_only-0002",
         "category": "retour_only",
         "condition": "syntax_reminder",
         "position_in_case": 1,
-        "prompt_sha256": "8426fde763b7471df327192f6eb82fa6ecde484ee42e538f55953eb586c390a3"
+        "prompt_sha256": "585a5b524074f693f0639494d60af484d6e94cb4cbf02a3ca35ed81d9785c798"
       },
       {
         "case_id": "triplet-call_only-0000",
         "category": "call_only",
         "condition": "syntax_reminder",
         "position_in_case": 0,
-        "prompt_sha256": "d0792eb023ffdc0843a8c46f25563e42701dcb95199265a293238fca2501d4e9"
+        "prompt_sha256": "0188a186baed776a302240039ffab98845110e87648b8e7e174999e024e36fce"
       },
       {
         "case_id": "triplet-call_only-0000",
         "category": "call_only",
         "condition": "no_reminder",
         "position_in_case": 1,
-        "prompt_sha256": "209994cdc6cf0efb2c936e1783d6035c266cb8276bacc547de587de47a3fd78f"
+        "prompt_sha256": "cfdde91da83d79a936d8e99d2a0f272cd119560fe2cd612f17e5e68bfb43fb6c"
       },
       {
         "case_id": "triplet-call_only-0001",
         "category": "call_only",
         "condition": "no_reminder",
         "position_in_case": 0,
-        "prompt_sha256": "aeb46aa5231e9bdaef3220debe9587915cb1f322e37510d14b979b480fcd533f"
+        "prompt_sha256": "fb24bca5712118472e18d2cfd6dc63c10244ba28e4de55f4a7d240af338d7560"
       },
       {
         "case_id": "triplet-call_only-0001",
         "category": "call_only",
         "condition": "syntax_reminder",
         "position_in_case": 1,
-        "prompt_sha256": "776196a61fa38863b342aa12082997be24200826504fc334c4ea7de279fda4ab"
+        "prompt_sha256": "819a9835577fc2b03c9bd849703352eb2457bb72ac1066418de48ae77f86b6f4"
       },
       {
         "case_id": "triplet-call_only-0002",
         "category": "call_only",
         "condition": "syntax_reminder",
         "position_in_case": 0,
-        "prompt_sha256": "a71cfb7a4e09a6137864b5a7e159d3083085f4c09e6cb2dbf24409e633dc33d8"
+        "prompt_sha256": "52ea17794493464348d99b16b8d6b075b0d56308108c7bc95a55311deccbcf74"
       },
       {
         "case_id": "triplet-call_only-0002",
         "category": "call_only",
         "condition": "no_reminder",
         "position_in_case": 1,
-        "prompt_sha256": "a31a2bf0e499554344bf3479f279d1f2aee0ff3da2cbf266dd47e8084cd8aafe"
+        "prompt_sha256": "d05e5e3ec0be6f81b39c35a91674eb765c8648023329fc0077a143a488bbe558"
       },
       {
         "case_id": "triplet-triplet_combined-0000",
         "category": "triplet_combined",
         "condition": "no_reminder",
         "position_in_case": 0,
-        "prompt_sha256": "5987e3308ff2e05c653dc26baea1b2f50b28fcd96041f9c0cb458cd273d801e3"
+        "prompt_sha256": "a2cce1861317feb275009e65b86d1e449b692cea3e578ea49cc43a9fda1ff622"
       },
       {
         "case_id": "triplet-triplet_combined-0000",
         "category": "triplet_combined",
         "condition": "syntax_reminder",
         "position_in_case": 1,
-        "prompt_sha256": "732d052bb76fd4b4a15a7dae1d487411b9a93cbf1f97622c130e9598465066c2"
+        "prompt_sha256": "5a8e4046d5bf7b797b6fb72752b3a7a92cba190019ebbf14907d58e3d91a5c15"
       },
       {
         "case_id": "triplet-triplet_combined-0001",
         "category": "triplet_combined",
         "condition": "syntax_reminder",
         "position_in_case": 0,
-        "prompt_sha256": "19616e2ad4155dd57bda57333d8465af45793b3384d509f59f2cb7f6d50be482"
+        "prompt_sha256": "3e9f3e87ec840169304a87c937412a6932d1f94445a1a4f8d5bd22a687745326"
       },
       {
         "case_id": "triplet-triplet_combined-0001",
         "category": "triplet_combined",
         "condition": "no_reminder",
         "position_in_case": 1,
-        "prompt_sha256": "e3fc510613549bd70806a532c11e467eab1e6839a806e6e1113149efcf4a8f7a"
+        "prompt_sha256": "08c0584aa63b2a507b42a55346a63183657a23effa4693e9dbe57fa04923b4e0"
       },
       {
         "case_id": "triplet-triplet_combined-0002",
         "category": "triplet_combined",
         "condition": "no_reminder",
         "position_in_case": 0,
-        "prompt_sha256": "58d8f27c388274c6a026c3e9f1db6aebc672dab5576cc723945d0557cac14275"
+        "prompt_sha256": "8d8478cbf0b65e0ef8dbad7b5a8babe6ed608b1407d519b07a470bc006579c24"
       },
       {
         "case_id": "triplet-triplet_combined-0002",
         "category": "triplet_combined",
         "condition": "syntax_reminder",
         "position_in_case": 1,
-        "prompt_sha256": "0f667037b5ded80c0c11e2d802dad4b6ea9b33c3642e8481e95514de7c562b38"
+        "prompt_sha256": "8d02fdf894961e012dda16cfbe339b50d643876657b0a098e9a56d040c63f014"
       }
     ],
-    "protocol_sha256": "c6d4cc63928593145180f1344c8f1f85c33cccc31891a305dd80aea5c080b363",
+    "protocol_sha256": "09d584428204d8dc1787a203cd64f2b58c03d0ae96dce72269df8d851b548e74",
     "scope": "lot diagnostic distinct figé avant génération ; cas du comparatif et du 3+3 non recyclés ; mesure ciblée, pas de généralisation",
     "cases": [
       {
@@ -192,11 +192,12 @@
         "group_id": "triplet-group-0000",
         "tested_component": "assignment",
         "skeleton_sha256": "9a6607e273f90c07d26546986f5a0223f0d9d1cb1704b1be7cad78ba3838204c",
-        "prompt_sha256": "9e508de6fc674fd298c09d96d1497241565aff7dad75137519d5848c4c5ad0a5",
+        "prompt_sha256": "21810e1fd886770248956be03513e4a3faec3e5bf780c15cb880bcf17d10b11e",
         "code_sha256": "aa9aeebe80b9477fa5c78688c1d238d8e71cb34a6ca56ef3e4c97c8c737dc2d6",
         "output_sha256": "aad905f6c56fa3ad7e8c3a6cf0a27fb621034e78f7ab5851047adc33fcf68257",
-        "prompt_normalized_sha256": "06accc958e617b3b7b00a8a4a89b2a5f9c5466596658cb91fa39444570d89069",
+        "prompt_normalized_sha256": "d13cdcd1335ff7fbaff7586bfe693e9879f28f0c00266f1dbec09b935a3aa2d3",
         "code_normalized_sha256": "676fa3e84feeb6d5263aabcf1da1c0a0c906217b2f6181dd28605ee9aeb30f37",
+        "expected_call_args_sha256": "2bc8b0c15108c266d1ecea54d9647793dadbfd58bf19dcd1ab964190dc249998",
         "required_constructs": [
           "function"
         ],
@@ -210,11 +211,12 @@
         "group_id": "triplet-group-0001",
         "tested_component": "assignment",
         "skeleton_sha256": "639c38bd09c1265c55eed0ebcb54ce55c4d1c7d7c3143e1261546344309f05de",
-        "prompt_sha256": "3d7551caba5f3fa5ed58783bedc15e33f9d7cc5e1c0051cdeffefcedb5d2ef32",
+        "prompt_sha256": "d2e3dbf5f1849cc9097f4cb67694a045af03d3aeb691c288e54d90db32a52ba5",
         "code_sha256": "0c385d12b20ce9c8e700e5d2b862cdc153f33f57d5dc338b902dea0f2b083a1f",
         "output_sha256": "925eefec64d724c02bec94ffc7cd4327f744fe1d82a389abdd847749ca3e3715",
-        "prompt_normalized_sha256": "06accc958e617b3b7b00a8a4a89b2a5f9c5466596658cb91fa39444570d89069",
+        "prompt_normalized_sha256": "d13cdcd1335ff7fbaff7586bfe693e9879f28f0c00266f1dbec09b935a3aa2d3",
         "code_normalized_sha256": "676fa3e84feeb6d5263aabcf1da1c0a0c906217b2f6181dd28605ee9aeb30f37",
+        "expected_call_args_sha256": "e6ff70540b1beefa7f4b285d60b2bd86fde4d1e50d9604c97fc92024d3c2029b",
         "required_constructs": [
           "function"
         ],
@@ -228,11 +230,12 @@
         "group_id": "triplet-group-0002",
         "tested_component": "assignment",
         "skeleton_sha256": "516d10db9066c27827d4c93bd3fb6a2bbbf2dac43df8a92d4db11eb54d56246b",
-        "prompt_sha256": "ea84773ef62bd2bcca155bbd2012baadd93ef44b912831bbec27c61fb586271b",
+        "prompt_sha256": "c1793b1b0f6989c538dcabf7492591b90fd6ed231abb1cf75b1d872020518591",
         "code_sha256": "c97bf9e3f6adf53c5ea928645a3068e33fdda9caf69f60a7038998aeb847955b",
         "output_sha256": "6617d334736603715e1a400856dd3933543e020a86061ec721c2f3e4c41db83b",
-        "prompt_normalized_sha256": "06accc958e617b3b7b00a8a4a89b2a5f9c5466596658cb91fa39444570d89069",
+        "prompt_normalized_sha256": "d13cdcd1335ff7fbaff7586bfe693e9879f28f0c00266f1dbec09b935a3aa2d3",
         "code_normalized_sha256": "676fa3e84feeb6d5263aabcf1da1c0a0c906217b2f6181dd28605ee9aeb30f37",
+        "expected_call_args_sha256": "b884f41503111503b343c694d585c4e6c748fc8b34c45e292008ac8a326b4f96",
         "required_constructs": [
           "function"
         ],
@@ -246,11 +249,12 @@
         "group_id": "triplet-group-0000",
         "tested_component": "retour",
         "skeleton_sha256": "92cf80d8bc497c1896240ad0106948cb4ab0272e8196f3a238e5c428f9f5cb20",
-        "prompt_sha256": "1570f6df701e5aaba310e62e5a862ea2c61026afba6749e98818d984e630a2c9",
+        "prompt_sha256": "14f6e9d28284b1730124b731e4d31438ea0a4f1e435b71296825151ab28040c7",
         "code_sha256": "aa9aeebe80b9477fa5c78688c1d238d8e71cb34a6ca56ef3e4c97c8c737dc2d6",
         "output_sha256": "aad905f6c56fa3ad7e8c3a6cf0a27fb621034e78f7ab5851047adc33fcf68257",
-        "prompt_normalized_sha256": "e03f87f8dd9cb6f9c18e490136a85032df900490a4dc46fe0734549f0d96a818",
+        "prompt_normalized_sha256": "99bac27f29e99ecf6966f4b4a81d410865800290ccecb2e8e0b36614218816e5",
         "code_normalized_sha256": "676fa3e84feeb6d5263aabcf1da1c0a0c906217b2f6181dd28605ee9aeb30f37",
+        "expected_call_args_sha256": "2bc8b0c15108c266d1ecea54d9647793dadbfd58bf19dcd1ab964190dc249998",
         "required_constructs": [
           "function"
         ],
@@ -264,11 +268,12 @@
         "group_id": "triplet-group-0001",
         "tested_component": "retour",
         "skeleton_sha256": "ffedc3550df5ecc0a2c7d08de1f84abef64abc289a9ebd671a38805b9725a536",
-        "prompt_sha256": "8f7f450855ac86694e5b9b3ce6ffd9dd281cc4d0ef993180e32f714597ee8f2c",
+        "prompt_sha256": "4ad2a4527027ad2cecdcbc0d18f4cf36736f5ad011495dcdc852cbabb3681450",
         "code_sha256": "0c385d12b20ce9c8e700e5d2b862cdc153f33f57d5dc338b902dea0f2b083a1f",
         "output_sha256": "925eefec64d724c02bec94ffc7cd4327f744fe1d82a389abdd847749ca3e3715",
-        "prompt_normalized_sha256": "e03f87f8dd9cb6f9c18e490136a85032df900490a4dc46fe0734549f0d96a818",
+        "prompt_normalized_sha256": "99bac27f29e99ecf6966f4b4a81d410865800290ccecb2e8e0b36614218816e5",
         "code_normalized_sha256": "676fa3e84feeb6d5263aabcf1da1c0a0c906217b2f6181dd28605ee9aeb30f37",
+        "expected_call_args_sha256": "e6ff70540b1beefa7f4b285d60b2bd86fde4d1e50d9604c97fc92024d3c2029b",
         "required_constructs": [
           "function"
         ],
@@ -282,11 +287,12 @@
         "group_id": "triplet-group-0002",
         "tested_component": "retour",
         "skeleton_sha256": "06bc12b104107973b9d548fae0df75d43e9bf8563f0c3ecdd94033b491c8cb9a",
-        "prompt_sha256": "9d2814e6c2ff1c75f9cc4c4da3b42181ae62fb933fb933443b5ec492dfbca663",
+        "prompt_sha256": "da145cc708af9b6984da264ff0f10c64e35ca20b92d485664571df9712b9f6eb",
         "code_sha256": "c97bf9e3f6adf53c5ea928645a3068e33fdda9caf69f60a7038998aeb847955b",
         "output_sha256": "6617d334736603715e1a400856dd3933543e020a86061ec721c2f3e4c41db83b",
-        "prompt_normalized_sha256": "e03f87f8dd9cb6f9c18e490136a85032df900490a4dc46fe0734549f0d96a818",
+        "prompt_normalized_sha256": "99bac27f29e99ecf6966f4b4a81d410865800290ccecb2e8e0b36614218816e5",
         "code_normalized_sha256": "676fa3e84feeb6d5263aabcf1da1c0a0c906217b2f6181dd28605ee9aeb30f37",
+        "expected_call_args_sha256": "b884f41503111503b343c694d585c4e6c748fc8b34c45e292008ac8a326b4f96",
         "required_constructs": [
           "function"
         ],
@@ -300,11 +306,12 @@
         "group_id": "triplet-group-0000",
         "tested_component": "call",
         "skeleton_sha256": "cce3c6275939f4ced4f6a9fb09fe940c7d1fc5b37ed758942612bebb1f5c271c",
-        "prompt_sha256": "209994cdc6cf0efb2c936e1783d6035c266cb8276bacc547de587de47a3fd78f",
+        "prompt_sha256": "cfdde91da83d79a936d8e99d2a0f272cd119560fe2cd612f17e5e68bfb43fb6c",
         "code_sha256": "aa9aeebe80b9477fa5c78688c1d238d8e71cb34a6ca56ef3e4c97c8c737dc2d6",
         "output_sha256": "aad905f6c56fa3ad7e8c3a6cf0a27fb621034e78f7ab5851047adc33fcf68257",
-        "prompt_normalized_sha256": "ac33defc38611f99bc1d7e5f691af42708f93ff8910402f1901f3ca8ab758208",
+        "prompt_normalized_sha256": "432fd741a7a4a7bd397c0b55aa2ab7342fb48486e9756395778efc6ee3e6effe",
         "code_normalized_sha256": "676fa3e84feeb6d5263aabcf1da1c0a0c906217b2f6181dd28605ee9aeb30f37",
+        "expected_call_args_sha256": "2bc8b0c15108c266d1ecea54d9647793dadbfd58bf19dcd1ab964190dc249998",
         "required_constructs": [
           "function"
         ],
@@ -318,11 +325,12 @@
         "group_id": "triplet-group-0001",
         "tested_component": "call",
         "skeleton_sha256": "92fd279a84b237aeab4173cbdea56035420003decd7f42bab957c924a9e05f69",
-        "prompt_sha256": "aeb46aa5231e9bdaef3220debe9587915cb1f322e37510d14b979b480fcd533f",
+        "prompt_sha256": "fb24bca5712118472e18d2cfd6dc63c10244ba28e4de55f4a7d240af338d7560",
         "code_sha256": "0c385d12b20ce9c8e700e5d2b862cdc153f33f57d5dc338b902dea0f2b083a1f",
         "output_sha256": "925eefec64d724c02bec94ffc7cd4327f744fe1d82a389abdd847749ca3e3715",
-        "prompt_normalized_sha256": "ac33defc38611f99bc1d7e5f691af42708f93ff8910402f1901f3ca8ab758208",
+        "prompt_normalized_sha256": "432fd741a7a4a7bd397c0b55aa2ab7342fb48486e9756395778efc6ee3e6effe",
         "code_normalized_sha256": "676fa3e84feeb6d5263aabcf1da1c0a0c906217b2f6181dd28605ee9aeb30f37",
+        "expected_call_args_sha256": "e6ff70540b1beefa7f4b285d60b2bd86fde4d1e50d9604c97fc92024d3c2029b",
         "required_constructs": [
           "function"
         ],
@@ -336,11 +344,12 @@
         "group_id": "triplet-group-0002",
         "tested_component": "call",
         "skeleton_sha256": "b560541a565cd9d08ed298f098cdc6fd5974cdda63b1ff272f957884448f273f",
-        "prompt_sha256": "a31a2bf0e499554344bf3479f279d1f2aee0ff3da2cbf266dd47e8084cd8aafe",
+        "prompt_sha256": "d05e5e3ec0be6f81b39c35a91674eb765c8648023329fc0077a143a488bbe558",
         "code_sha256": "c97bf9e3f6adf53c5ea928645a3068e33fdda9caf69f60a7038998aeb847955b",
         "output_sha256": "6617d334736603715e1a400856dd3933543e020a86061ec721c2f3e4c41db83b",
-        "prompt_normalized_sha256": "ac33defc38611f99bc1d7e5f691af42708f93ff8910402f1901f3ca8ab758208",
+        "prompt_normalized_sha256": "432fd741a7a4a7bd397c0b55aa2ab7342fb48486e9756395778efc6ee3e6effe",
         "code_normalized_sha256": "676fa3e84feeb6d5263aabcf1da1c0a0c906217b2f6181dd28605ee9aeb30f37",
+        "expected_call_args_sha256": "b884f41503111503b343c694d585c4e6c748fc8b34c45e292008ac8a326b4f96",
         "required_constructs": [
           "function"
         ],
@@ -354,11 +363,12 @@
         "group_id": "triplet-group-0000",
         "tested_component": "triplet",
         "skeleton_sha256": "be7338b83994f8898aad9ebbc0e5c1a492effd4c22fdd7010f6a54f7ec77b63f",
-        "prompt_sha256": "5987e3308ff2e05c653dc26baea1b2f50b28fcd96041f9c0cb458cd273d801e3",
+        "prompt_sha256": "a2cce1861317feb275009e65b86d1e449b692cea3e578ea49cc43a9fda1ff622",
         "code_sha256": "aa9aeebe80b9477fa5c78688c1d238d8e71cb34a6ca56ef3e4c97c8c737dc2d6",
         "output_sha256": "aad905f6c56fa3ad7e8c3a6cf0a27fb621034e78f7ab5851047adc33fcf68257",
-        "prompt_normalized_sha256": "64263dd480a80932d6a10eb54195853e9388160d8d6c242d8b767d32f755ef47",
+        "prompt_normalized_sha256": "ce80f6c0997f9b66bd93df3f23486006bf5447a0e18f8ee86d4d8c4e9a39530b",
         "code_normalized_sha256": "676fa3e84feeb6d5263aabcf1da1c0a0c906217b2f6181dd28605ee9aeb30f37",
+        "expected_call_args_sha256": "2bc8b0c15108c266d1ecea54d9647793dadbfd58bf19dcd1ab964190dc249998",
         "required_constructs": [
           "function"
         ],
@@ -372,11 +382,12 @@
         "group_id": "triplet-group-0001",
         "tested_component": "triplet",
         "skeleton_sha256": "41520476aec7c996fdfc400958fbb1af2972cbdd32ce8588e7c1822632098378",
-        "prompt_sha256": "e3fc510613549bd70806a532c11e467eab1e6839a806e6e1113149efcf4a8f7a",
+        "prompt_sha256": "08c0584aa63b2a507b42a55346a63183657a23effa4693e9dbe57fa04923b4e0",
         "code_sha256": "0c385d12b20ce9c8e700e5d2b862cdc153f33f57d5dc338b902dea0f2b083a1f",
         "output_sha256": "925eefec64d724c02bec94ffc7cd4327f744fe1d82a389abdd847749ca3e3715",
-        "prompt_normalized_sha256": "64263dd480a80932d6a10eb54195853e9388160d8d6c242d8b767d32f755ef47",
+        "prompt_normalized_sha256": "ce80f6c0997f9b66bd93df3f23486006bf5447a0e18f8ee86d4d8c4e9a39530b",
         "code_normalized_sha256": "676fa3e84feeb6d5263aabcf1da1c0a0c906217b2f6181dd28605ee9aeb30f37",
+        "expected_call_args_sha256": "e6ff70540b1beefa7f4b285d60b2bd86fde4d1e50d9604c97fc92024d3c2029b",
         "required_constructs": [
           "function"
         ],
@@ -390,11 +401,12 @@
         "group_id": "triplet-group-0002",
         "tested_component": "triplet",
         "skeleton_sha256": "24408cb7d86d1a18894831bca6e31701eeb1f1cc8fbf3caf6a204072d52739dc",
-        "prompt_sha256": "58d8f27c388274c6a026c3e9f1db6aebc672dab5576cc723945d0557cac14275",
+        "prompt_sha256": "8d8478cbf0b65e0ef8dbad7b5a8babe6ed608b1407d519b07a470bc006579c24",
         "code_sha256": "c97bf9e3f6adf53c5ea928645a3068e33fdda9caf69f60a7038998aeb847955b",
         "output_sha256": "6617d334736603715e1a400856dd3933543e020a86061ec721c2f3e4c41db83b",
-        "prompt_normalized_sha256": "64263dd480a80932d6a10eb54195853e9388160d8d6c242d8b767d32f755ef47",
+        "prompt_normalized_sha256": "ce80f6c0997f9b66bd93df3f23486006bf5447a0e18f8ee86d4d8c4e9a39530b",
         "code_normalized_sha256": "676fa3e84feeb6d5263aabcf1da1c0a0c906217b2f6181dd28605ee9aeb30f37",
+        "expected_call_args_sha256": "b884f41503111503b343c694d585c4e6c748fc8b34c45e292008ac8a326b4f96",
         "required_constructs": [
           "function"
         ],
@@ -404,5 +416,5 @@
       }
     ]
   },
-  "manifest_sha256": "a42b418e96c17f048280ff4939425fb0a53fcf2b5a819cb161155ce9f4711be7"
+  "manifest_sha256": "7c182ea10692802f2762c30bd5d7985bffef6178c19d19bd6637cf3674d4c6e6"
 }

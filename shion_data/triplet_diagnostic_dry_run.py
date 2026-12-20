@@ -48,7 +48,8 @@ _ROW_KEYS = (
     "parse", "run", "vm_faithful_dev", "assignment_form",
     "retour_form", "call_form", "component_diagnostic",
     "provided_parts_preserved", "provided_parts_rewritten",
-    "component_isolation", "component_isolation_violation",
+    "component_isolation", "component_isolated",
+    "component_isolation_violation",
     "imposed_name_compliance", "signature_compliance",
     "semantic_check_passed", "forbidden_constructs_present",
     "full_compliance")
@@ -163,15 +164,18 @@ def fake_backend(request):
 
 
 def _diagnostics(record, text):
-    from shion_data.dev_evaluator import extract_code
+    from shion_data.dev_evaluator import (
+        extract_code, format_diagnostic)
     from shion_data.synthetic import verify_code
     raw = text or ""
+    fmt = format_diagnostic(raw)
     code = extract_code(raw)
     extraction_applied = code != raw
     if not code.strip():
         return {"parser_error_class": "empty_output",
                 "extraction_applied": extraction_applied,
-                "extraction_only_recovered_parse": False}
+                "extraction_only_recovered_parse": False,
+                **fmt}
     check = verify_code(code, record["expected_output"])
     if check["parse"] and check["run"]:
         error_class = "none"
@@ -185,7 +189,8 @@ def _diagnostics(record, text):
             raw, record["expected_output"])["parse"]
     return {"parser_error_class": error_class,
             "extraction_applied": extraction_applied,
-            "extraction_only_recovered_parse": bool(recovered)}
+            "extraction_only_recovered_parse": bool(recovered),
+            **fmt}
 
 
 def _aggregate(rows):
@@ -214,6 +219,25 @@ def _aggregate(rows):
     }
 
 
+def validate_anchor(records, anchor):
+    """Ancre complète vérifiée à l'appel direct (audit §5).
+
+    run_dry_run ne fait pas confiance à l'appelant : le
+    manifeste de l'ancre doit égaler le manifeste régénéré
+    des records et son empreinte doit correspondre, avant
+    tout appel backend. Fail-closed.
+    """
+    from shion_data.triplet_diagnostic_panel import manifest_sha256, panel_manifest
+    manifest = anchor.get("manifest") if isinstance(anchor, dict) else None
+    regenerated = panel_manifest(records)
+    if manifest != regenerated or anchor.get("manifest_sha256") \
+            != manifest_sha256(regenerated):
+        raise ValueError(
+            "lot triplet: ancre != manifeste régénéré à l'appel "
+            "direct (fail-closed, avant tout appel)")
+    return manifest
+
+
 def run_dry_run(records, anchor, backend=None):
     """24 requêtes factices -> scorer -> agrégats, sans brut.
 
@@ -222,8 +246,7 @@ def run_dry_run(records, anchor, backend=None):
     assainis et lignes de score des réponses factices."""
     from shion_data.synthetic import SYSTEM_PROMPT, prompt_digest
     from shion_data.triplet_diagnostic_panel import score_triplet
-    manifest = anchor["manifest"] if isinstance(anchor, dict) \
-        else None
+    manifest = validate_anchor(records, anchor)
     schedule = validate_schedule(records, manifest)
     manifest_sha = anchor.get("manifest_sha256")
     if not isinstance(manifest_sha, str) \
