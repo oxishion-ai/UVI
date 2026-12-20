@@ -500,11 +500,14 @@ def _required_constructs(category):
     """
     from shion_data.loop_failure_diagnostic_panel import (
         REQUIRED as LOOP_REQUIRED)
+    from shion_data.while_lock_diagnostic_panel import (
+        REQUIRED as WHILE_REQUIRED)
     from shion_data.qwen_micro_comparison_panel import REQUIRED
     table = dict(REQUIRED)
     for name in ("def_while_countdown_named",
                  "def_condition_loop_cap_named"):
         table[name] = LOOP_REQUIRED[name]
+    table.update(WHILE_REQUIRED)
     if category not in table:
         raise ValueError(
             "catégorie inconnue du scorer: %r (fail-closed)"

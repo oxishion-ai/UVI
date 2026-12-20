@@ -1,0 +1,420 @@
+"""Diagnostic distinct du verrou DEF+WHILE (Axel 2026-12-20).
+
+Triplet 11/12 avec rappel, boucles DEF+WHILE 0/3 malgré
+parse 3/3. Ce lot neuf isole borne, seuil, croissance et
+variable de retour. Aucun recyclage des 24 cas initiaux,
+des 6 cas boucles ni des 12 cas triplet. Plan seulement :
+aucune génération avant revue Ylan, aucun entraînement,
+7B référence externe uniquement, Shion désactivé.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+
+from shion_data.contract_ablation_panel import normalized_signature
+from shion_data.loop_failure_diagnostic_panel import (
+    _parameter_controls)
+from shion_data.synthetic import (SYSTEM_PROMPT, code_digest,
+                                  output_digest, prompt_digest,
+                                  verify_code)
+
+PANEL_VERSION = "while-lock-diagnostic-dev-2026-12-20"
+SEED = 20261261
+HEADER = "@UVI\n@SYNTAX INDENT\n"
+CATEGORIES = (
+    "while_boundary_steps_named",
+    "while_threshold_crossing_named",
+    "while_growth_steps_named",
+    "while_remainder_named",
+)
+REQUIRED = {c: ("function", "while_loop") for c in CATEGORIES}
+_CTX = (
+    "Laboratoire fictif, exercice inédit : écris un programme "
+    "UVI unique en syntaxe indentée. Respecte la signature "
+    "imposée au caractère près et n'affiche que les deux "
+    "résultats demandés, chacun sur sa ligne. ")
+GROUPED_REMINDER = (
+    " Rappel groupé : en-tête `DEF Nom(...) ->`, boucle "
+    "WHILE `%% condition ->`, corps indenté de 4 espaces, "
+    "`_retour = ...` dans la fonction, puis "
+    "`CALL Nom(...) -> x` et `! x`.")
+INVARIANT_REMINDER = GROUPED_REMINDER + (
+    " Invariant WHILE : avant d'écrire, fixe la condition "
+    "d'arrêt exacte (borne incluse ou exclue), la variable "
+    "de condition modifiée à chaque tour dans le corps, "
+    "l'accumulateur éventuel et la variable finalement "
+    "renvoyée ; le corps doit faire progresser la condition "
+    "vers sa sortie.")
+
+PROTOCOL = {
+    "panel_version": PANEL_VERSION,
+    "origin": "Axel 2026-12-20 : triplet 11/12 avec rappel "
+              "(_retour 3/3, combiné 3/3), DEF+WHILE 0/3 "
+              "malgré parse 3/3 ; attaquer le verrou WHILE, "
+              "dernier cas CALL secondaire",
+    "cases": 12,
+    "cases_per_family": 3,
+    "families": {
+        "while_boundary_steps_named":
+            "borne >= incluse, nombre de retraits complets",
+        "while_threshold_crossing_named":
+            "montée jusqu'au franchissement strict du seuil",
+        "while_growth_steps_named":
+            "doublements jusqu'à atteindre ou dépasser la cible",
+        "while_remainder_named":
+            "même progression, retour du reste et non des tours",
+    },
+    "conditions_per_case": ["grouped_reminder",
+                            "grouped_plus_invariant"],
+    "condition_order": "alterné par cas, figé au manifeste",
+    "generations_max": 24,
+    "backend": "Qwen2.5-Coder-7B référence externe uniquement, "
+               "hors UVI ; décodage épinglé greedy, plafond "
+               "192 tokens, contexte 2048, 1 slot, no warmup, "
+               "seed 1234, timeout 180 s/cas, limite 90 min",
+    "primary_diagnostic": [
+        "parse", "run", "vm_faithful_dev", "full_compliance",
+        "while_in_imposed_def", "condition_operator",
+        "condition_variables", "condition_var_updated_in_body",
+        "accumulator_updated_in_body", "return_variable",
+        "first_gap_class", "vm_behavior_class",
+        "raw_first_syntax_error_id",
+        "format_only_recoverable_parse"],
+    "first_gap_classes": [
+        "not_parsed", "while_missing_or_misplaced",
+        "condition_wrong", "condition_var_not_updated",
+        "accumulator_wrong", "return_wrong",
+        "execution_stop", "trace_mismatch_despite_form",
+        "compliant"],
+    "reading": "échec surtout sans invariant et succès avec "
+               "= invariant/borne non spontané ; échec des "
+               "deux bras avec condition et mises à jour "
+               "correctes = composition sémantique/VM ; "
+               "arrêts = progression non garantie ; trace "
+               "fausse malgré forme correcte = calcul/borne. "
+               "12 cas de développement, pas de généralisation",
+    "semantic_controls": "parameter_controls Ylan : base hors "
+                         "exemples + une variation "
+                         "discriminante par paramètre, "
+                         "fail-closed, exécutions séparées",
+    "exclusions": [
+        "24 cas initiaux non recyclés",
+        "6 cas boucles non recyclés",
+        "12 cas triplet non recyclés",
+        "aucun réentraînement à l'aveugle",
+        "7B référence externe hors UVI uniquement",
+        "main intacte, rien fusionné, banc figé fermé",
+        "Shion désactivé",
+        "CALL secondaire, hors ce lot"],
+    "budget": {"retries": 0, "repairs": 0, "training": 0,
+               "frozen_bench_access": 0,
+               "wall_clock_max_minutes": 90},
+    "reporting": "agrégats appariés famille x condition et "
+                 "premier écart ; aucun contenu brut, corrigé "
+                 "ni poids publié",
+    "gate": "aucune génération avant revue Ylan du plan, du "
+            "scorer diagnostic et du lanceur à blanc",
+}
+
+# (nom, appels affichés, base hors exemples)
+_CASES = {
+    "while_boundary_steps_named": [
+        ("CompterPaquets", [(36, 9), (45, 9), (53, 9)]),
+        ("CompterLots", [(28, 7), (35, 7), (44, 7)]),
+        ("CompterColis", [(60, 12), (72, 12), (83, 12)]),
+    ],
+    "while_threshold_crossing_named": [
+        ("AtteindreJauge", [(4, 29, 6), (9, 29, 6), (2, 41, 6)]),
+        ("AtteindreNiveau", [(7, 38, 5), (13, 38, 5), (3, 52, 5)]),
+        ("AtteindreSeuil", [(11, 47, 8), (20, 47, 8), (5, 63, 8)]),
+    ],
+    "while_growth_steps_named": [
+        ("DoublerSignal", [(3, 50), (5, 50), (13, 49)]),
+        ("DoublerFlux", [(7, 100), (13, 100), (29, 97)]),
+        ("DoublerOnde", [(6, 80), (11, 80), (19, 73)]),
+    ],
+    "while_remainder_named": [
+        ("RestePaquets", [(38, 9), (44, 9), (59, 9)]),
+        ("ResteLots", [(30, 7), (38, 7), (51, 7)]),
+        ("ResteColis", [(65, 12), (71, 12), (89, 12)]),
+    ],
+}
+
+
+def _oracle(category):
+    if category == "while_boundary_steps_named":
+        def run(reste, pas):
+            tours = 0
+            while reste >= pas:
+                reste -= pas
+                tours += 1
+            return tours
+    elif category == "while_threshold_crossing_named":
+        def run(total, cible, pas):
+            while total < cible:
+                total += pas
+            return total
+    elif category == "while_growth_steps_named":
+        def run(valeur, cible):
+            tours = 0
+            while valeur < cible:
+                valeur *= 2
+                tours += 1
+            return tours
+    else:
+        def run(reste, pas):
+            while reste >= pas:
+                reste -= pas
+            return reste
+    return run
+
+
+def _code_prompt(category, fn, calls):
+    a, b = calls[0], calls[1]
+    if category == "while_boundary_steps_named":
+        sig = "DEF %s(reste, pas)" % fn
+        body = ("    tours = 0\n    %% reste >= pas ->\n"
+                "        reste = reste - pas\n"
+                "        tours = tours + 1\n"
+                "    _retour = tours\n")
+        task = ("elle retire `pas` de `reste` tant qu'un "
+                "retrait complet reste possible, borne "
+                "incluse, et renvoie le nombre de retraits")
+    elif category == "while_threshold_crossing_named":
+        sig = "DEF %s(total, cible, pas)" % fn
+        body = ("    %% total < cible ->\n"
+                "        total = total + pas\n"
+                "    _retour = total\n")
+        task = ("elle ajoute `pas` à `total` tant que `total` "
+                "est strictement sous `cible`, puis renvoie "
+                "le premier total ayant atteint ou dépassé "
+                "la cible")
+    elif category == "while_growth_steps_named":
+        sig = "DEF %s(valeur, cible)" % fn
+        body = ("    tours = 0\n    %% valeur < cible ->\n"
+                "        valeur = valeur * 2\n"
+                "        tours = tours + 1\n"
+                "    _retour = tours\n")
+        task = ("elle double `valeur` tant qu'elle est "
+                "strictement sous `cible` et renvoie le "
+                "nombre de doublements")
+    else:
+        sig = "DEF %s(reste, pas)" % fn
+        body = ("    %% reste >= pas ->\n"
+                "        reste = reste - pas\n"
+                "    _retour = reste\n")
+        task = ("elle retire `pas` de `reste` tant qu'un "
+                "retrait complet reste possible, borne "
+                "incluse, et renvoie le reste final, pas le "
+                "nombre de retraits")
+    fmt = lambda args: ", ".join(str(x) for x in args)
+    code = (HEADER + sig + " ->\n" + body +
+            "CALL %s(%s) -> premier\n! premier\n"
+            "CALL %s(%s) -> second\n! second\n"
+            % (fn, fmt(a), fn, fmt(b)))
+    prompt = _CTX + (
+        "La fonction imposée est `%s` : %s, avec une boucle "
+        "WHILE. Premier appel (%s), second appel (%s)."
+        % (sig, task, fmt(a), fmt(b)))
+    return code, prompt
+
+
+def _rec(category, idx, fn, calls):
+    code, prompt = _code_prompt(category, fn, calls)
+    run = _oracle(category)
+    expected = [str(run(*calls[0])), str(run(*calls[1]))]
+    check = verify_code(code, expected)
+    if not (check["parse"] and check["run"]
+            and check["vm_agree"] and check["output_match"]):
+        raise ValueError("référence non vérifiée %s %s"
+                         % (category, check))
+    return {
+        "id": "whilelock-%s-%04d" % (category, idx),
+        "category": category,
+        "messages": [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": prompt},
+            {"role": "assistant",
+             "content": "```uvi\n" + code + "```"}],
+        "expected_output": expected,
+        "imposed_name_applicable": True,
+        "required_constructs": list(REQUIRED[category]),
+        "semantic_check": _parameter_controls(calls[2], run),
+    }
+
+
+def generate_panel(eval_prompt_hashes=(), eval_output_hashes=()):
+    records = []
+    for category in CATEGORIES:
+        for idx, (fn, calls) in enumerate(_CASES[category]):
+            records.append(_rec(category, idx, fn, calls))
+    prompts = [r["messages"][1]["content"] for r in records]
+    codes = [r["messages"][2]["content"] for r in records]
+    if len(set(prompts)) != 12 or len(set(codes)) != 12:
+        raise ValueError("doublon exact dans le lot")
+    ph, oh = set(eval_prompt_hashes), set(eval_output_hashes)
+    for r in records:
+        if prompt_digest(r["messages"][1]["content"]) in ph:
+            raise ValueError("collision prompt éval %s" % r["id"])
+        if output_digest(r["expected_output"]) in oh:
+            raise ValueError("collision trace éval %s" % r["id"])
+    return records
+
+
+def condition_schedule(records):
+    schedule = []
+    for index, record in enumerate(records):
+        base = record["messages"][1]["content"]
+        variants = {
+            "grouped_reminder": base + GROUPED_REMINDER,
+            "grouped_plus_invariant": base + INVARIANT_REMINDER,
+        }
+        order = (["grouped_reminder", "grouped_plus_invariant"]
+                 if index % 2 == 0 else
+                 ["grouped_plus_invariant", "grouped_reminder"])
+        for position, condition in enumerate(order):
+            schedule.append({
+                "case_id": record["id"],
+                "category": record["category"],
+                "condition": condition,
+                "position_in_case": position,
+                "prompt_sha256": prompt_digest(variants[condition]),
+            })
+    return schedule
+
+
+_EXPECTED_FORM = {
+    "while_boundary_steps_named": (">=", "reste", "tours", "tours"),
+    "while_threshold_crossing_named": ("<", "total", None, "total"),
+    "while_growth_steps_named": ("<", "valeur", "tours", "tours"),
+    "while_remainder_named": (">=", "reste", None, "reste"),
+}
+
+
+def while_diagnostic(record, code):
+    """Premier écart statique, séparé du score brut.
+
+    Ne réécrit rien et ne change aucun score : il classe où
+    la forme WHILE diverge (condition, progression,
+    accumulateur, retour) pour lire les échecs VM/trace.
+    """
+    out = {"while_in_imposed_def": False,
+           "condition_operator": None,
+           "condition_variables": [],
+           "condition_var_updated_in_body": False,
+           "accumulator_updated_in_body": None,
+           "return_variable": None,
+           "first_gap_class": "not_parsed"}
+    match = re.search(r"DEF\s+([A-Za-z_]\w*)\s*\(",
+                      record["messages"][1]["content"])
+    imposed = match.group(1) if match else None
+    try:
+        import uvi_engine as engine
+        nodes = engine.UVIParser(engine.UVILexer()).parse_program(
+            code.splitlines())
+    except Exception:
+        return out
+    def _has_unknown(children):
+        for node in children or []:
+            if type(node).__name__ == "UnknownNode":
+                return True
+            for field in ("body", "then_block", "else_block"):
+                if _has_unknown(getattr(node, field, None)):
+                    return True
+        return False
+
+    if _has_unknown(nodes):
+        return out
+    bodies = [n.body for n in nodes
+              if type(n).__name__ == "DefNode"
+              and n.name == imposed]
+    if len(bodies) != 1:
+        out["first_gap_class"] = "while_missing_or_misplaced"
+        return out
+    whiles = [n for n in bodies[0]
+              if type(n).__name__ == "WhileNode"]
+    returns = [n for n in bodies[0]
+               if type(n).__name__ == "AssignNode"
+               and n.var == "_retour"]
+    if returns:
+        out["return_variable"] = returns[-1].expr.strip()
+    if len(whiles) != 1:
+        out["first_gap_class"] = "while_missing_or_misplaced"
+        return out
+    loop = whiles[0]
+    out["while_in_imposed_def"] = True
+    cond = loop.condition.strip()
+    op = re.search(r"(>=|<=|==|!=|>|<)", cond)
+    out["condition_operator"] = op.group(1) if op else None
+    out["condition_variables"] = sorted(set(
+        re.findall(r"[A-Za-z_]\w*", cond)))
+    assigned = {n.var for n in loop.body
+                if type(n).__name__ == "AssignNode"}
+    exp_op, cond_var, accumulator, ret = _EXPECTED_FORM[
+        record["category"]]
+    out["condition_var_updated_in_body"] = cond_var in assigned
+    if accumulator:
+        out["accumulator_updated_in_body"] = accumulator in assigned
+    if out["condition_operator"] != exp_op \
+            or cond_var not in out["condition_variables"]:
+        out["first_gap_class"] = "condition_wrong"
+    elif not out["condition_var_updated_in_body"]:
+        out["first_gap_class"] = "condition_var_not_updated"
+    elif accumulator and not out["accumulator_updated_in_body"]:
+        out["first_gap_class"] = "accumulator_wrong"
+    elif out["return_variable"] != ret:
+        out["first_gap_class"] = "return_wrong"
+    else:
+        out["first_gap_class"] = "form_ok"
+    return out
+
+
+def panel_manifest(records):
+    return {
+        "version": PANEL_VERSION, "seed": SEED,
+        "count": len(records),
+        "by_category": {c: sum(1 for r in records
+                               if r["category"] == c)
+                        for c in CATEGORIES},
+        "imposed_name_cases": len(records),
+        "distinct_prompts": len({
+            r["messages"][1]["content"] for r in records}),
+        "normalized_prompt_templates": len({
+            normalized_signature(r["messages"][1]["content"])
+            for r in records}),
+        "normalized_code_templates": len({
+            normalized_signature(r["messages"][2]["content"])
+            for r in records}),
+        "condition_schedule": condition_schedule(records),
+        "protocol_sha256": hashlib.sha256(json.dumps(
+            PROTOCOL, sort_keys=True, ensure_ascii=False
+        ).encode()).hexdigest(),
+        "scope": "lot WHILE distinct figé avant génération ; "
+                 "24 initiaux, 6 boucles et 12 triplet non "
+                 "recyclés ; diagnostic, pas généralisation",
+        "cases": [{
+            "id": r["id"], "category": r["category"],
+            "prompt_sha256": prompt_digest(
+                r["messages"][1]["content"]),
+            "code_sha256": code_digest(
+                r["messages"][2]["content"]),
+            "output_sha256": output_digest(r["expected_output"]),
+            "prompt_normalized_sha256": normalized_signature(
+                r["messages"][1]["content"]),
+            "code_normalized_sha256": normalized_signature(
+                r["messages"][2]["content"]),
+            "required_constructs": r["required_constructs"],
+            "imposed_name_applicable": True,
+            "semantic_check_type": r["semantic_check"]["type"],
+            "semantic_check_sha256": hashlib.sha256(json.dumps(
+                r["semantic_check"], sort_keys=True
+            ).encode()).hexdigest(),
+        } for r in records]}
+
+
+def manifest_sha256(manifest):
+    return hashlib.sha256(json.dumps(
+        manifest, sort_keys=True, ensure_ascii=False
+    ).encode()).hexdigest()
