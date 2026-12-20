@@ -52,6 +52,36 @@ CALL calc(n) -> r
     assert host.sortie == ["3", "3"]
 
 
+def test_def_while_body_nested_and_comparison_operators():
+    # Régression audit 20 déc. 2026 : le corps du WHILE doit
+    # rester imbriqué dans la DEF (body non vide, instructions
+    # dans la boucle, pas après), et > / < ne doivent pas être
+    # remappés en == / !=.
+    source = HEADER + '''DEF compte(n) ->
+    tours = 0
+    %% n > 0 ->
+        tours = tours + 1
+        n = n - 1
+    _retour = tours
+CALL compte(3) -> r
+! r
+! 3 > 2
+! 3 < 2
+! 2 == 2
+! 2 != 2
+'''
+    parser = new_parser()
+    definition = parser.parse_program(source.splitlines())[0]
+    assert isinstance(definition, U.DefNode)
+    loop = definition.body[1]
+    assert isinstance(loop, U.WhileNode)
+    assert loop.condition == "n > 0"
+    assert [node.var for node in loop.body] == ["tours", "n"]
+    assert definition.body[2].var == "_retour"
+    host, _, _ = assert_engines_agree(source)
+    assert host.sortie == ["3", "True", "False", "True", "False"]
+
+
 def test_expression_continuation_comments_crlf_and_tight_arrow():
     source = HEADER + '''n = (2 +
   # le retrait n'ouvre pas de bloc
