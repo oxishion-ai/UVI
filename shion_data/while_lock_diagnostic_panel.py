@@ -101,13 +101,30 @@ PROTOCOL = {
                          "borne sur les appels affichés et "
                          "la base sémantique ; mutant "
                          "strict/inclusif rejeté 12/12",
+    "zero_turn": "entrée dédiée condition fausse au départ "
+                 "par exercice (Ylan 6431807684), sonde "
+                 "ajoutée sans remplacement du candidat ; "
+                 "pré-exécuter le corps une fois avant la "
+                 "boucle doit échouer 12/12, références "
+                 "conservées",
+    "one_turn": "appel à exactement un tour par exercice "
+                "(Ylan 6431960870) : reste/retraits "
+                "(2*pas-1,pas), montée (cible-1,cible,pas), "
+                "doublement (cible-1,cible) cible>2 ; le "
+                "mutant conditionnel deux copies du corps "
+                "avant le WHILE, correct à zéro tour, doit "
+                "échouer 12/12, références conservées ; "
+                "égalité et variations par paramètre "
+                "gardées",
     "sequencing": "lot apparié Piko seul futur essai réel ; "
                   "4 cas Ylan témoins indépendants, sans "
                   "modèle ; aucun doublon",
     "semantic_controls": "parameter_controls Ylan : base hors "
                          "exemples + une variation "
-                         "discriminante par paramètre, "
-                         "fail-closed, exécutions séparées",
+                         "discriminante par paramètre + "
+                         "sondes zéro et un tour, "
+                         "fail-closed, "
+                         "exécutions séparées",
     "exclusions": [
         "24 cas initiaux non recyclés",
         "6 cas boucles non recyclés",
@@ -230,6 +247,42 @@ def _code_prompt(category, fn, calls):
     return code, prompt
 
 
+def _one_turn(category, base, run):
+    """Exactement un tour (Ylan 6431960870).
+
+    Le mutant ``~ condition`` + deux copies du corps avant
+    le WHILE reste correct à zéro tour (9/12 acceptés) ;
+    seul l'appel à un tour le détecte 12/12.
+    """
+    if category in ("while_boundary_steps_named",
+                    "while_remainder_named"):
+        args = [2 * base[1] - 1, base[1]]
+    elif category == "while_threshold_crossing_named":
+        args = [base[1] - 1, base[1], base[2]]
+    else:
+        if base[1] <= 2:
+            raise ValueError("cible doublement <= 2")
+        args = [base[1] - 1, base[1]]
+    return {"args": args, "expected": str(run(*args))}
+
+
+def _zero_turn(category, base, run):
+    """Condition fausse au départ (Ylan 6431807684).
+
+    Sans cette entrée, pré-exécuter le corps une fois avant
+    le WHILE passe 12/12. La sonde est un appel ajouté sur
+    le candidat d'origine, jamais un remplacement.
+    """
+    if category in ("while_boundary_steps_named",
+                    "while_remainder_named"):
+        args = [base[1] - 1, base[1]]
+    elif category == "while_threshold_crossing_named":
+        args = [base[1], base[1], base[2]]
+    else:
+        args = [base[1], base[1]]
+    return {"args": args, "expected": str(run(*args))}
+
+
 def _rec(category, idx, fn, calls):
     code, prompt = _code_prompt(category, fn, calls)
     run = _oracle(category)
@@ -239,6 +292,9 @@ def _rec(category, idx, fn, calls):
             and check["vm_agree"] and check["output_match"]):
         raise ValueError("référence non vérifiée %s %s"
                          % (category, check))
+    semantic = _parameter_controls(calls[2], run)
+    semantic["zero_turn"] = _zero_turn(category, calls[2], run)
+    semantic["one_turn"] = _one_turn(category, calls[2], run)
     return {
         "id": "whilelock-%s-%04d" % (category, idx),
         "category": category,
@@ -250,7 +306,7 @@ def _rec(category, idx, fn, calls):
         "expected_output": expected,
         "imposed_name_applicable": True,
         "required_constructs": list(REQUIRED[category]),
-        "semantic_check": _parameter_controls(calls[2], run),
+        "semantic_check": semantic,
     }
 
 
@@ -332,23 +388,42 @@ def _progression(expr, var, kind, bound):
     return bool(m and int(m.group(1)) > 0)
 
 
+def _contradictory(expr, var, kind):
+    """Écriture inverse qui peut annuler la progression
+    (Ylan 6431807684 : modification puis annulation,
+    compteur +1 puis -1)."""
+    e = re.sub(r"\s+", "", expr)
+    inverse = {"decrease": "+", "increase": "-",
+               "double": "-"}[kind]
+    if e.startswith(var + inverse):
+        return True
+    return kind == "double" and e.startswith(var + "/")
+
+
 def while_diagnostic(record, code):
     """Premier écart statique, séparé du score brut.
 
     Opérandes structurés à symétrie contrôlée
-    (``b <= a`` équivaut à ``a >= b``), progression
-    démontrée plutôt que simple écriture, retour exigé
-    après la boucle. Indice statique seulement, jamais
-    une cause confirmée ; ne réécrit rien, aucun score
-    modifié, expression de retour jamais recopiée.
+    (``b <= a`` équivaut à ``a >= b``), forme candidate
+    de progression plutôt que simple écriture (Ylan
+    6431807684 : jamais « progression démontrée », une
+    écriture peut être annulée ensuite ; les écritures
+    contradictoires sont signalées et ferment l'indice),
+    retour exigé après la boucle. Indice statique
+    seulement, jamais une cause confirmée ; seul le
+    rejeu (codes d'arrêt réels) établit la cause. Ne
+    réécrit rien, aucun score modifié, expression de
+    retour jamais recopiée.
     """
     out = {"while_in_imposed_def": False,
            "condition_operator": None,
            "condition_variables": [],
            "condition_var_updated_in_body": False,
-           "condition_progression_demonstrated": False,
+           "condition_progression_candidate": False,
+           "condition_contradictory_write": False,
            "accumulator_updated_in_body": None,
-           "accumulator_progression_demonstrated": None,
+           "accumulator_progression_candidate": None,
+           "accumulator_contradictory_write": None,
            "return_variable": None,
            "return_after_loop": False,
            "first_gap_class": "not_parsed"}
@@ -418,24 +493,35 @@ def while_diagnostic(record, code):
                if type(n).__name__ == "AssignNode"]
     assigned = {n.var for n in assigns}
     out["condition_var_updated_in_body"] = cond_var in assigned
-    out["condition_progression_demonstrated"] = any(
+    out["condition_contradictory_write"] = any(
+        n.var == cond_var
+        and _contradictory(n.expr, cond_var, kind)
+        for n in assigns)
+    out["condition_progression_candidate"] = any(
         n.var == cond_var
         and _progression(n.expr, cond_var, kind, step)
-        for n in assigns)
+        for n in assigns) and not \
+        out["condition_contradictory_write"]
     if accumulator:
         out["accumulator_updated_in_body"] = \
             accumulator in assigned
-        out["accumulator_progression_demonstrated"] = any(
+        out["accumulator_contradictory_write"] = any(
+            n.var == accumulator
+            and _contradictory(n.expr, accumulator,
+                               "increase")
+            for n in assigns)
+        out["accumulator_progression_candidate"] = any(
             n.var == accumulator
             and _progression(n.expr, accumulator,
                              "increase", "1")
-            for n in assigns)
+            for n in assigns) and not \
+            out["accumulator_contradictory_write"]
     if not condition_ok:
         out["first_gap_class"] = "condition_wrong"
-    elif not out["condition_progression_demonstrated"]:
+    elif not out["condition_progression_candidate"]:
         out["first_gap_class"] = "condition_var_not_updated"
     elif accumulator and not \
-            out["accumulator_progression_demonstrated"]:
+            out["accumulator_progression_candidate"]:
         out["first_gap_class"] = "accumulator_wrong"
     elif not out["return_after_loop"] \
             or out["return_variable"] != ret:

@@ -187,14 +187,14 @@ def test_no_false_form_ok():
         "reste = reste - pas", "reste = reste - 0")
     diag = while_diagnostic(rec, code)
     assert diag["condition_var_updated_in_body"]
-    assert not diag["condition_progression_demonstrated"]
+    assert not diag["condition_progression_candidate"]
     assert diag["first_gap_class"] == "condition_var_not_updated"
     # accumulateur neutre, séparément
     code = _code(rec).replace(
         "tours = tours + 1", "tours = tours + 0")
     diag = while_diagnostic(rec, code)
     assert diag["accumulator_updated_in_body"]
-    assert not diag["accumulator_progression_demonstrated"]
+    assert not diag["accumulator_progression_candidate"]
     assert diag["first_gap_class"] == "accumulator_wrong"
     # retour avant la boucle seulement
     code = _code(rec).replace("    _retour = tours\n", "")
@@ -203,3 +203,124 @@ def test_no_false_form_ok():
     diag = while_diagnostic(rec, code)
     assert not diag["return_after_loop"]
     assert diag["first_gap_class"] == "return_wrong"
+
+
+def test_zero_turn_probe_rejects_preexecuted_body():
+    # Ylan 6431807684 : condition fausse au départ par
+    # exercice ; pré-exécuter le corps une fois avant le
+    # WHILE doit échouer 12/12, références conservées.
+    from shion_data.qwen_micro_comparison_evaluator import score
+    records, _ = _panel()
+    for record in records:
+        zero = record["semantic_check"]["zero_turn"]
+        assert len(zero["args"]) == len(
+            record["semantic_check"]["base_args"])
+        code = _code(record)
+        assert score(record, "```uvi\n" + code + "```")[
+            "full_compliance"], record["id"]
+        lines = code.splitlines(keepends=True)
+        loop_at = next(i for i, l in enumerate(lines)
+                       if l.startswith("    %%"))
+        body = []
+        for line in lines[loop_at + 1:]:
+            if line.startswith("        "):
+                body.append(line[4:])
+            else:
+                break
+        assert body, record["id"]
+        mutant = "".join(lines[:loop_at] + body
+                         + lines[loop_at:])
+        row = score(record, "```uvi\n" + mutant + "```")
+        assert not row["full_compliance"], record["id"]
+        assert not row["semantic_check_passed"], record["id"]
+
+
+def test_contradictory_writes_close_candidate():
+    # Ylan 6431807684 : écriture annulée ensuite !=
+    # progression ; indice candidat fermé, jamais démontré.
+    records, _ = _panel()
+    by_cat = {}
+    for record in records:
+        by_cat.setdefault(record["category"], record)
+    rec = by_cat["while_boundary_steps_named"]
+    code = _code(rec).replace(
+        "        tours = tours + 1\n",
+        "        tours = tours + 1\n"
+        "        tours = tours - 1\n")
+    diag = while_diagnostic(rec, code)
+    assert diag["accumulator_contradictory_write"]
+    assert not diag["accumulator_progression_candidate"]
+    assert diag["first_gap_class"] == "accumulator_wrong"
+    code = _code(rec).replace(
+        "        reste = reste - pas\n",
+        "        reste = reste - pas\n"
+        "        reste = reste + pas\n")
+    diag = while_diagnostic(rec, code)
+    assert diag["condition_contradictory_write"]
+    assert not diag["condition_progression_candidate"]
+    assert diag["first_gap_class"] == \
+        "condition_var_not_updated"
+    assert "condition_progression_demonstrated" not in diag
+    assert "accumulator_progression_demonstrated" not in diag
+
+
+def test_one_turn_probe_rejects_conditional_double_body():
+    # Ylan 6431960870 : ~ condition + deux copies du corps
+    # avant le WHILE, correct a zero tour, doit echouer
+    # 12/12 grace a l'appel a exactement un tour (les
+    # doublements echouent des un controle parametre).
+    from shion_data.qwen_micro_comparison_evaluator import (
+        score, semantic_failed_probe)
+    records, _ = _panel()
+    for record in records:
+        assert "one_turn" in record["semantic_check"]
+        code = _code(record)
+        assert semantic_failed_probe(record, code) is None
+        lines = code.splitlines(keepends=True)
+        loop_at = next(i for i, l in enumerate(lines)
+                       if l.startswith("    %%"))
+        cond = lines[loop_at].strip()[2:-2].strip()
+        body = []
+        for line in lines[loop_at + 1:]:
+            if line.startswith("        "):
+                body.append(line)
+            else:
+                break
+        mutant = "".join(
+            lines[:loop_at] + ["    ~ %s ->\n" % cond]
+            + body + body + lines[loop_at:])
+        row = score(record, "```uvi\n" + mutant + "```")
+        assert not row["full_compliance"], record["id"]
+        failed = semantic_failed_probe(record, mutant)
+        assert failed is not None, record["id"]
+        if record["category"] != "while_growth_steps_named":
+            assert failed == "one_turn", record["id"]
+
+
+def test_vm_disagreement_classes_distinct_by_injection():
+    # Ylan 6431960870 : tree-walker propre + VM arretee
+    # INVALID_OPERATION != deux executions terminees aux
+    # sorties differentes ; codes separes, aucun message.
+    import shion_data.synthetic as synthetic
+    from shion_data.dev_evaluator import response_diagnostic
+    records, _ = _panel()
+    record = records[0]
+    text = record["messages"][2]["content"]
+    real = synthetic.verify_code
+    base = {"parse": True, "run": True, "vm_agree": False,
+            "output_match": True, "diagnostics": []}
+    try:
+        synthetic.verify_code = lambda code, expected: dict(
+            base, vm_trapped="INVALID_OPERATION: detail")
+        stopped = response_diagnostic(record, text)
+        synthetic.verify_code = lambda code, expected: dict(
+            base, vm_trapped=None)
+        diverged = response_diagnostic(record, text)
+    finally:
+        synthetic.verify_code = real
+    assert stopped["vm_behavior_class"] == "vm_execution_stop"
+    assert stopped["vm_error_code"] == "INVALID_OPERATION"
+    assert stopped["tree_walker_error_code"] is None
+    assert diverged["vm_behavior_class"] == \
+        "vm_output_disagreement"
+    assert diverged["vm_error_code"] is None

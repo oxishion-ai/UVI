@@ -31,7 +31,18 @@ variation discriminante, fail-closed). Isolation de la
 borne (Ylan 6431676191) : chaque cas atteint l'égalité
 exacte sur les appels affichés et la base sémantique ;
 le mutant strict/inclusif (`>=`→`>`, `<`→`<=`) est
-rejeté 12/12, références conservées.
+rejeté 12/12, références conservées. Zéro tour
+(Ylan 6431807684) : entrée dédiée condition fausse au
+départ par exercice, sonde ajoutée sans remplacement du
+candidat ; pré-exécuter le corps une fois avant le WHILE
+échoue 12/12, références conservées. Un tour
+(Ylan 6431960870) : appel à exactement un tour par
+exercice — reste/retraits `(2*pas-1,pas)`, montée
+`(cible-1,cible,pas)`, doublement `(cible-1,cible)` —
+le mutant conditionnel deux copies du corps avant le
+WHILE, correct à zéro tour, échoue 12/12 ; égalité et
+variations par paramètre gardées, ID de la sonde en
+échec signalé (`semantic_failed_probe`).
 
 Séquencement corrigé : ce lot apparié est le seul futur
 essai réel ; les 4 cas indépendants de Ylan servent de
@@ -67,9 +78,13 @@ classe de premier écart (`condition_wrong`,
 `return_wrong`, arrêt d'exécution, trace fausse malgré
 forme correcte, conforme). Opérandes structurés à
 symétrie contrôlée (`pas <= reste` ≡ `reste >= pas`,
-12/12 équivalents acceptés), progression démontrée
-plutôt que simple écriture (neutre `+0`/`-0` rejeté,
-variable et accumulateur séparément), mauvais opérande
+12/12 équivalents acceptés), forme candidate de
+progression plutôt que simple écriture (neutre `+0`/`-0`
+rejeté, variable et accumulateur séparément ; écriture
+contradictoire qui annule la progression signalée et
+ferme l'indice, jamais « progression démontrée » — seul
+le rejeu avec les codes d'arrêt réels établit la cause),
+mauvais opérande
 de seuil et retour avant la boucle rejetés ; indice
 statique séparé d'une cause confirmée, expression de
 retour jamais recopiée. Journal : code VM et code
@@ -90,7 +105,7 @@ développement, pas de généralisation.
 
 Manifeste hashes seuls :
 `shion_data/data/while_lock_diagnostic_panel_manifest.json`,
-ancre `133b8073a95c7a1f743b13ddeb91135eb7488236dbcacde5e5cb6aae0b3da443`
+ancre `7f2e4e7cd1e2474f7011a6958a456875d1f7785f0c13b27d46899159a6faf046`
 figée avant génération.
 
 **Aucune génération avant revue Ylan** de ce plan, du

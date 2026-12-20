@@ -441,7 +441,7 @@ def _extra_call_check(record, code, defs, calls):
     from shion_data.synthetic import verify_code
     semantic = record["semantic_check"]
     if semantic["type"] == "extra_call":
-        probes = [(semantic["args"],
+        probes = [("extra_call", semantic["args"],
                    semantic["expected_extra"])]
     elif semantic["type"] == "parameter_controls":
         base = semantic["base_args"]
@@ -449,7 +449,7 @@ def _extra_call_check(record, code, defs, calls):
         if len(controls) != len(base):
             raise ValueError(
                 "contrôles de paramètres incomplets")
-        probes = [(base, semantic["base_output"])]
+        probes = [("base", base, semantic["base_output"])]
         for idx, control in enumerate(controls):
             args = control["args"]
             if (control["parameter_index"] != idx
@@ -460,7 +460,24 @@ def _extra_call_check(record, code, defs, calls):
                     == semantic["base_output"]):
                 raise ValueError(
                     "contrôle de paramètre non discriminant")
-            probes.append((args, control["expected_extra"]))
+            probes.append(("parameter_%d" % idx, args,
+                           control["expected_extra"]))
+        for label in ("zero_turn", "one_turn"):
+            probe = semantic.get(label)
+            if probe is not None:
+                # Sondes zéro/un tour (Ylan 6431807684,
+                # 6431960870) : appels ajoutés sur le
+                # candidat d'origine, jamais un
+                # remplacement ; fail-closed si mal formées.
+                if (not isinstance(probe, dict)
+                        or len(probe.get("args", []))
+                        != len(base)
+                        or not isinstance(
+                            probe.get("expected"), str)):
+                    raise ValueError(
+                        "sonde %s mal formée" % label)
+                probes.append((label, probe["args"],
+                               probe["expected"]))
     else:
         raise ValueError(
             "semantic_check inconnu: %r" % (semantic,))
@@ -473,7 +490,7 @@ def _extra_call_check(record, code, defs, calls):
         return False
     if name not in calls:
         return False
-    for values, expected_extra in probes:
+    for _label, values, expected_extra in probes:
         args = ", ".join(str(a) for a in values)
         variant = (code.rstrip("\n")
                    + "\nCALL %s(%s) -> controle_hors_exemples\n"
@@ -487,6 +504,60 @@ def _extra_call_check(record, code, defs, calls):
                 and check["output_match"]):
             return False
     return True
+
+
+def semantic_failed_probe(record, code):
+    """ID de la première sonde de contrôle en échec.
+
+    Ylan 6431960870 : si seul un appel de contrôle échoue,
+    signaler lequel (``base``, ``parameter_N``,
+    ``zero_turn``, ``one_turn``) au lieu d'un booléen muet.
+    Diagnostic seul, aucun score modifié ; None si toutes
+    les sondes passent ou si le candidat n'est pas parsable.
+    """
+    from shion_data.synthetic import verify_code
+    if not verify_code(code, record["expected_output"])["parse"]:
+        return None
+    defs = _candidate_defs(code)
+    imposed, _params = imposed_signature(record)
+    name = imposed if imposed in defs else (
+        sorted(defs)[0] if defs else None)
+    if name is None:
+        return None
+    # Réutilise la validation fail-closed des sondes via un
+    # passage complet étiqueté, sans requête modèle.
+    semantic = record["semantic_check"]
+    if semantic["type"] == "extra_call":
+        probes = [("extra_call", semantic["args"],
+                   semantic["expected_extra"])]
+    elif semantic["type"] == "parameter_controls":
+        probes = [("base", semantic["base_args"],
+                   semantic["base_output"])]
+        probes += [("parameter_%d" % c["parameter_index"],
+                    c["args"], c["expected_extra"])
+                   for c in semantic["controls"]]
+        for label in ("zero_turn", "one_turn"):
+            if semantic.get(label) is not None:
+                probes.append((label,
+                               semantic[label]["args"],
+                               semantic[label]["expected"]))
+    else:
+        raise ValueError(
+            "semantic_check inconnu: %r" % (semantic,))
+    for label, values, expected_extra in probes:
+        args = ", ".join(str(a) for a in values)
+        variant = (code.rstrip("\n")
+                   + "\nCALL %s(%s) -> controle_hors_exemples\n"
+                     "! controle_hors_exemples\n"
+                   % (name, args))
+        expected = list(record["expected_output"]) + [
+            expected_extra]
+        check = verify_code(variant, expected)
+        if not (check["parse"] and check["run"]
+                and check["vm_agree"]
+                and check["output_match"]):
+            return label
+    return None
 
 
 def _required_constructs(category):

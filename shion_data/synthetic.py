@@ -229,6 +229,8 @@ def verify_code(code: str, expected_output: List[str]) -> Dict[str, object]:
         "vm_agree": trapped is None and vm_sortie == sortie,
         "output_match": sortie == expected,
         "actual_output": sortie,
+        "vm_output": vm_sortie,
+        "vm_trapped": trapped,
         "diagnostics": diagnostics,
         "error": "" if not diagnostics else diagnostics[0]["message"],
     }

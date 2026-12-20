@@ -148,9 +148,13 @@ def response_diagnostic(record, text, row=None):
     - ``format_only_recoverable_parse`` : le brut échoue au
       parse mais l'unique bloc normalisé parse — bloc mal
       formaté, pas vraie erreur de syntaxe ;
-    - ``vm_behavior_class`` : arrêt d'exécution, désaccord
-      VM, trace différente ou contrat/construction non
-      respecté, à partir des métriques existantes.
+    - ``vm_behavior_class`` : arrêt d'exécution, arrêt VM
+      seul (tree-walker propre, VM piégée), sorties des deux
+      moteurs différentes, trace différente ou contrat/
+      construction non respecté (Ylan 6431960870 : les deux
+      désaccords VM ne sont plus regroupés) ;
+    - ``vm_error_code`` / ``tree_walker_error_code`` : codes
+      assainis séparés, jamais les messages.
     Aucun message d'erreur ni texte n'est journalisé."""
     from shion_data.synthetic import verify_code
     raw = text or ""
@@ -167,6 +171,8 @@ def response_diagnostic(record, text, row=None):
                     normalized_id,
                 "format_only_recoverable_parse": False,
                 "vm_behavior_class": "not_parsed",
+                "vm_error_code": None,
+                "tree_walker_error_code": None,
                 "extraction_applied": extraction_applied,
                 "extraction_only_recovered_parse": False,
                 **fmt}
@@ -187,12 +193,22 @@ def response_diagnostic(record, text, row=None):
     if extraction_applied and check["parse"]:
         recovered = not verify_code(
             raw, record["expected_output"])["parse"]
+    trapped = check.get("vm_trapped")
+    vm_code = None
+    if trapped:
+        match = re.match(r"[A-Z][A-Z0-9_]*", str(trapped))
+        vm_code = match.group(0) if match else "VM_TRAPPED"
+    diagnostics = check.get("diagnostics") or []
+    tree_code = diagnostics[0].get("kind") if diagnostics \
+        else None
     if not parsed:
         vm_class = "not_parsed"
     elif not check["run"]:
         vm_class = "execution_stop"
+    elif not check["vm_agree"] and trapped:
+        vm_class = "vm_execution_stop"
     elif not check["vm_agree"]:
-        vm_class = "vm_disagreement"
+        vm_class = "vm_output_disagreement"
     elif not check["output_match"]:
         vm_class = "trace_mismatch"
     elif row is not None and not row.get("full_compliance"):
@@ -204,6 +220,8 @@ def response_diagnostic(record, text, row=None):
             "normalized_first_syntax_error_id": normalized_id,
             "format_only_recoverable_parse": recoverable,
             "vm_behavior_class": vm_class,
+            "vm_error_code": vm_code,
+            "tree_walker_error_code": tree_code,
             "extraction_applied": extraction_applied,
             "extraction_only_recovered_parse": bool(recovered),
             **fmt}
