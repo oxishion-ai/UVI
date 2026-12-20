@@ -138,7 +138,10 @@ def test_infra_failure_and_wall_clock_no_retry():
         records, anchor, _reference_backend(records, []),
         provenance=expected_triplet_provenance(8123),
         monotonic=lambda: next(ticks))
-    assert report["aggregate"]["total"]["infra_failure"] == 24
+    # Échéance avant envoi : résumé sans panne.
+    assert report["aggregate"]["total"]["infra_failure"] == 0
+    assert report["generations_not_sent"] == 24
+    assert report["generations_infra_failure"] == 0
     assert all(j["stop_reason"] ==
                "wall_clock_budget_exceeded"
                for j in report["journal"])
@@ -250,7 +253,11 @@ def test_output_reserved_before_backend_zero_call_witness(
         calls["runner"] += 1
         assert os.path.exists(out)
         return {"mode": "triplet_diagnostic_real",
+                "scheduled_generations": 24,
                 "generations": 24,
+                "generations_completed": 24,
+                "generations_not_sent": 0,
+                "generations_infra_failure": 0,
                 "aggregate": {"by_condition": {}}}
 
     existing = tmp_path / "rapport.json"
@@ -308,6 +315,16 @@ def test_deadline_witness_counters_and_incomplete_pairs():
     assert all(j["sent"] is False and j["attempt"] == 0
                and j["status"] == "not_sent_wall_clock"
                for j in journal[1:])
+    # Résumé affiché : les 23 non envoyées ne sont pas
+    # des pannes (rejeu Ylan, 107 tests).
+    assert report["aggregate"]["total"][
+        "infra_failure"] == 0
+    assert all(
+        report["aggregate"]["by_condition"][condition][
+            "infra_failure"] == 0
+        for condition in ("no_reminder", "syntax_reminder"))
+    assert all(row["infra_failure"] is False
+               for row in report["rows"][1:])
     paired = report["aggregate"]["paired_reminder_effect"][
         "full_compliance"]
     assert paired["n_complete_pairs"] == 0

@@ -238,7 +238,6 @@ def run_triplet_real(records, anchor, backend, *,
             # Jamais envoyée : pas une tentative, pas une
             # panne backend. Compteurs distincts (Ylan
             # 6430578074).
-            infra = True
             stop_reason = "wall_clock_budget_exceeded"
         else:
             sent = True
@@ -266,9 +265,11 @@ def run_triplet_real(records, anchor, backend, *,
                     "", "infra_failure", 0
         row = score_triplet(record, text)
         row["infra_failure"] = infra
-        if infra:
+        if infra or not sent:
+            # Non envoyée != panne : résumé affiché sans
+            # infra_failure (Ylan, rejeu 107 tests).
             for key in _ROW_KEYS:
-                row[key] = key == "infra_failure"
+                row[key] = key == "infra_failure" and infra
         row["sent"] = sent
         row["completed"] = completed
         row["condition"] = entry["condition"]
@@ -495,7 +496,15 @@ def main(argv=None, *, backend_factory=None,
         reservation.__exit__(None, None, None)
     print(json.dumps(
         {"mode": report["mode"],
+         "scheduled_generations":
+             report["scheduled_generations"],
          "generations": report["generations"],
+         "generations_completed":
+             report["generations_completed"],
+         "generations_not_sent":
+             report["generations_not_sent"],
+         "generations_infra_failure":
+             report["generations_infra_failure"],
          "aggregate": report["aggregate"]["by_condition"],
          "out": args.out}, ensure_ascii=False))
     return 0
