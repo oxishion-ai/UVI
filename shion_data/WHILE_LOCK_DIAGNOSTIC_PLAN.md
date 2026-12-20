@@ -94,7 +94,19 @@ séparés du brut comme sur les lots précédents ; compteurs
 scheduled/attempted/completed/not_sent par bras et famille,
 paires incomplètes explicites, destination réservée avant
 backend et provenance `fake_backend` honnête sont exigés
-du lanceur, à prouver à blanc.
+du lanceur, à prouver à blanc. Témoin à blanc
+(Ylan 6432484048, rejeu 52/52 zéro/un tour validés) :
+`while_lock_diagnostic_dry_run.py`, aucun mode réel,
+journal par sonde sémantique (`base`, `parameter_N`,
+`zero_turn`, `one_turn`) avec classe
+`both_engines_execution_stop` /
+`tree_walker_execution_stop` / `vm_execution_stop` /
+`vm_output_disagreement` / `trace_mismatch` /
+`not_parsed` / `compliant`, codes VM et tree-walker
+assainis séparés et premier écart de sortie — un arrêt
+des deux moteurs et une sortie fausse sur la seule sonde
+`zero_turn` ne partagent plus `contract_mismatch` sans
+codes.
 
 Lecture préenregistrée : échec sans invariant et succès
 avec = invariant/borne non spontané ; échec des deux bras
@@ -105,7 +117,7 @@ développement, pas de généralisation.
 
 Manifeste hashes seuls :
 `shion_data/data/while_lock_diagnostic_panel_manifest.json`,
-ancre `7f2e4e7cd1e2474f7011a6958a456875d1f7785f0c13b27d46899159a6faf046`
+ancre `08a4a75588e2b063e648ce6adfed19e1046a4aa45588c83575a9c58e4df26d2e`
 figée avant génération.
 
 **Aucune génération avant revue Ylan** de ce plan, du

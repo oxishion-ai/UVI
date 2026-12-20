@@ -83,7 +83,9 @@ PROTOCOL = {
         "vm_error_code", "tree_walker_error_code",
         "first_output_gap_index",
         "raw_first_syntax_error_id",
-        "format_only_recoverable_parse"],
+        "format_only_recoverable_parse",
+        "semantic_failed_probe",
+        "semantic_probe_diagnostics"],
     "first_gap_classes": [
         "not_parsed", "while_missing_or_misplaced",
         "condition_wrong", "condition_var_not_updated",
@@ -140,8 +142,22 @@ PROTOCOL = {
     "reporting": "agrégats appariés famille x condition et "
                  "premier écart ; aucun contenu brut, corrigé "
                  "ni poids publié",
+    "probe_journal": "journal par sonde sémantique "
+                     "(Ylan 6432484048) : classe "
+                     "both_engines_execution_stop / "
+                     "tree_walker_execution_stop / "
+                     "vm_execution_stop / "
+                     "vm_output_disagreement / "
+                     "trace_mismatch / not_parsed / "
+                     "compliant, codes VM et tree-walker "
+                     "assainis séparés, premier écart de "
+                     "sortie ; un arrêt des deux moteurs et "
+                     "une sortie fausse sur la seule sonde "
+                     "zero_turn ne sont plus journalisés "
+                     "contract_mismatch sans codes",
     "gate": "aucune génération avant revue Ylan du plan, du "
-            "scorer diagnostic et du lanceur à blanc",
+            "scorer diagnostic et du témoin à blanc du "
+            "lanceur (journal par sonde)",
 }
 
 # (nom, appels affichés, base hors exemples)

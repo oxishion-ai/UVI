@@ -506,6 +506,122 @@ def _extra_call_check(record, code, defs, calls):
     return True
 
 
+def _semantic_probes(record):
+    semantic = record["semantic_check"]
+    if semantic["type"] == "extra_call":
+        return [("extra_call", semantic["args"],
+                 semantic["expected_extra"])]
+    if semantic["type"] == "parameter_controls":
+        probes = [("base", semantic["base_args"],
+                   semantic["base_output"])]
+        probes += [("parameter_%d" % c["parameter_index"],
+                    c["args"], c["expected_extra"])
+                   for c in semantic["controls"]]
+        for label in ("zero_turn", "one_turn"):
+            if semantic.get(label) is not None:
+                probes.append((label,
+                               semantic[label]["args"],
+                               semantic[label]["expected"]))
+        return probes
+    raise ValueError(
+        "semantic_check inconnu: %r" % (semantic,))
+
+
+def _sanitized_code(value):
+    import re
+    if not value:
+        return None
+    match = re.match(r"[A-Z][A-Z0-9_]*", str(value))
+    return match.group(0) if match else "ENGINE_STOP"
+
+
+def semantic_probe_diagnostics(record, code):
+    """Journal par sonde, codes assainis (Ylan 6432484048).
+
+    Un arrêt des deux moteurs et une sortie fausse sur la
+    seule sonde ``zero_turn`` étaient rejetés mais
+    journalisés tous deux ``contract_mismatch`` sans codes,
+    le diagnostic global ne regardant que les appels
+    affichés. Chaque sonde rapporte ici sa classe
+    (``both_engines_execution_stop``,
+    ``tree_walker_execution_stop``, ``vm_execution_stop``,
+    ``vm_output_disagreement``, ``trace_mismatch``,
+    ``not_parsed``, ``compliant``), les codes VM et
+    tree-walker séparés et la position du premier écart de
+    sortie. Diagnostic seul, aucun score modifié, aucun
+    message ni contenu journalisé.
+    """
+    from shion_data.synthetic import run_vm, verify_code
+    if not (code or "").strip() or not verify_code(
+            code, record["expected_output"])["parse"]:
+        return [{"probe": label, "passed": False,
+                 "behavior_class": "not_parsed",
+                 "vm_error_code": None,
+                 "tree_walker_error_code": None,
+                 "first_output_gap_index": None}
+                for label, _args, _exp in _semantic_probes(record)]
+    defs = _candidate_defs(code)
+    imposed, _params = imposed_signature(record)
+    name = imposed if imposed in defs else (
+        sorted(defs)[0] if defs else None)
+    if name is None:
+        return [{"probe": label, "passed": False,
+                 "behavior_class": "contract_mismatch",
+                 "vm_error_code": None,
+                 "tree_walker_error_code": None,
+                 "first_output_gap_index": None}
+                for label, _args, _exp in _semantic_probes(record)]
+    out = []
+    for label, values, expected_extra in _semantic_probes(record):
+        args = ", ".join(str(a) for a in values)
+        variant = (code.rstrip("\n")
+                   + "\nCALL %s(%s) -> controle_hors_exemples\n"
+                     "! controle_hors_exemples\n"
+                   % (name, args))
+        expected = list(record["expected_output"]) + [
+            expected_extra]
+        check = verify_code(variant, expected)
+        trapped = check.get("vm_trapped")
+        if not check["parse"]:
+            behavior = "not_parsed"
+        elif not check["run"]:
+            if trapped is None and "vm_output" not in check:
+                _vm_out, trapped = run_vm(variant)
+            behavior = ("both_engines_execution_stop"
+                        if trapped else
+                        "tree_walker_execution_stop")
+        elif not check["vm_agree"] and trapped:
+            behavior = "vm_execution_stop"
+        elif not check["vm_agree"]:
+            behavior = "vm_output_disagreement"
+        elif not check["output_match"]:
+            behavior = "trace_mismatch"
+        else:
+            behavior = "compliant"
+        diagnostics = check.get("diagnostics") or []
+        tree_code = (diagnostics[0].get("kind")
+                     if diagnostics else None)
+        if tree_code is None and behavior in (
+                "both_engines_execution_stop",
+                "tree_walker_execution_stop"):
+            tree_code = _sanitized_code(check.get("error"))
+        actual = check.get("actual_output") or []
+        gap = next(
+            (i for i, (a, e) in enumerate(
+                zip(actual, expected)) if a != e),
+            min(len(actual), len(expected))
+            if len(actual) != len(expected) else None)
+        out.append({
+            "probe": label,
+            "passed": behavior == "compliant",
+            "behavior_class": behavior,
+            "vm_error_code": _sanitized_code(trapped),
+            "tree_walker_error_code": _sanitized_code(tree_code),
+            "first_output_gap_index": gap,
+        })
+    return out
+
+
 def semantic_failed_probe(record, code):
     """ID de la première sonde de contrôle en échec.
 
