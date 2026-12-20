@@ -164,9 +164,28 @@ PROTOCOL = {
                           "existante ou protégée refusée "
                           "avec zéro appel, témoin CLI "
                           "injectable (Ylan 6432550894)",
+    "real_simulated_passage": "passage réel simulé "
+                              "(Ylan 6432595148, rejeu "
+                              "90a1d9d 81/81 à blanc, mode "
+                              "réel non validé) : lanceur "
+                              "réel distinct exercé backend "
+                              "injecté seulement, arrêt "
+                              "partiel avec tentatives, "
+                              "réponses mesurées, échecs "
+                              "techniques, non-envoyés et "
+                              "paires complètes décomptés "
+                              "séparément ; réservation "
+                              "exclusive avant activation "
+                              "du backend ; motifs d'arrêt "
+                              "reconnus seulement (stop, "
+                              "length), motif brut jamais "
+                              "journalisé ; aucune "
+                              "inférence avant revue",
     "gate": "aucune génération avant revue Ylan du plan, du "
-            "scorer diagnostic et du témoin à blanc du "
-            "lanceur (journal par sonde)",
+            "scorer diagnostic, du témoin à blanc du "
+            "lanceur (journal par sonde) et du passage "
+            "réel simulé (arrêt partiel, compteurs "
+            "séparés, motifs assainis)",
 }
 
 # (nom, appels affichés, base hors exemples)

@@ -120,12 +120,30 @@ sémantique/VM ; arrêts = progression non garantie ; trace
 fausse malgré forme correcte = calcul/borne. Douze cas de
 développement, pas de généralisation.
 
+Passage réel simulé (Ylan 6432595148, rejeu `90a1d9d`
+81/81 à blanc, mode réel absent donc non validé) :
+`while_lock_diagnostic_real.py`, lanceur réel distinct
+exercé backend injecté seulement — arrêt partiel avec
+tentatives (`attempt=1`), réponses mesurées
+(dénominateur `n`), échecs techniques (exception,
+réponse non conforme, motif d'arrêt non reconnu),
+non-envoyés d'échéance (`attempt=0`) et paires
+complètes décomptés séparément, paires incomplètes
+listées hors effet apparié ; même réservation exclusive
+avant chargement du panel et activation du backend
+(sortie existante/protégée = zéro activation) ; motifs
+d'arrêt reconnus seulement (`stop`, `length`), motif
+brut jamais journalisé ; provenance factice imposée à
+toute injection, rapport réel réservé au backend llama
+étiqueté. Aucune inférence dans ce passage.
+
 Manifeste hashes seuls :
 `shion_data/data/while_lock_diagnostic_panel_manifest.json`,
-ancre `dfd15aa480b5534b1c532261078242ba6d79240850f6f84bdb90df46377f8879`
-figée avant génération.
+ancre `8282bfd9edc9c382c1dfe0467d97548a707245879d4185a7ef02f2e83738e604`
+figée avant génération (seul `protocol_sha256` a changé
+pour ce passage, cas et calendrier identiques).
 
 **Aucune génération avant revue Ylan** de ce plan, du
-scorer diagnostic et du lanceur à blanc. Aucun
-entraînement, banc figé fermé, rien fusionné, Shion
-désactivé.
+scorer diagnostic, du lanceur à blanc et du passage réel
+simulé. Aucun entraînement, banc figé fermé, rien
+fusionné, Shion désactivé.
