@@ -229,6 +229,40 @@ def test_fake_schedule_references_and_scorer_negatives():
     assert not row["full_compliance"]
 
 
+def test_call_destination_imposed_rejects_renames():
+    # Audit 7878142035 : sur call_only/triplet_combined,
+    # renommer la destination imposée `aire` (appels et
+    # affichages) donnait 6/6 full_compliance malgré la
+    # consigne. Les trois variantes doivent échouer
+    # call_form, références 12/12 conservées.
+    from shion_data.triplet_diagnostic_panel import score_triplet
+    records, _ = _panel()
+    assert all(score_triplet(
+        r, r["messages"][2]["content"])["full_compliance"]
+        for r in records)
+    targets = [r for r in records if r["category"] in
+               ("call_only", "triplet_combined")]
+    assert len(targets) == 6
+    variants = {
+        "autre": lambda ref: ref.replace("aire", "autre"),
+        "total_test": lambda ref: ref.replace(
+            "aire", "total_test"),
+        "first_only": lambda ref: ref.replace(
+            "-> aire", "-> autre", 1).replace(
+            "! aire", "! autre", 1),
+    }
+    for name, mutate in variants.items():
+        for record in targets:
+            row = score_triplet(
+                record,
+                mutate(record["messages"][2]["content"]))
+            assert row["parse"] and row["run"], (name, row)
+            assert row["vm_faithful_dev"], (name, row)
+            assert not row["call_form"], (name, row)
+            assert not row["component_diagnostic"], (name, row)
+            assert not row["full_compliance"], (name, row)
+
+
 def test_provided_parts_rewrite_rejected_each_isolated_arm():
     # Ylan 6426774743 : réécrire une partie fournie hors
     # trou (valeurs pourtant justes, formes pourtant

@@ -104,9 +104,12 @@ PROTOCOL = {
         "retour_form": "_retour assigné dans le corps de la "
                        "DEF imposée ; aucun affichage dans "
                        "la fonction",
-        "call_form": "CALL Nom(...) -> destination au niveau "
+        "call_form": "CALL Nom(...) -> destination imposée "
+                     "par la consigne (`aire`) au niveau "
                      "supérieur, destination affichée ; "
-                     "aucun appel en expression",
+                     "aucun appel en expression ; toute autre "
+                     "destination, même affichée, échoue "
+                     "(audit 7878142035)",
     },
     "provided_parts_preserved": "contrainte d'isolation "
         "(Ylan 6426774743) : les instructions fournies hors "
@@ -538,8 +541,11 @@ def score_triplet(record, text):
     - retour_form : _retour assigné dans la DEF imposée,
       aucun affichage dans la fonction ;
     - call_form : au moins deux CALL imposés au niveau
-      supérieur avec destination affichée, aucun appel en
-      expression ;
+      supérieur, destination imposée par la consigne
+      (`aire`) affichée, aucun appel en expression ; un
+      renommage de la destination (audit 7878142035 :
+      `autre`, `total_test`, ou première destination seule)
+      échoue même si la trace est juste ;
     - provided_parts_preserved : contrainte d'isolation
       (Ylan 6426774743) — instructions fournies hors trous
       préservées en signatures AST (mise en forme tolérée,
@@ -621,6 +627,13 @@ def score_triplet(record, text):
     top_calls = [n for n in nodes
                  if isinstance(n, engine.CallNode)
                  and n.name == imposed and n.dest]
+    # Destination imposée par la consigne (« résultat rangé
+    # dans `aire` ») : sans elle, fail-closed (audit
+    # 7878142035 — un renommage affichait juste et passait).
+    dest_match = re.search(
+        r"résultat rangé dans `([A-Za-z_]\w*)`",
+        record["messages"][1]["content"])
+    imposed_dest = dest_match.group(1) if dest_match else None
     printed_dests = [n.expr.strip() for n in nodes
                      if isinstance(n, engine.PrintNode)]
     call_in_expression = any(
@@ -630,8 +643,11 @@ def score_triplet(record, text):
                           n.expr))
         for n in all_nodes)
     call_form = bool(
-        len(top_calls) >= 2
-        and all(n.dest in printed_dests for n in top_calls)
+        imposed_dest is not None
+        and len(top_calls) >= 2
+        and all(n.dest == imposed_dest
+                and n.dest in printed_dests
+                for n in top_calls)
         and not call_in_expression)
     name_ok = bool(len(imposed_defs) == 1 and top_calls)
     signature_ok = bool(

@@ -33,8 +33,10 @@ vs aucun rappel, ordre alterné figé au manifeste), soit
 uniquement, même décodage épinglé (greedy, plafond
 192 tokens), aucune reprise ni réparation. Micro hors
 protocole. Manifeste hashes seuls commité, ancre
-`5d6e48d2ee00085742529104ea6e420d77cdd490d2efd748199ae2093076fc4d`
-figée avant génération. Séparation en signatures
+`af88b7c62376b969db74f313f42ba40555183dc8dce4cc1ce2dc8615a32c0d02`
+figée avant génération (régénérée après l'audit
+7878142035, voir ci-dessous ; cas et calendrier inchangés,
+seul `protocol_sha256` change). Séparation en signatures
 normalisées prompt et code contre les lots précédents.
 
 ## Contrat du scorer, fixé avant le test à blanc
@@ -47,8 +49,10 @@ normalisées prompt et code contre les lots précédents.
 - `retour_form` : `_retour` assigné dans la DEF imposée,
   aucun affichage dans la fonction ;
 - `call_form` : au moins deux `CALL` imposés au niveau
-  supérieur avec destination affichée, aucun appel en
-  expression ;
+  supérieur, destination imposée par la consigne (`aire`)
+  affichée, aucun appel en expression ; toute autre
+  destination échoue même affichée avec trace juste
+  (audit 7878142035) ;
 - `provided_parts_preserved` (Ylan 6426774743) :
   contrainte d'isolation notée — instructions fournies
   hors trous préservées en signatures AST (mise en forme
@@ -106,8 +110,29 @@ vide factice 0/24, réécriture d'une assignation fournie sur
 `retour_only` rejetée de bout en bout
 (`provided_parts_rewritten`, composant et conformité faux),
 calendrier incohérent refusé avant tout appel, écriture
-exclusive et sorties protégées refusées. Ancre manifeste
-inchangée :
-`5d6e48d2ee00085742529104ea6e420d77cdd490d2efd748199ae2093076fc4d`.
-Aucune inférence ni entraînement avant revue Ylan de ce
-parcours ; figé fermé, Shion désactivé.
+exclusive et sorties protégées refusées. Aucune inférence
+ni entraînement avant revue Ylan de ce parcours ; figé
+fermé, Shion désactivé.
+
+## Destination imposée du CALL (audit 7878142035)
+
+Faux positif reproduit sur `9568c58` : sur les 6 cas
+`call_only`/`triplet_combined`, renommer `aire` en `autre`
+ou `total_test` (appels et affichages), ou renommer la
+seule première destination et son affichage, donnait 6/6
+en conformité complète malgré la consigne. Correctif :
+`call_form` exige la destination imposée extraite de la
+consigne (« résultat rangé dans `aire` », fail-closed si
+absente) sur chaque `CALL` de niveau supérieur ; les trois
+variantes échouent désormais 6/6 chacune
+(`call_form`/`component_diagnostic`/`full_compliance`
+faux, parse/run/VM toujours vrais), références 12/12
+conservées, test de régression commité pour le rejeu
+indépendant. Ancre régénérée avant toute mesure :
+`af88b7c62376b969db74f313f42ba40555183dc8dce4cc1ce2dc8615a32c0d02`
+(cas, prompts et calendrier inchangés, seul
+`protocol_sha256` change). Deux points de protocole
+restent à décider séparément, non tranchés ici : l'ordre
+des arguments et l'acceptation d'un appel supplémentaire
+sans affichage. Aucune génération ni entraînement ;
+banc figé fermé, Shion désactivé.
