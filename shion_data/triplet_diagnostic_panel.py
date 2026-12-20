@@ -106,10 +106,12 @@ PROTOCOL = {
                        "la fonction",
         "call_form": "CALL Nom(...) -> destination imposée "
                      "par la consigne (`aire`) au niveau "
-                     "supérieur, destination affichée ; "
-                     "aucun appel en expression ; toute autre "
-                     "destination, même affichée, échoue "
-                     "(audit 7878142035)",
+                     "supérieur, chaque appel immédiatement "
+                     "suivi de l'affichage de sa destination "
+                     "avant réaffectation ; aucun appel en "
+                     "expression ; toute autre destination ou "
+                     "affichage en dur échoue (audits "
+                     "7878142035/7878220965)",
     },
     "provided_parts_preserved": "contrainte d'isolation "
         "(Ylan 6426774743) : les instructions fournies hors "
@@ -542,10 +544,13 @@ def score_triplet(record, text):
       aucun affichage dans la fonction ;
     - call_form : au moins deux CALL imposés au niveau
       supérieur, destination imposée par la consigne
-      (`aire`) affichée, aucun appel en expression ; un
-      renommage de la destination (audit 7878142035 :
-      `autre`, `total_test`, ou première destination seule)
-      échoue même si la trace est juste ;
+      (`aire`), chaque appel immédiatement suivi de
+      l'affichage de sa destination avant réaffectation,
+      aucun appel en expression ; un renommage de la
+      destination (audit 7878142035) ou un premier
+      affichage en dur masquant un appel incorrect
+      (audit 7878220965) échoue même si la trace est
+      juste ;
     - provided_parts_preserved : contrainte d'isolation
       (Ylan 6426774743) — instructions fournies hors trous
       préservées en signatures AST (mise en forme tolérée,
@@ -634,19 +639,28 @@ def score_triplet(record, text):
         r"résultat rangé dans `([A-Za-z_]\w*)`",
         record["messages"][1]["content"])
     imposed_dest = dest_match.group(1) if dest_match else None
-    printed_dests = [n.expr.strip() for n in nodes
-                     if isinstance(n, engine.PrintNode)]
     call_in_expression = any(
         isinstance(n, engine.AssignNode)
         and (n.is_call
              or re.search(r"\b%s\s*\(" % re.escape(imposed),
                           n.expr))
         for n in all_nodes)
+    # Lien appel -> affichage (audit 7878220965) : chaque
+    # CALL de niveau supérieur doit être immédiatement suivi
+    # de l'affichage de sa destination, avant toute
+    # réaffectation ; un premier affichage en dur suivi du
+    # second `! aire` ne suffit plus.
+    def _call_display_linked(call):
+        index = nodes.index(call)
+        return (index + 1 < len(nodes)
+                and isinstance(nodes[index + 1],
+                               engine.PrintNode)
+                and nodes[index + 1].expr.strip() == call.dest)
     call_form = bool(
         imposed_dest is not None
         and len(top_calls) >= 2
         and all(n.dest == imposed_dest
-                and n.dest in printed_dests
+                and _call_display_linked(n)
                 for n in top_calls)
         and not call_in_expression)
     name_ok = bool(len(imposed_defs) == 1 and top_calls)

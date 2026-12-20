@@ -55,7 +55,7 @@ ce plan aligné et la preuve du lanceur à blanc.
   (nom/signature, condition hors boucle, retour/trace
   faux) seulement — aucune requête modèle.
 - Nouvelle ancre manifeste régénérée avant génération :
-  `a1265e7fc1d5b34b03719e64fb394d6051bd113ab56fcefb325c1fa11a16911a`.
+  `4688d8f6ca534cc6c70668582c41d4aa8313c731ff0a7ccf8182ecdd7f493d4d`.
 - Interprétation : extension indépendante, pas une
   réplication stricte du rappel court 7875269154 (le rappel
   ajoute aussi `_retour` et `CALL`) ; contraste interne
@@ -87,7 +87,7 @@ rapport scellé n'est jamais écrasé. Tests factices
 uniquement. Aucun lancement réel ni entraînement avant
 nouveau feu vert Ylan ; figé fermé, Shion désactivé. Ancre
 manifeste inchangée par ce lot :
-`a1265e7fc1d5b34b03719e64fb394d6051bd113ab56fcefb325c1fa11a16911a`.
+`4688d8f6ca534cc6c70668582c41d4aa8313c731ff0a7ccf8182ecdd7f493d4d`.
 
 ## Point d'entrée réel distinct (Ylan 6426847982, pas de génération)
 
@@ -122,4 +122,24 @@ explicite ; sans confirmation, refus avant tout chargement.
 Aucune génération n'a été lancée par cette préparation,
 aucun score modèle produit ; mesure seulement après revue
 Ylan de ce point d'entrée. Ancre manifeste inchangée :
-`a1265e7fc1d5b34b03719e64fb394d6051bd113ab56fcefb325c1fa11a16911a`.
+`4688d8f6ca534cc6c70668582c41d4aa8313c731ff0a7ccf8182ecdd7f493d4d`.
+
+## Appels hors exemples par paramètre (audit 7878220965)
+
+Faux positif : exemples et contrôle ne faisaient varier
+que le premier argument ; les 9 variantes remplaçant un
+autre paramètre (`retrait`, `passages`, `plafond`) par la
+constante des exemples étaient déclarées conformes.
+Correctif avant toute mesure : un appel hors exemples
+par paramètre, chaque variation ne changeant qu'un
+paramètre par rapport au second appel et changeant
+réellement le résultat attendu (vérifié à la génération,
+refus si aucune variation efficace) ; le scorer exécute
+tous ces appels et exige chaque résultat. Les 9 variantes
+constantes échouent désormais, références 6/6 conservées,
+test de régression commité. Ancre régénérée :
+`4688d8f6ca534cc6c70668582c41d4aa8313c731ff0a7ccf8182ecdd7f493d4d`
+(prompts, codes et calendrier inchangés ; seuls
+`protocol_sha256` et les empreintes `semantic_check`
+des 6 cas changent). Aucune génération ni entraînement ;
+banc figé fermé, Shion désactivé.

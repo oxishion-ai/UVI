@@ -263,6 +263,33 @@ def test_call_destination_imposed_rejects_renames():
             assert not row["full_compliance"], (name, row)
 
 
+def test_call_display_link_rejects_hardcoded_first_output():
+    # Audit 7878220965 : premier appel incorrect + première
+    # sortie écrite en dur passait 6/6, le second `! aire`
+    # suffisant au test d'appartenance. Le lien immédiat
+    # appel -> affichage de sa destination doit échouer.
+    from shion_data.triplet_diagnostic_panel import score_triplet
+    records, _ = _panel()
+    targets = [r for r in records if r["category"] in
+               ("call_only", "triplet_combined")]
+    assert len(targets) == 6
+    for record in targets:
+        ref = record["messages"][2]["content"]
+        mutated = re.sub(
+            r"CALL (\w+)\(\d+, \d+\) -> aire",
+            r"CALL \1(1, 1) -> aire", ref, count=1).replace(
+            "! aire", "! " + record["expected_output"][0], 1)
+        row = score_triplet(record, mutated)
+        assert row["parse"] and row["run"], row
+        assert row["vm_faithful_dev"], row
+        assert not row["call_form"], row
+        assert not row["component_diagnostic"], row
+        assert not row["full_compliance"], row
+        # Référence intacte : lien présent, conforme.
+        row = score_triplet(record, ref)
+        assert row["call_form"] and row["full_compliance"], row
+
+
 def test_provided_parts_rewrite_rejected_each_isolated_arm():
     # Ylan 6426774743 : réécrire une partie fournie hors
     # trou (valeurs pourtant justes, formes pourtant

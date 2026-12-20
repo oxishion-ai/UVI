@@ -33,7 +33,7 @@ vs aucun rappel, ordre alterné figé au manifeste), soit
 uniquement, même décodage épinglé (greedy, plafond
 192 tokens), aucune reprise ni réparation. Micro hors
 protocole. Manifeste hashes seuls commité, ancre
-`af88b7c62376b969db74f313f42ba40555183dc8dce4cc1ce2dc8615a32c0d02`
+`b6b95e2cba107f994a98cb4d695f37acbdfa6b4b8026926ae2e3be69e7fcdf36`
 figée avant génération (régénérée après l'audit
 7878142035, voir ci-dessous ; cas et calendrier inchangés,
 seul `protocol_sha256` change). Séparation en signatures
@@ -129,10 +129,30 @@ variantes échouent désormais 6/6 chacune
 faux, parse/run/VM toujours vrais), références 12/12
 conservées, test de régression commité pour le rejeu
 indépendant. Ancre régénérée avant toute mesure :
-`af88b7c62376b969db74f313f42ba40555183dc8dce4cc1ce2dc8615a32c0d02`
+`b6b95e2cba107f994a98cb4d695f37acbdfa6b4b8026926ae2e3be69e7fcdf36`
 (cas, prompts et calendrier inchangés, seul
 `protocol_sha256` change). Deux points de protocole
 restent à décider séparément, non tranchés ici : l'ordre
 des arguments et l'acceptation d'un appel supplémentaire
 sans affichage. Aucune génération ni entraînement ;
 banc figé fermé, Shion désactivé.
+
+## Lien appel -> affichage (audit 7878220965)
+
+Second faux positif reproduit : premier appel incorrect
+avec première sortie écrite en dur passait 6/6 sur
+`call_only`/`triplet_combined`, le second `! aire`
+suffisant au test d'appartenance. Correctif : `call_form`
+exige que chaque `CALL` de niveau supérieur soit
+immédiatement suivi de l'affichage de sa destination,
+avant toute réaffectation ; la variante échoue désormais
+6/6 (`call_form`/`component_diagnostic`/`full_compliance`
+faux, parse/run/VM vrais), références 12/12 conservées,
+test de régression commité. Effet de bord assumé, à
+confirmer en revue : un appel supplémentaire sans
+affichage immédiat échoue aussi `call_form`. Ancre
+régénérée avant toute mesure :
+`b6b95e2cba107f994a98cb4d695f37acbdfa6b4b8026926ae2e3be69e7fcdf36`
+(cas et calendrier inchangés, seul `protocol_sha256`
+change). Aucune génération ni entraînement ; banc figé
+fermé, Shion désactivé.

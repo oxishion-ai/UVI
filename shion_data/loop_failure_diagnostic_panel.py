@@ -97,6 +97,14 @@ PROTOCOL = {
                        "structural_scoped_imposed AND "
                        "imposed_name_compliance AND "
                        "signature_compliance (same case)",
+    "semantic_check": "un appel hors exemples par "
+                      "paramètre (audit 7878220965) : chaque "
+                      "variation ne change qu'un paramètre "
+                      "par rapport au second appel et change "
+                      "réellement le résultat attendu, "
+                      "vérifié à la génération avant tout "
+                      "lancement ; tous les appels doivent "
+                      "produire leur résultat",
     "exclusions": [
         "les 24 cas du comparatif Qwen/Micro ne sont ni "
         "recyclés ni réutilisés comme entraînement",
@@ -123,6 +131,33 @@ PROTOCOL = {
                       "lots ne sont pas fusionnables "
                       "(Ylan 6426651989)",
 }
+
+
+def _extra_calls(base_args, param_names, run_fn, candidates):
+    """Un appel hors exemples par paramètre (audit
+    7878220965) : chaque variation ne change qu'un paramètre
+    par rapport au second appel et doit changer le résultat
+    attendu, vérifié ici avant tout lancement — sinon un
+    paramètre remplacé par une constante passerait."""
+    base_expected = run_fn(*base_args)
+    extras = []
+    for index, name in enumerate(param_names):
+        chosen = None
+        for value in candidates[index]:
+            if value == base_args[index]:
+                continue
+            args = list(base_args)
+            args[index] = value
+            if run_fn(*args) != base_expected:
+                chosen = args
+                break
+        if chosen is None:
+            raise ValueError(
+                "aucune variation efficace pour %s" % name)
+        extras.append({
+            "varied_param": name, "args": chosen,
+            "expected_extra": str(run_fn(*chosen))})
+    return extras
 
 
 def _rec(cat, idx, prompt, code, expected, semantic):
@@ -181,12 +216,17 @@ def generate_panel(eval_prompt_hashes=(), eval_output_hashes=()):
             "renvoie ce nombre de tours. Premier appel "
             "(%d, %d), second appel (%d, %d)."
             % (fn, stock, retrait, stock2, retrait))
-        extra = (stock2 + retrait, retrait)
+        extras = _extra_calls(
+            (stock2, retrait), ("restant", "retrait"), run,
+            ([stock2 + retrait, stock2 + 2 * retrait],
+             [retrait + 1, retrait + 2, retrait + 3,
+              max(1, retrait - 1), retrait + 5]))
         records.append(_rec(
             "def_while_countdown_named", i, prompt, code,
             [str(run(stock, retrait)), str(run(stock2, retrait))],
-            {"type": "extra_call", "args": list(extra),
-             "expected_extra": str(run(*extra))}))
+            {"type": "extra_call", "args": extras[0]["args"],
+             "expected_extra": extras[0]["expected_extra"],
+             "extra_calls": extras}))
 
     # Famille B : condition dans la répétition avec plafond,
     # branche descendante (différente du comparatif : seuil
@@ -198,10 +238,12 @@ def generate_panel(eval_prompt_hashes=(), eval_output_hashes=()):
             rng.randint(4, 8), rng.randint(14, 26)
         depart2 = depart + rng.randint(6, 12)
 
-        def run(a):
+        def run(a, passages=None, cap=None):
             total = a
-            for _ in range(tours):
-                total += 3 if total < plafond else -2
+            for _ in range(tours if passages is None
+                           else passages):
+                total += 3 if total < (
+                    plafond if cap is None else cap) else -2
             return total
 
         code = (HEADER + "DEF %s(valeur, passages, plafond) ->\n"
@@ -226,12 +268,21 @@ def generate_panel(eval_prompt_hashes=(), eval_output_hashes=()):
             % (fn, depart, tours, plafond,
                depart2, tours, plafond))
         extra_start = plafond + rng.randint(1, 6)
+        extras = _extra_calls(
+            (depart2, tours, plafond),
+            ("valeur", "passages", "plafond"),
+            lambda a, p, c: run(a, p, c),
+            ([extra_start, extra_start + 7, depart2 + 11],
+             [tours + 1, tours + 2, tours + 3,
+              max(1, tours - 1), tours + 5],
+             [plafond + 6, plafond + 12,
+              max(2, plafond - 6), plafond + 20]))
         records.append(_rec(
             "def_condition_loop_cap_named", i, prompt, code,
             [str(run(depart)), str(run(depart2))],
-            {"type": "extra_call",
-             "args": [extra_start, tours, plafond],
-             "expected_extra": str(run(extra_start))}))
+            {"type": "extra_call", "args": extras[0]["args"],
+             "expected_extra": extras[0]["expected_extra"],
+             "extra_calls": extras}))
 
     prompts = [r["messages"][1]["content"] for r in records]
     codes = [r["messages"][2]["content"] for r in records]

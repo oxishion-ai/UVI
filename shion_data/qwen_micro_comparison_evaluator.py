@@ -443,12 +443,20 @@ def _extra_call_check(record, code, defs, calls):
         return False
     if name not in calls:
         return False
-    args = ", ".join(str(a) for a in semantic["args"])
-    variant = (code.rstrip("\n")
-               + "\nCALL %s(%s) -> controle_hors_exemples\n"
-                 "! controle_hors_exemples\n" % (name, args))
+    # Audit 7878220965 : quand le lot fournit un appel hors
+    # exemples par paramètre, tous sont exécutés et chacun
+    # doit produire son résultat attendu ; sinon repli sur
+    # l'appel unique historique.
+    extras = semantic.get("extra_calls") or [{
+        "args": semantic["args"],
+        "expected_extra": semantic["expected_extra"]}]
+    variant = code.rstrip("\n")
+    for extra in extras:
+        args = ", ".join(str(a) for a in extra["args"])
+        variant += ("\nCALL %s(%s) -> controle_hors_exemples\n"
+                    "! controle_hors_exemples\n" % (name, args))
     expected = list(record["expected_output"]) + [
-        semantic["expected_extra"]]
+        extra["expected_extra"] for extra in extras]
     check = verify_code(variant, expected)
     return bool(check["parse"] and check["run"]
                 and check["vm_agree"] and check["output_match"])
