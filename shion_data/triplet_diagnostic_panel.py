@@ -161,6 +161,7 @@ PROTOCOL = {
         "Shion reste désactivé par défaut",
         "banc figé fermé",
     ],
+    "call_pair_contract": "exactly two top-level calls, specified arguments in order, each directly followed by printing its imposed destination",
     "budget": {"retries": 0, "repairs": 0, "training": 0,
                "frozen_bench_access": 0,
                "wall_clock_max_minutes_per_execution": 90},
@@ -634,21 +635,34 @@ def score_triplet(record, text):
         r"résultat rangé dans `([A-Za-z_]\w*)`",
         record["messages"][1]["content"])
     imposed_dest = dest_match.group(1) if dest_match else None
-    printed_dests = [n.expr.strip() for n in nodes
-                     if isinstance(n, engine.PrintNode)]
+    # This fixture requests exactly two CALLs, each directly
+    # followed by printing its result. Check per invocation, not
+    # set membership in every top-level print across the program.
+    actions = [n for n in nodes
+               if not isinstance(n, (engine.DefNode, engine.SignatureNode))]
+    reference = next(m["content"] for m in record["messages"]
+                     if m["role"] == "assistant")
+    expected_nodes = engine.UVIParser(engine.UVILexer()).parse_program(
+        extract_code(reference).splitlines())
+    expected_calls = [n for n in expected_nodes
+                      if isinstance(n, engine.CallNode)]
+    pairs_ok = len(actions) == 4 and len(expected_calls) == 2 and all(
+        isinstance(call, engine.CallNode)
+        and call.name == imposed and call.dest == imposed_dest
+        and tuple(_norm_expr(a) for a in call.args)
+            == tuple(_norm_expr(a) for a in target.args)
+        and isinstance(show, engine.PrintNode)
+        and show.expr.strip() == imposed_dest
+        for call, show, target in zip(actions[::2], actions[1::2],
+                                      expected_calls))
     call_in_expression = any(
         isinstance(n, engine.AssignNode)
         and (n.is_call
              or re.search(r"\b%s\s*\(" % re.escape(imposed),
                           n.expr))
         for n in all_nodes)
-    call_form = bool(
-        imposed_dest is not None
-        and len(top_calls) >= 2
-        and all(n.dest == imposed_dest
-                and n.dest in printed_dests
-                for n in top_calls)
-        and not call_in_expression)
+    call_form = bool(imposed_dest is not None and pairs_ok
+                     and not call_in_expression)
     name_ok = bool(len(imposed_defs) == 1 and top_calls)
     signature_ok = bool(
         len(imposed_defs) == 1

@@ -105,6 +105,7 @@ PROTOCOL = {
         "Shion reste désactivé par défaut",
         "banc figé fermé",
     ],
+    "semantic_controls": "one independent output-changing variation per parameter; baseline and controls run on the original candidate, no extra model requests",
     "budget": {"retries": 0, "repairs": 0, "training": 0,
                "frozen_bench_access": 0,
                "wall_clock_max_minutes_per_execution": 90},
@@ -142,6 +143,25 @@ def _rec(cat, idx, prompt, code, expected, semantic):
         "imposed_name_applicable": True,
         "required_constructs": list(REQUIRED[cat]),
         "semantic_check": semantic}
+
+
+def _parameter_controls(base, oracle):
+    """Fixed one-parameter interventions, each observable by its oracle."""
+    expected = oracle(*base)
+    controls = []
+    for index in range(len(base)):
+        for delta in range(1, 21):
+            args = list(base)
+            args[index] += delta
+            actual = oracle(*args)
+            if actual != expected:
+                controls.append({"parameter_index": index, "args": args,
+                                 "expected_extra": str(actual)})
+                break
+        else:
+            raise ValueError("Aucune variation discriminante pour le paramètre")
+    return {"type": "parameter_controls", "base_args": list(base),
+            "base_output": str(expected), "controls": controls}
 
 
 def generate_panel(eval_prompt_hashes=(), eval_output_hashes=()):
@@ -185,8 +205,7 @@ def generate_panel(eval_prompt_hashes=(), eval_output_hashes=()):
         records.append(_rec(
             "def_while_countdown_named", i, prompt, code,
             [str(run(stock, retrait)), str(run(stock2, retrait))],
-            {"type": "extra_call", "args": list(extra),
-             "expected_extra": str(run(*extra))}))
+            _parameter_controls(extra, run)))
 
     # Famille B : condition dans la répétition avec plafond,
     # branche descendante (différente du comparatif : seuil
@@ -198,10 +217,10 @@ def generate_panel(eval_prompt_hashes=(), eval_output_hashes=()):
             rng.randint(4, 8), rng.randint(14, 26)
         depart2 = depart + rng.randint(6, 12)
 
-        def run(a):
+        def run(a, n, cap):
             total = a
-            for _ in range(tours):
-                total += 3 if total < plafond else -2
+            for _ in range(n):
+                total += 3 if total < cap else -2
             return total
 
         code = (HEADER + "DEF %s(valeur, passages, plafond) ->\n"
@@ -228,10 +247,9 @@ def generate_panel(eval_prompt_hashes=(), eval_output_hashes=()):
         extra_start = plafond + rng.randint(1, 6)
         records.append(_rec(
             "def_condition_loop_cap_named", i, prompt, code,
-            [str(run(depart)), str(run(depart2))],
-            {"type": "extra_call",
-             "args": [extra_start, tours, plafond],
-             "expected_extra": str(run(extra_start))}))
+            [str(run(depart, tours, plafond)),
+             str(run(depart2, tours, plafond))],
+            _parameter_controls((extra_start, tours, plafond), run)))
 
     prompts = [r["messages"][1]["content"] for r in records]
     codes = [r["messages"][2]["content"] for r in records]

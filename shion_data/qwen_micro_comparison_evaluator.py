@@ -432,7 +432,22 @@ def _extra_call_check(record, code, defs, calls):
     """Appel hors exemples sur la fonction réellement définie."""
     from shion_data.synthetic import verify_code
     semantic = record["semantic_check"]
-    if semantic["type"] != "extra_call":
+    if semantic["type"] == "extra_call":
+        probes = [(semantic["args"], semantic["expected_extra"])]
+    elif semantic["type"] == "parameter_controls":
+        base = semantic["base_args"]
+        controls = semantic["controls"]
+        if len(controls) != len(base):
+            raise ValueError("contrôles de paramètres incomplets")
+        probes = [(base, semantic["base_output"])]
+        for idx, control in enumerate(controls):
+            args = control["args"]
+            if (control["parameter_index"] != idx or len(args) != len(base)
+                    or [j for j, (a, b) in enumerate(zip(args, base)) if a != b] != [idx]
+                    or control["expected_extra"] == semantic["base_output"]):
+                raise ValueError("contrôle de paramètre non discriminant")
+            probes.append((args, control["expected_extra"]))
+    else:
         raise ValueError("semantic_check inconnu: %r" % (semantic,))
     imposed, _params = imposed_signature(record)
     if imposed in defs:
@@ -443,15 +458,17 @@ def _extra_call_check(record, code, defs, calls):
         return False
     if name not in calls:
         return False
-    args = ", ".join(str(a) for a in semantic["args"])
-    variant = (code.rstrip("\n")
-               + "\nCALL %s(%s) -> controle_hors_exemples\n"
-                 "! controle_hors_exemples\n" % (name, args))
-    expected = list(record["expected_output"]) + [
-        semantic["expected_extra"]]
-    check = verify_code(variant, expected)
-    return bool(check["parse"] and check["run"]
-                and check["vm_agree"] and check["output_match"])
+    for values, expected_extra in probes:
+        args = ", ".join(str(a) for a in values)
+        variant = (code.rstrip("\n")
+                   + "\nCALL %s(%s) -> controle_hors_exemples\n"
+                     "! controle_hors_exemples\n" % (name, args))
+        expected = list(record["expected_output"]) + [expected_extra]
+        check = verify_code(variant, expected)
+        if not (check["parse"] and check["run"]
+                and check["vm_agree"] and check["output_match"]):
+            return False
+    return True
 
 
 def _required_constructs(category):
