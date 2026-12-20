@@ -250,3 +250,41 @@ journalisé. Cas et calendrier inchangés ; seul
 `protocol_sha256` change. Nouvelle ancre manifeste :
 `5f9eb3ae6389882cafb08f202749141cc63d6a824b1082777b22a6fb7d1653fe`
 (remplace `7c182ea1…`). Aucune génération avant rejeu Ylan.
+
+## Lanceur réel distinct préparé (Ylan 7879196153)
+
+Diagnostic boucles terminé 12/12 par Ylan (rappel :
+parse 0/6→6/6, exécution 0/6→4/6, conformité complète
+0/6→3/6 ; condition imbriquée 3/3 avec rappel,
+DEF+WHILE 0/3 malgré 3/3 syntaxiquement valides ; causes
+exactes des arrêts inconnues, texte non conservé).
+Aucune relance du lot boucles. Étape triplet : prévol et
+lanceur réel relus séparément avant toute génération.
+
+Module distinct `shion_data/triplet_diagnostic_real.py`
+(préparation seulement, exercé à blanc) : calendrier
+apparié du manifeste (12 cas, 24 requêtes, ordre exact,
+rappel/sans rappel alterné), transport llama-server CPU
+local épinglé réutilisé du lot boucles (GGUF
+Qwen2.5-Coder-7B Q4_K_M, llama.cpp b13525/a902b6a89,
+1 slot, contexte 2048, no warmup, GPU désactivé,
+127.0.0.1 seul, greedy plafond 192 tokens, seed 1234,
+timeout 180 s/cas, limite murale 90 min vérifiée avant
+chaque requête, 24 générations, aucune reprise ni
+réparation, checkout complet propre et provenance exacte
+vérifiés avant toute requête). Diagnostics et journal
+sans contenu brut : empreintes des prompts transmis,
+raison d'arrêt, jetons, diagnostics format/syntaxe/VM
+séparés du score brut, lignes `score_triplet` et
+agrégats appariés famille x condition, rapport scellé
+par empreinte. Destination réservée en exclusif avant
+chargement du panel, ouverture du backend et tout appel
+runner ; sorties protégées (manifestes, rapports à blanc
+et boucles, panel 24) refusées. CLI `--preflight-qwen`
+(sans génération ni serveur) et `--run-qwen-triplet`,
+chacun exigeant sa confirmation explicite ; sans
+confirmation, refus avant tout chargement. Ancre triplet
+inchangée `5f9eb3ae…`. Aucune génération avant revue
+séparée de Ylan de ce lanceur et son prévol ; anciens 24
+et banc figé fermés, aucun entraînement, Shion désactivé,
+7B référence externe uniquement.
