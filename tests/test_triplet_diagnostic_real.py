@@ -226,7 +226,7 @@ def test_cli_refuses_without_confirmation_and_write_guards(
 
 
 def test_output_reserved_before_backend_zero_call_witness(
-        tmp_path):
+        tmp_path, capsys):
     # Même garde que les boucles (Ylan 6427729108) :
     # destination réservée avant backend ; existante ou
     # protégée = zéro appel loader/factory/runner.
@@ -253,6 +253,7 @@ def test_output_reserved_before_backend_zero_call_witness(
         calls["runner"] += 1
         assert os.path.exists(out)
         return {"mode": "triplet_diagnostic_real",
+                "fake_backend": False,
                 "scheduled_generations": 24,
                 "generations": 24,
                 "generations_completed": 24,
@@ -289,6 +290,10 @@ def test_output_reserved_before_backend_zero_call_witness(
     assert calls == {"loader": 1, "factory": 1, "runner": 1}
     assert json.loads(out.read_text(encoding="utf-8"))[
         "generations"] == 24
+    summary = json.loads(capsys.readouterr().out)
+    assert summary["fake_backend"] is False
+    assert summary["generations_not_sent"] == 0
+    assert summary["generations_infra_failure"] == 0
 
 
 def test_deadline_witness_counters_and_incomplete_pairs():

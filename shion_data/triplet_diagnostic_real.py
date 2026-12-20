@@ -496,6 +496,7 @@ def main(argv=None, *, backend_factory=None,
         reservation.__exit__(None, None, None)
     print(json.dumps(
         {"mode": report["mode"],
+         "fake_backend": report["fake_backend"],
          "scheduled_generations":
              report["scheduled_generations"],
          "generations": report["generations"],
