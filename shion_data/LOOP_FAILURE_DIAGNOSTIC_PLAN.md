@@ -172,3 +172,38 @@ entraînement ; reprise du diagnostic des causes d'échec
 seulement après rejeu de Ylan de ce commit. Banc figé
 fermé, Shion désactivé, 7B référence externe uniquement,
 24 cas non recyclés.
+
+## Rejeu 93b5940 : réservation + journal fin (Ylan 6427729108)
+
+Rejeu indépendant : 97/97 ciblés, CLI factices 12/12, les 9
+contrôles supplémentaires rejetés. Deux points du lanceur
+fermés avant l'unique mesure, sans relancer le 7B :
+
+1. **Destination réservée avant backend** : la CLI réelle
+   crée le fichier de résultats en exclusif et garde le
+   descripteur pendant la mesure, avant chargement du panel,
+   ouverture du backend et tout appel runner. Sortie
+   existante ou protégée = refus avec témoin testé zéro
+   appel (loader/factory/runner injectés). Si la mesure
+   échoue ensuite, la réservation vide reste : autre
+   destination exigée, pas de relance silencieuse.
+2. **Journal fin, diagnostic séparé** : premier identifiant
+   d'erreur UVI assaini du code extrait tel quel
+   (`raw_first_syntax_error_id`, code structuré seul, jamais
+   le message) et de l'unique bloc normalisé CRLF/casse
+   (`normalized_first_syntax_error_id`, diagnostic seul) ;
+   `format_only_recoverable_parse` distingue bloc mal
+   formaté récupérable et vraie erreur de syntaxe, sans
+   changer extraction ni score brut ; `vm_behavior_class`
+   distingue arrêt d'exécution, désaccord VM, trace
+   différente et contrat non respecté via les métriques
+   existantes. Deux erreurs distinctes (ex.
+   `BLOCK_HEADER_UNKNOWN`, `EXPR_UNCLOSED_PAREN`) ne sont
+   plus regroupées sous le seul `parser_error`.
+
+Cas, consignes et calendrier inchangés ; seul
+`protocol_sha256` change. Nouvelle ancre manifeste :
+`82645550f8d6ee4b2c772a9d637c8cdf2a8b84eba002551a55d6d33f96f82744`
+(remplace `fd7d1c03…`). Aucune génération avant le rejeu de
+Ylan de ce commit ; 24 cas non recyclés, banc figé fermé,
+Shion désactivé.

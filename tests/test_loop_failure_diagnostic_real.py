@@ -238,3 +238,150 @@ def test_cli_refuses_without_confirmation_and_write_guards(
         with pytest.raises(ValueError, match="protégée"):
             write_report(report, str(tmp_path / protected))
     assert os.path.exists(out)
+
+
+def test_output_reserved_before_backend_zero_call_witness(
+        tmp_path):
+    # Ylan 6427729108 (1) : destination neuve réservée avant
+    # d'ouvrir le backend ; sortie existante/protégée = refus
+    # avec témoin zéro appel (loader, factory, runner).
+    calls = {"loader": 0, "factory": 0, "runner": 0}
+
+    def loader():
+        calls["loader"] += 1
+        return load_loop_panel()
+
+    class FakeBackend:
+        provenance = expected_loop_provenance(8123)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    def factory(*args, **kwargs):
+        calls["factory"] += 1
+        return FakeBackend()
+
+    def runner(records, anchor, backend, provenance=None):
+        calls["runner"] += 1
+        # La destination est déjà réservée pendant la mesure.
+        assert os.path.exists(out)
+        return {"mode": "loop_diagnostic_real",
+                "generations": 12,
+                "aggregate": {"by_condition": {}}}
+
+    existing = tmp_path / "rapport.json"
+    existing.write_text("{}\n", encoding="utf-8")
+    for out in (existing,
+                tmp_path / "qwen_micro_comparison_report.json",
+                tmp_path
+                / "loop_failure_diagnostic_panel_manifest.json"):
+        with pytest.raises(SystemExit, match="avant tout appel"):
+            main(["--run-qwen-loop",
+                  "--confirm-real-generation",
+                  "--gguf", "x", "--llama-server", "y",
+                  "--out", str(out)],
+                 backend_factory=factory, panel_loader=loader,
+                 runner=runner)
+    assert calls == {"loader": 0, "factory": 0, "runner": 0}
+    assert existing.read_text(encoding="utf-8") == "{}\n"
+
+    out = tmp_path / "neuf.json"
+    assert main(["--run-qwen-loop",
+                 "--confirm-real-generation",
+                 "--gguf", "x", "--llama-server", "y",
+                 "--out", str(out)],
+                backend_factory=factory, panel_loader=loader,
+                runner=runner) == 0
+    assert calls == {"loader": 1, "factory": 1, "runner": 1}
+    assert json.loads(out.read_text(encoding="utf-8"))[
+        "generations"] == 12
+
+
+def test_journal_first_error_id_format_and_vm_classes():
+    # Ylan 6427729108 (2) : deux vraies erreurs syntaxiques
+    # distinctes ne sont plus regroupées sous parser_error ;
+    # unique bloc CRLF/casse récupérable en diagnostic seul
+    # (score brut inchangé) ; vraie syntaxe en CRLF reste
+    # une erreur ; classes VM arrêt/trace/contrat séparées.
+    from shion_data.dev_evaluator import response_diagnostic
+    from shion_data.qwen_micro_comparison_evaluator import (
+        score)
+    records, anchor = load_loop_panel()
+    record = records[0]
+    ref = record["messages"][2]["content"]
+
+    def diag(text):
+        row = score(record, text)
+        return row, response_diagnostic(record, text, row=row)
+
+    _, block = diag("```uvi\n@UVI\n@SYNTAX INDENT\n"
+                    "IF x > 1 ->\n    ! 1\n```")
+    _, paren = diag("```uvi\n@UVI\n@SYNTAX INDENT\n"
+                    "x = (1 + 2\n! x\n```")
+    assert block["raw_first_syntax_error_id"] == \
+        "BLOCK_HEADER_UNKNOWN"
+    assert paren["raw_first_syntax_error_id"] == \
+        "EXPR_UNCLOSED_PAREN"
+    assert block["parser_error_class"] == \
+        paren["parser_error_class"] == "parser_error"
+
+    for variant in (ref.replace("\n", "\r\n"),
+                    ref.replace("```uvi", "```UVI")):
+        row, found = diag(variant)
+        assert row["parse"] is False  # brut inchangé
+        assert row["full_compliance"] is False
+        assert found["format_only_recoverable_parse"] is True
+        assert found["normalized_first_syntax_error_id"] \
+            is None
+        assert found["vm_behavior_class"] == "not_parsed"
+
+    broken_crlf = ref.replace("\n", "\r\n").replace(
+        "restant > 0", "restant >")
+    row, found = diag(broken_crlf)
+    assert row["parse"] is False
+    assert found["format_only_recoverable_parse"] is False
+    assert found["normalized_first_syntax_error_id"] == \
+        "EXPR_EXPECTED"
+
+    _, multi = diag(ref + "\n" + ref)
+    assert multi["format_multiple_blocks"] is True
+    assert multi["format_only_recoverable_parse"] is False
+    assert multi["normalized_first_syntax_error_id"] is None
+
+    _, stop = diag("```uvi\n@UVI\n@SYNTAX INDENT\n"
+                   "x = 1 / 0\n! x\n```")
+    assert stop["vm_behavior_class"] == "execution_stop"
+    _, trace = diag("```uvi\n@UVI\n@SYNTAX INDENT\n"
+                    "! 999\n```")
+    assert trace["vm_behavior_class"] == "trace_mismatch"
+    renamed = ref.replace("ViderBac", "AutreNom")
+    row, contract = diag(renamed)
+    assert row["parse"] and not row["full_compliance"]
+    assert contract["vm_behavior_class"] == \
+        "contract_mismatch"
+    # Aucun message d'erreur (texte libre) journalisé.
+    for found in (block, paren, stop, trace, contract):
+        assert all(not isinstance(v, str) or " " not in v
+                   for v in found.values())
+
+    # Le journal réel transporte ces diagnostics (backend
+    # injecté CRLF : 12 lignes brutes non parsées mais
+    # récupérables en format seul).
+    def crlf_backend(request, settings):
+        by_id = {r["id"]: r for r in records}
+        return {"text": by_id[request["id"]]["messages"][2][
+                    "content"].replace("\n", "\r\n"),
+                "stop_reason": "stop", "tokens": 42}
+
+    report = run_loop_real(
+        records, anchor, crlf_backend,
+        provenance=expected_loop_provenance(8123))
+    assert all(not row["parse"] for row in report["rows"])
+    assert all(j["diagnostics"][
+                   "format_only_recoverable_parse"]
+               for j in report["journal"])
+    assert all(j["diagnostics"]["vm_behavior_class"]
+               == "not_parsed" for j in report["journal"])

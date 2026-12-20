@@ -55,6 +55,160 @@ def format_diagnostic(text):
     }
 
 
+_ERROR_ID = re.compile(r"^[A-Z][A-Z0-9_]{2,63}$")
+# Un seul bloc, clôture insensible à la casse et fins de ligne
+# CRLF/CR tolérées : normalisation de DIAGNOSTIC uniquement.
+# extract_code et le score brut restent inchangés (Ylan
+# 6427729108 : distinguer bloc mal formaté récupérable et
+# vraie erreur de syntaxe, sans correction silencieuse).
+_SINGLE_BLOCK = re.compile(
+    r"\A[ \t]*```[ \t]*uvi[ \t]*(?:\r\n|\r|\n)"
+    r"(.*?)```[ \t]*(?:\r\n|\r|\n)?[ \t]*\Z",
+    re.S | re.I)
+
+
+def _sanitized_error_id(value):
+    return value if isinstance(value, str) \
+        and _ERROR_ID.match(value) else None
+
+
+def first_syntax_error_id(code):
+    """Premier identifiant d'erreur UVI assaini, ou None.
+
+    Seul le code structuré du diagnostic est rendu
+    (``SourceDiagnostic.code`` / ``LayoutError.code``,
+    filtré par liste de forme) ; jamais le message, qui
+    peut citer du code brut. Un ``UnknownNode`` imbriqué
+    donne ``UNKNOWN_NODE`` sans son texte. Une exception
+    sans code structuré donne ``PARSER_ERROR_UNSPECIFIED``
+    plutôt que du texte libre."""
+    if not (code or "").strip():
+        return "EMPTY_OUTPUT"
+    if REPO_ROOT not in sys.path:
+        sys.path.insert(0, REPO_ROOT)
+    import uvi_engine
+    try:
+        nodes = uvi_engine.UVIParser(
+            uvi_engine.UVILexer()).parse_program(
+                (code or "").splitlines())
+    except Exception as exc:
+        diagnostic = getattr(exc, "diagnostic", None)
+        return (_sanitized_error_id(
+                    getattr(diagnostic, "code", None))
+                or _sanitized_error_id(getattr(exc, "code", None))
+                or "PARSER_ERROR_UNSPECIFIED")
+    seen = set()
+
+    def walk(value):
+        if id(value) in seen:
+            return None
+        if isinstance(value, (list, tuple)):
+            seen.add(id(value))
+            for item in value:
+                found = walk(item)
+                if found:
+                    return found
+            return None
+        if type(value).__name__ == "UnknownNode":
+            return "UNKNOWN_NODE"
+        if hasattr(value, "__dict__"):
+            seen.add(id(value))
+            for item in vars(value).values():
+                found = walk(item)
+                if found:
+                    return found
+        return None
+
+    return walk(nodes or [])
+
+
+def diagnostic_normalized_code(text):
+    """Code d'un unique bloc CRLF/casse, sinon None.
+
+    Diagnostic seulement : ce code normalisé ne nourrit ni
+    extract_code ni aucun score ; il sert à dire si seul le
+    format du bloc empêchait le parse brut."""
+    if (text or "").count("```") != 2:
+        return None
+    match = _SINGLE_BLOCK.match(text or "")
+    if not match:
+        return None
+    return match.group(1).replace("\r\n", "\n").replace(
+        "\r", "\n")
+
+
+def response_diagnostic(record, text, row=None):
+    """Diagnostics séparés du score brut, sans contenu brut.
+
+    - ``raw_first_syntax_error_id`` : premier identifiant
+      assaini sur le code extrait tel quel (score brut) ;
+    - ``normalized_first_syntax_error_id`` : même relevé sur
+      l'unique bloc normalisé CRLF/casse en diagnostic seul
+      (None si récupérable ou sans bloc unique distinct) ;
+    - ``format_only_recoverable_parse`` : le brut échoue au
+      parse mais l'unique bloc normalisé parse — bloc mal
+      formaté, pas vraie erreur de syntaxe ;
+    - ``vm_behavior_class`` : arrêt d'exécution, désaccord
+      VM, trace différente ou contrat/construction non
+      respecté, à partir des métriques existantes.
+    Aucun message d'erreur ni texte n'est journalisé."""
+    from shion_data.synthetic import verify_code
+    raw = text or ""
+    fmt = format_diagnostic(raw)
+    code = extract_code(raw)
+    extraction_applied = code != raw
+    normalized = diagnostic_normalized_code(raw)
+    normalized_id = (first_syntax_error_id(normalized)
+                     if normalized is not None else None)
+    if not code.strip():
+        return {"parser_error_class": "empty_output",
+                "raw_first_syntax_error_id": "EMPTY_OUTPUT",
+                "normalized_first_syntax_error_id":
+                    normalized_id,
+                "format_only_recoverable_parse": False,
+                "vm_behavior_class": "not_parsed",
+                "extraction_applied": extraction_applied,
+                "extraction_only_recovered_parse": False,
+                **fmt}
+    check = verify_code(code, record["expected_output"])
+    raw_id = first_syntax_error_id(code)
+    # verify_code ne rejette que le UnknownNode de tête ; un
+    # UnknownNode imbriqué reste une erreur de syntaxe ici.
+    parsed = bool(check["parse"]) and raw_id is None
+    if parsed and check["run"]:
+        error_class = "none"
+    elif parsed:
+        error_class = "runtime_error"
+    else:
+        error_class = "parser_error"
+    recoverable = bool(not parsed and normalized is not None
+                       and normalized_id is None)
+    recovered = False
+    if extraction_applied and check["parse"]:
+        recovered = not verify_code(
+            raw, record["expected_output"])["parse"]
+    if not parsed:
+        vm_class = "not_parsed"
+    elif not check["run"]:
+        vm_class = "execution_stop"
+    elif not check["vm_agree"]:
+        vm_class = "vm_disagreement"
+    elif not check["output_match"]:
+        vm_class = "trace_mismatch"
+    elif row is not None and not row.get("full_compliance"):
+        vm_class = "contract_mismatch"
+    else:
+        vm_class = "compliant"
+    return {"parser_error_class": error_class,
+            "raw_first_syntax_error_id": raw_id,
+            "normalized_first_syntax_error_id": normalized_id,
+            "format_only_recoverable_parse": recoverable,
+            "vm_behavior_class": vm_class,
+            "extraction_applied": extraction_applied,
+            "extraction_only_recovered_parse": bool(recovered),
+            **fmt}
+
+
 def load_anchor():
     with open(MANIFEST_PATH, encoding="utf-8") as handle:
         return json.load(handle)

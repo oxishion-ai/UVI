@@ -115,40 +115,14 @@ def expected_loop_provenance(port):
     return expected_provenance("qwen2_5_coder_7b", port=port)
 
 
-def _diagnostics(record, text):
-    """Diagnostics séparés, sans contenu brut.
-
-    Classe d'erreur assainie seulement (jamais le message du
-    parseur, qui peut citer du code) ; extraction seule =
-    le bloc ```uvi extrait parse alors que le texte brut ne
-    parse pas (diagnostic séparé, pas un score)."""
-    from shion_data.dev_evaluator import (
-        extract_code, format_diagnostic)
-    from shion_data.synthetic import verify_code
-    raw = text or ""
-    fmt = format_diagnostic(raw)
-    code = extract_code(raw)
-    extraction_applied = code != raw
-    if not code.strip():
-        return {"parser_error_class": "empty_output",
-                "extraction_applied": extraction_applied,
-                "extraction_only_recovered_parse": False,
-                **fmt}
-    check = verify_code(code, record["expected_output"])
-    if check["parse"] and check["run"]:
-        error_class = "none"
-    elif check["parse"]:
-        error_class = "runtime_error"
-    else:
-        error_class = "parser_error"
-    recovered = False
-    if extraction_applied and check["parse"]:
-        raw_check = verify_code(raw, record["expected_output"])
-        recovered = not raw_check["parse"]
-    return {"parser_error_class": error_class,
-            "extraction_applied": extraction_applied,
-            "extraction_only_recovered_parse": bool(recovered),
-            **fmt}
+def _diagnostics(record, text, row=None):
+    """Diagnostics séparés sans brut (Ylan 6427729108) :
+    premier identifiant d'erreur assaini, récupérabilité
+    d'un unique bloc CRLF/casse en diagnostic seul et
+    classe de comportement VM, via le helper partagé.
+    Extraction et score brut inchangés."""
+    from shion_data.dev_evaluator import response_diagnostic
+    return response_diagnostic(record, text, row=row)
 
 
 def _aggregate(rows):
@@ -297,7 +271,7 @@ def run_loop_real(records, anchor, backend, *, provenance,
             "settings_sha256": settings_sha,
             "stop_reason": stop_reason,
             "tokens": tokens,
-            "diagnostics": _diagnostics(record, text),
+            "diagnostics": _diagnostics(record, text, row=row),
         })
     report = {
         "schema_version": SCHEMA_VERSION,
@@ -485,23 +459,55 @@ def preflight_loop_real(gguf_path, llama_server_path,
     }
 
 
-def write_report(report, out=DEFAULT_OUT):
-    """Écriture exclusive, sorties protégées refusées."""
+def _check_output_destination(out):
     basename = os.path.basename(os.path.abspath(out))
     if basename in _PROTECTED_BASENAMES \
             or basename.startswith("qwen_micro_comparison"):
         raise ValueError(
             "lot boucles réel: sortie protégée refusée: %s "
             "(fail-closed)" % basename)
+    return basename
+
+
+@contextmanager
+def reserve_output(out=DEFAULT_OUT):
+    """Réserve une destination neuve avant tout backend.
+
+    Ylan 6427729108 : la CLI réelle ouvrait le backend et
+    appelait le runner avant de refuser une sortie
+    existante. Ici le fichier est créé en exclusif (``x``)
+    et le descripteur gardé ouvert pendant toute la mesure ;
+    sortie existante ou protégée = refus avant l'ouverture
+    du backend, zéro appel. Si la mesure échoue ensuite, la
+    réservation vide reste en place : la tentative suivante
+    doit viser une autre destination (fail-closed, pas de
+    relance silencieuse sur le même fichier)."""
+    _check_output_destination(out)
     directory = os.path.dirname(os.path.abspath(out))
     os.makedirs(directory, exist_ok=True)
-    with open(out, "x", encoding="utf-8") as handle:
-        json.dump(report, handle, ensure_ascii=False, indent=2)
-        handle.write("\n")
+    handle = open(out, "x", encoding="utf-8")
+    try:
+        yield handle
+    finally:
+        handle.close()
+
+
+def _dump_report(report, handle):
+    json.dump(report, handle, ensure_ascii=False, indent=2)
+    handle.write("\n")
+    handle.flush()
+    os.fsync(handle.fileno())
+
+
+def write_report(report, out=DEFAULT_OUT):
+    """Écriture exclusive, sorties protégées refusées."""
+    with reserve_output(out) as handle:
+        _dump_report(report, handle)
     return out
 
 
-def main(argv=None):
+def main(argv=None, *, backend_factory=None,
+         panel_loader=None, runner=None):
     parser = argparse.ArgumentParser(prog=PRODUCER)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument(
@@ -542,16 +548,35 @@ def main(argv=None):
     if not args.gguf or not args.llama_server:
         raise SystemExit(
             "lot boucles réel: --gguf et --llama-server requis")
-    from shion_data.loop_failure_diagnostic_dry_run import (
-        load_loop_panel)
-    records, anchor = load_loop_panel()
-    with llama_loop_backend(
-            args.gguf, args.llama_server,
-            port=args.port) as backend:
-        report = run_loop_real(
-            records, anchor, backend,
-            provenance=backend.provenance)
-    write_report(report, args.out)
+    # Destination réservée AVANT chargement du panel,
+    # ouverture du backend et tout appel runner (Ylan
+    # 6427729108) : existante/protégée = zéro appel.
+    # backend_factory/panel_loader/runner injectables pour
+    # le témoin à blanc ; défauts = chemin réel épinglé.
+    if panel_loader is None:
+        from shion_data.loop_failure_diagnostic_dry_run import (
+            load_loop_panel)
+        panel_loader = load_loop_panel
+    backend_factory = backend_factory or llama_loop_backend
+    runner = runner or run_loop_real
+    reservation = reserve_output(args.out)
+    try:
+        handle = reservation.__enter__()
+    except (ValueError, FileExistsError) as exc:
+        raise SystemExit(
+            "lot boucles réel refusé avant tout appel "
+            "(fail-closed): %s" % exc)
+    try:
+        records, anchor = panel_loader()
+        with backend_factory(
+                args.gguf, args.llama_server,
+                port=args.port) as backend:
+            report = runner(
+                records, anchor, backend,
+                provenance=backend.provenance)
+        _dump_report(report, handle)
+    finally:
+        reservation.__exit__(None, None, None)
     print(json.dumps(
         {"mode": report["mode"],
          "generations": report["generations"],

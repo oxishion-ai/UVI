@@ -183,3 +183,26 @@ def test_direct_anchor_validation_and_format_diagnostic():
     # Score brut inchangé par le diagnostic : la référence
     # propre reste conforme, le CRLF échoue au brut tel quel.
     assert score_triplet(records[0], ref)["full_compliance"]
+
+
+def test_journal_first_error_id_and_format_recoverable():
+    # Ylan 6427729108 (2), côté triplet : le journal à blanc
+    # transporte premier identifiant d'erreur assaini,
+    # récupérabilité format seul et classe VM ; brut inchangé.
+    records, anchor = load_triplet_panel()
+    by_id = {r["id"]: r for r in records}
+
+    def crlf_backend(request):
+        return {"text": by_id[request["case_id"]]["messages"][2][
+                    "content"].replace("\n", "\r\n"),
+                "stop_reason": "fake_stop", "tokens": 0}
+
+    report = run_dry_run(records, anchor, backend=crlf_backend)
+    assert all(not row["parse"] for row in report["rows"])
+    assert all(j["diagnostics"]["format_only_recoverable_parse"]
+               for j in report["journal"])
+    assert all(j["diagnostics"][
+                   "normalized_first_syntax_error_id"] is None
+               for j in report["journal"])
+    assert all(j["diagnostics"]["vm_behavior_class"]
+               == "not_parsed" for j in report["journal"])

@@ -163,34 +163,14 @@ def fake_backend(request):
             "text": ""}
 
 
-def _diagnostics(record, text):
-    from shion_data.dev_evaluator import (
-        extract_code, format_diagnostic)
-    from shion_data.synthetic import verify_code
-    raw = text or ""
-    fmt = format_diagnostic(raw)
-    code = extract_code(raw)
-    extraction_applied = code != raw
-    if not code.strip():
-        return {"parser_error_class": "empty_output",
-                "extraction_applied": extraction_applied,
-                "extraction_only_recovered_parse": False,
-                **fmt}
-    check = verify_code(code, record["expected_output"])
-    if check["parse"] and check["run"]:
-        error_class = "none"
-    elif check["parse"]:
-        error_class = "runtime_error"
-    else:
-        error_class = "parser_error"
-    recovered = False
-    if extraction_applied and check["parse"]:
-        recovered = not verify_code(
-            raw, record["expected_output"])["parse"]
-    return {"parser_error_class": error_class,
-            "extraction_applied": extraction_applied,
-            "extraction_only_recovered_parse": bool(recovered),
-            **fmt}
+def _diagnostics(record, text, row=None):
+    """Diagnostics séparés sans brut (Ylan 6427729108) :
+    premier identifiant d'erreur assaini, récupérabilité
+    d'un unique bloc CRLF/casse en diagnostic seul et
+    classe de comportement VM, via le helper partagé.
+    Extraction et score brut inchangés."""
+    from shion_data.dev_evaluator import response_diagnostic
+    return response_diagnostic(record, text, row=row)
 
 
 def _aggregate(rows):
@@ -300,7 +280,7 @@ def run_dry_run(records, anchor, backend=None):
                 request["messages"]),
             "stop_reason": reply["stop_reason"],
             "tokens": reply["tokens"],
-            "diagnostics": _diagnostics(record, reply["text"]),
+            "diagnostics": _diagnostics(record, reply["text"], row=row),
             "fake": True,
         })
     report = {

@@ -135,7 +135,10 @@ PROTOCOL = {
                              "parser_errors",
                              "extraction_only",
                              "provided_parts_rewritten",
-                             "component_isolation_violation"],
+                             "component_isolation_violation",
+                             "first_syntax_error_id",
+                             "format_only_recoverable_parse",
+                             "vm_behavior_class"],
     "secondary_metrics": ["run", "vm_faithful_dev",
                           "imposed_name_compliance",
                           "signature_compliance",
@@ -201,6 +204,13 @@ PROTOCOL = {
     "reporting": "agrégats appariés par famille et "
                  "condition ; aucun contenu brut, corrigé, "
                  "poids ou sortie brute publié",
+    "journal_diagnostics": "Ylan 6427729108 : même journal "
+        "que le lot boucles — premier identifiant d'erreur "
+        "UVI assaini brut et normalisé (unique bloc "
+        "CRLF/casse, diagnostic seul), "
+        "format_only_recoverable_parse et vm_behavior_class "
+        "(arrêt/désaccord VM/trace/contrat) ; extraction et "
+        "score brut inchangés, aucun message journalisé",
     "gate": "aucune inférence ni entraînement avant revue "
             "Ylan de ce plan et preuve du lanceur à blanc",
 }

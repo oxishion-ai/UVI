@@ -237,3 +237,16 @@ maîtrisées seulement après rejeu de Ylan de ce commit,
 sans recycler les 24 cas et avant tout nouvel
 entraînement. Banc figé fermé, Shion désactivé, 7B
 référence externe uniquement.
+
+## Journal fin partagé (Ylan 6427729108)
+
+Même journal que le lot boucles, transporté par le parcours
+à blanc triplet : premier identifiant d'erreur UVI assaini
+brut et normalisé (unique bloc CRLF/casse, diagnostic
+seul), `format_only_recoverable_parse` et
+`vm_behavior_class` (arrêt/désaccord VM/trace/contrat).
+Extraction et score brut inchangés, aucun message
+journalisé. Cas et calendrier inchangés ; seul
+`protocol_sha256` change. Nouvelle ancre manifeste :
+`5f9eb3ae6389882cafb08f202749141cc63d6a824b1082777b22a6fb7d1653fe`
+(remplace `7c182ea1…`). Aucune génération avant rejeu Ylan.

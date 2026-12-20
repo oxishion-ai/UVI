@@ -81,7 +81,10 @@ PROTOCOL = {
     "primary_criteria": ["parse", "full_compliance"],
     "separate_diagnostics": ["stop_reason", "tokens",
                              "parser_errors",
-                             "extraction_only"],
+                             "extraction_only",
+                             "first_syntax_error_id",
+                             "format_only_recoverable_parse",
+                             "vm_behavior_class"],
     "primary_diagnostic": "par condition appariée et famille : "
                           "parse et conformité complète, puis "
                           "raison d'arrêt, jetons, erreurs du "
@@ -115,6 +118,24 @@ PROTOCOL = {
     "reporting": "agrégats appariés par famille et condition ; "
                  "aucun contenu brut, corrigé, poids ou "
                  "sortie brute publié",
+    "journal_diagnostics": "Ylan 6427729108 : premier "
+        "identifiant d'erreur UVI assaini du code extrait "
+        "tel quel (raw_first_syntax_error_id, code structuré "
+        "seul, jamais le message) et de l'unique bloc "
+        "normalisé CRLF/casse en diagnostic seul "
+        "(normalized_first_syntax_error_id) ; "
+        "format_only_recoverable_parse distingue un bloc mal "
+        "formaté récupérable d'une vraie erreur de syntaxe, "
+        "sans changer extraction ni score brut ; "
+        "vm_behavior_class distingue arrêt d'exécution, "
+        "désaccord VM, trace différente et contrat non "
+        "respecté via les métriques existantes",
+    "output_reservation": "Ylan 6427729108 : la CLI réelle "
+        "réserve une destination neuve en exclusif avant "
+        "d'ouvrir le backend ; sortie existante ou protégée "
+        "= refus avec zéro appel backend/runner (témoin "
+        "testé), réservation vide conservée si la mesure "
+        "échoue ensuite",
     "gate": "aucune inférence ni entraînement avant revue "
             "Ylan de ce plan aligné et du lanceur à blanc",
     "interpretation": "extension indépendante, pas une "
