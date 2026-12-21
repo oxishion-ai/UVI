@@ -68,3 +68,13 @@ def test_draft_code_is_not_a_requirement_source():
         "Corrige :\n```uvi\nDEF Brouillon(n) ->\n"
         "    _retour = n\n```\nAffiche 3.")
     assert s["defs"] == [] and s["state"] == []
+
+
+def test_explicit_preservation_after_multiword_string():
+    contract = extract_scaffold('`mode` vaut "en pause" et doit rester inchangé.')
+    assert contract["protected"] == ["mode"]
+
+
+def test_multiword_string_without_preservation_is_not_protected():
+    contract = extract_scaffold('`mode` vaut "en pause". Affiche `mode`.')
+    assert contract["protected"] == []

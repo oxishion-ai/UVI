@@ -402,3 +402,11 @@ def test_different_quoted_state_fails_even_with_right_output():
     verdict = verify_contract(prompt, code, ["en veille"])
     assert verdict["first_gap"] == "state_init_mismatch"
     assert "run" not in verdict["checks"]
+
+
+def test_multiword_string_cannot_be_modified_then_restored():
+    prompt = '`mode` vaut "en pause" et doit rester inchangé. Affiche `mode`.'
+    code = HEADER + 'mode = "en pause"\nmode = "actif"\nmode = "en pause"\n! mode\n'
+    verdict = verify_contract(prompt, code, ["en pause"])
+    assert verdict["first_gap"] == "protected_state_modified"
+    assert "run" not in verdict["checks"]
