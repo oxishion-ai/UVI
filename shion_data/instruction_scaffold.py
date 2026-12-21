@@ -44,7 +44,7 @@ def extract_scaffold(prompt):
                               "type": kind})
     protected = []
     for name in re.findall(
-            r"`(%s)`\s+(?:vaut\s+\S+\s+et\s+)?(?:ne doit pas changer|doit rester "
+            r'`(%s)`\s+(?:vaut\s+(?:"[^"\n]*"|[^"\s]+)\s+et\s+)?(?:ne doit pas changer|doit rester '
             r"inchangé|inchangée|inchangé)" % _IDENT, prompt):
         if name not in protected:
             protected.append(name)
