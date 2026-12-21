@@ -63,3 +63,23 @@ def test_successful_loop_commits_return_at_limit():
                                  count=U.MAX_LOOP_ITERATIONS))
     assert vm.trapped is None
     assert vm.variables == {"n": 9, "resultat": U.MAX_LOOP_ITERATIONS}
+
+
+@pytest.mark.parametrize("capture", ["CALL compte(3) -> resultat",
+                                     "resultat = CALL compte(3)"])
+@pytest.mark.parametrize("initial, expected",
+                         [("", {"avant": 5}),
+                          ("resultat = 987\n", {"avant": 5, "resultat": 987})])
+def test_stop_in_def_while_does_not_commit_return(capture, initial, expected):
+    src = ("@UVI\navant = 5\n" + initial +
+           "DEF compte(n) ->\n"
+           "    _retour = 123\n"
+           "    %% n > 0 ->\n"
+           "        ! n\n"
+           "        @STOP\n"
+           "        n = n - 1\n" +
+           capture + "\n! resultat\n")
+    vm = paired(src)
+    assert vm.trapped is None
+    assert [str(x) for x in vm.output] == ["3"]
+    assert vm.variables == expected
