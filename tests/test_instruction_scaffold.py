@@ -1,0 +1,70 @@
+from shion_data.instruction_scaffold import (apply_scaffold,
+                                            extract_scaffold,
+                                            scaffold_help)
+
+PROMPT = (
+    "État fourni : `reserve_initiale` vaut 28 et ne doit pas "
+    "changer. Définis exactement `DEF NoterReserve(n)` qui renvoie "
+    "n*2 si n atteint 29, avec une condition (`~`). Boucle WHILE "
+    "(`%%`) sur `somme` de 2 à 10.")
+
+
+def test_extracts_def_state_protected_constructs():
+    s = extract_scaffold(PROMPT)
+    assert s["defs"] == [{"name": "NoterReserve", "params": ["n"]}]
+    assert {"name": "reserve_initiale", "value": "28",
+            "type": "entier"} in s["state"]
+    assert s["protected"] == ["reserve_initiale"]
+    assert "boucle WHILE (%%)" in s["constructs"]
+    assert "condition (~ / ||)" in s["constructs"]
+
+
+def test_help_repeats_only_instruction_content():
+    help_text = scaffold_help(PROMPT)
+    assert "DEF NoterReserve(n)" in help_text
+    assert "reserve_initiale" in help_text
+    assert "28" in help_text  # entrée explicite seulement
+    # Aucune valeur absente de la consigne (pas de corrigé).
+    assert "56" not in help_text and "58" not in help_text
+
+
+def test_apply_appends_and_empty_prompt_no_help():
+    assert apply_scaffold(PROMPT).startswith(PROMPT)
+    assert scaffold_help("Bonjour.") == ""
+
+
+def test_deterministic():
+    assert extract_scaffold(PROMPT) == extract_scaffold(PROMPT)
+
+
+def test_minimal_contract_no_extra_values():
+    help_text = scaffold_help(PROMPT)
+    assert "Contrat extrait" in help_text
+    assert "Constructions demandées" not in help_text
+    assert "Valeurs de la consigne" not in help_text
+
+
+def test_name_only_variation_changes_only_name():
+    a = scaffold_help(PROMPT.replace("NoterReserve", "AlphaNom"))
+    b = scaffold_help(PROMPT.replace("NoterReserve", "BetaNom"))
+    assert a.replace("AlphaNom", "X") == b.replace("BetaNom", "X")
+
+
+def test_string_state_type():
+    s = extract_scaffold("État fourni : `etat` vaut \"ouvert\" "
+                         "et ne doit pas changer.")
+    assert s["state"][0]["type"] == "chaîne"
+    assert s["protected"] == ["etat"]
+
+
+def test_quoted_numeric_is_string_not_int():
+    s = extract_scaffold('`code` vaut "42" et ne doit pas changer.')
+    assert s["state"] == [{"name": "code", "value": '"42"',
+                           "type": "chaîne"}]
+
+
+def test_draft_code_is_not_a_requirement_source():
+    s = extract_scaffold(
+        "Corrige :\n```uvi\nDEF Brouillon(n) ->\n"
+        "    _retour = n\n```\nAffiche 3.")
+    assert s["defs"] == [] and s["state"] == []
