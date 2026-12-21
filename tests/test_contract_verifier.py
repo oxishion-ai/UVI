@@ -378,3 +378,27 @@ def test_unexecuted_root_branch_does_not_prove_effective_use():
     verdict = verify_contract(_PROMPT_WHILE, code, ["23"])
     assert verdict["status"] == "unverifiable"
     assert verdict["checks"]["construct_effective_use:boucle WHILE (%%)"] == "unverifiable"
+
+
+def test_matching_quoted_state_is_verified():
+    prompt = 'État fourni : `phase` vaut "en veille". Affiche `phase`.'
+    code = HEADER + 'phase = "en veille"\n! phase\n'
+    verdict = verify_contract(prompt, code, ["en veille"])
+    assert verdict["status"] == "verified"
+    assert verdict["checks"]["state_init:phase"] is True
+
+
+def test_matching_numeric_string_state_is_verified_as_text():
+    prompt = '`capteur` vaut "007". Affiche `capteur`.'
+    code = HEADER + 'capteur = "007"\n! capteur\n'
+    verdict = verify_contract(prompt, code, ["007"])
+    assert verdict["status"] == "verified"
+    assert verdict["checks"]["state_init:capteur"] is True
+
+
+def test_different_quoted_state_fails_even_with_right_output():
+    prompt = '`phase` vaut "en veille". Affiche "en veille".'
+    code = HEADER + 'phase = "active"\n! "en veille"\n'
+    verdict = verify_contract(prompt, code, ["en veille"])
+    assert verdict["first_gap"] == "state_init_mismatch"
+    assert "run" not in verdict["checks"]

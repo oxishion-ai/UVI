@@ -401,7 +401,12 @@ def verify_contract(prompt, code, expected_output=None):
                 "numérique n'est pas un entier."
                 % (name, expr, kind, name, state["value"],
                    state["type"]), checks)
-        if _literal_value(expr) != str(state["value"]):
+        # Le contrat conserve les guillemets pour le texte d'aide ;
+        # le verdict compare le contenu après le contrôle de type.
+        wanted = str(state["value"])
+        if kind == "chaîne":
+            wanted = _literal_value(wanted)
+        if _literal_value(expr) != wanted:
             checks[key] = False
             return _verdict(
                 "state_init_mismatch",
