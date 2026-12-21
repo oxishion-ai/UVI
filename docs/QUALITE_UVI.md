@@ -60,6 +60,34 @@ indépendants.
 L’inventaire d’échecs attendus est vide. Un nouvel XFAIL ou un test
 ignoré non recensé ferait toujours échouer le contrôle.
 
+## Périmètre de parité DEF + WHILE (v9.0.0)
+
+La clôture concerne les cas testés en syntaxe indentée : mêmes sorties,
+même premier diagnostic ou trap et même état final quand ces éléments
+s'appliquent, avec les mêmes budgets d'exécution. Pour les points
+d'arrêt, elle couvre les témoins indentés du lot A. Ce n'est pas une
+garantie générale d'équivalence de toutes les instructions ni du mode
+`@SYNTAX LEGACY`.
+
+Les trois cas sur une seule ligne avec `|` ci-dessous sont officiellement
+hors périmètre v9.0.0. Le moteur et ses plafonds ne changent pas.
+
+| Cas legacy | Interpréteur | VM bytecode |
+| --- | --- | --- |
+| Point d'arrêt conditionnel `i == 5` sur la ligne `DEF` et `%%` | Pause à `i = 5` | Pas de pause |
+| `CALL` dans la condition de `%%` | `EXPR_EVAL_FAILED` | `BytecodeError` à la compilation |
+| Patron de somme sur une ligne séparée par `|` | `TOO_MANY_CALLS` | `INFINITE_LOOP` |
+
+Ces écarts restent exécutés dans
+[`TestLegacyOutsideV900Parity`](../tests/test_def_while_parity.py).
+Les tests vérifient explicitement l'observation de chaque moteur, ne
+comptent pas comme preuves de parité et n'utilisent ni `xfail` ni `skip`.
+Si un comportement legacy change, revoir le témoin et ce tableau
+ensemble. Pour obtenir une boucle multi-instructions, utiliser
+[la syntaxe indentée](MIGRATION_INDENT.md) et placer la mise à jour de la
+condition dans le corps de la boucle, plutôt que chaîner les instructions
+de la boucle sur la ligne de la fonction.
+
 ## GitHub Actions
 
 Le workflow [Qualité UVI](../.github/workflows/uvi-quality.yml) rejoue

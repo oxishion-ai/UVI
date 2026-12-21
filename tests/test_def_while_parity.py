@@ -10,8 +10,8 @@ cause / un correctif atomique par passe ; ce fichier est rejoué en
 non-régression après chaque correctif validé.
 
 Les témoins corrigés sont des régressions obligatoires sur la branche
-d’intégration. Seules trois divergences legacy, hors périmètre,
-restent signalées par des marqueurs xfail strict.
+d’intégration. Trois divergences legacy sont figées séparément comme
+témoins de compatibilité hors du périmètre de parité v9.0.0.
 """
 import re
 
@@ -387,18 +387,6 @@ _INDENT_LOOP = (HEADER + "DEF f(n) ->\n    i = 0\n    %% i < n ->\n"
 # indent DEF=1, i=0:2, en-tête WHILE=3, corps=4.
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "Débogueur une ligne (legacy) : point d'arrêt conditionnel i == 5 "
-    "sur la ligne DEF+WHILE -- le tree-walker évalue à chaque "
-    "exec_node (pause i=5), la VM ne check_line qu'au changement de "
-    "ligne (last_debug_line) donc jamais après le 1er passage : "
-    "aucune pause. Confirmé tel qu'inspecté."))
-def test_debugger_conditional_oneline_while_parity():
-    tw, vm = _debug_pause_both(_LEGACY_ONELINE, 1, "i == 5")
-    assert tw is not None and tw.get("i") == 5
-    assert vm is not None and vm.get("i") == 5
-
-
 def test_debugger_conditional_indent_while_header_parity():
     tw, vm = _debug_pause_both(_INDENT_LOOP, 3, "i == 5")
     assert tw is not None and tw.get("i") == 5
@@ -428,18 +416,6 @@ def test_repeated_def_while_steps_ceiling_parity(budget, sortie, code, variables
     tw, vm = run_both(src, max_steps=budget)
     expected = {"sortie": sortie, "code": code, "variables": variables, "exception": None}
     assert tw == vm == expected, (tw, vm)
-
-
-@pytest.mark.xfail(strict=True, reason=(
-    "CALL dans la condition WHILE : échec des deux côtés confirmé, "
-    "mais codes non en parité -- TW EXPR_EVAL_FAILED (runtime), VM "
-    "BytecodeError à la compilation sans code assaini. Idem forme "
-    "nue est_valide(i) == 1."))
-def test_call_in_while_condition_parity():
-    src = (LEGACY + "DEF est_valide(i) -> _retour = 1\n"
-           "DEF f(n) -> i = 0 | %% CALL est_valide(i) == 1 -> i = i + 1"
-           " | _retour = i\nCALL f(3) -> r\n! r")
-    assert_parity(src)
 
 
 class _FakeEditor:
@@ -504,15 +480,6 @@ def test_guaranteed_pattern_verbatim_rejected_both():
     assert tw["sortie"] == vm["sortie"] == []
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "Patron 'garanti' en LEGACY : i n'est jamais incrémenté (corps "
-    "WHILE = seul CALL, _retour après boucle) -- TW TOO_MANY_CALLS "
-    "(5000 appels pas_boucle), VM INFINITE_LOOP (10000 tours) : ni "
-    "somme retournée, ni codes en parité. n=0 seul retourne 0/0."))
-def test_guaranteed_pattern_legacy_parity():
-    assert_parity(_GUARANTEED.replace("@UVI\n", LEGACY))
-
-
 def test_corrected_indent_pattern_parity():
     # Patron corrigé : corps WHILE indenté multi-instructions
     # (CALL + incrément), somme 1..4 = 10 des deux côtés.
@@ -557,3 +524,29 @@ def test_runaway_call_args_counted_incrementally_parity():
     assert tw_code == vm.trapped == "DIVISION_BY_ZERO"
     assert list(hote.sortie) == [str(x) for x in vm.output]
     assert dict(moteur.memoire) == dict(vm.variables)
+
+
+class TestLegacyOutsideV900Parity:
+    """Témoins hors périmètre : vérifient l’écart, pas l’équivalence."""
+
+    def test_oneline_conditional_breakpoint(self):
+        tw, vm = _debug_pause_both(_LEGACY_ONELINE, 1, "i == 5")
+        assert tw is not None and tw.get("i") == 5
+        assert vm is None
+
+    def test_call_in_while_condition(self):
+        src = (LEGACY + "DEF est_valide(i) -> _retour = 1\n"
+               "DEF f(n) -> i = 0 | %% CALL est_valide(i) == 1 -> i = i + 1"
+               " | _retour = i\nCALL f(3) -> r\n! r")
+        tw, vm = run_both(src)
+        assert tw == {"sortie": [], "code": "EXPR_EVAL_FAILED",
+                      "variables": {}, "exception": None}
+        assert vm == {"sortie": [], "code": None,
+                      "variables": {}, "exception": "BytecodeError"}
+
+    def test_flat_pipe_pattern(self):
+        tw, vm = run_both(_GUARANTEED.replace("@UVI\n", LEGACY))
+        assert tw == {"sortie": [], "code": "TOO_MANY_CALLS",
+                      "variables": {}, "exception": None}
+        assert vm == {"sortie": [], "code": "INFINITE_LOOP",
+                      "variables": {}, "exception": None}
