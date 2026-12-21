@@ -6846,9 +6846,103 @@ class VMModule:
         return name in self.exports and (name in self.functions or name in self.routines)
 
 
+class _DefWhileBudget:
+    """Instruction budget for the straight-line expression subset of DEF/WHILE.
+
+    Count the same compiler instructions at observable interpreter boundaries.
+    No bytecode is executed here. A plan with a dynamic-cost expression or an
+    unhandled node is not advertised as budget-comparable.
+    """
+    _EXPR_OPS = {"PUSH_CONST", "LOAD", "BINOP", "CMP", "UNARY_NOT", "UNARY_NEG"}
+
+    def __init__(self, maximum, costs):
+        self.remaining = maximum
+        self.costs = costs
+
+    def take(self, count):
+        self.remaining -= count
+        return self.remaining >= 0
+
+    @classmethod
+    def from_ast(cls, nodes, maximum):
+        compiler = UVIBytecodeCompilerV2()
+        costs = {}
+        while_in_def = False
+        call_names = set()
+        declared = set()
+        # A previous REPL/run may have left DEFs in the engine. A metered
+        # program can only call bodies declared in its own safe prefix.
+        for node in nodes:
+            if isinstance(node, DefNode):
+                declared.add(node.name)
+            elif not (isinstance(node, (PrintNode, SignatureNode))
+                      or isinstance(node, AssignNode) and not node.is_call):
+                break
+
+        def expr_cost(expr):
+            code = compiler.compile_expr(expr)
+            if any(i.opcode not in cls._EXPR_OPS for i in code):
+                raise ValueError("variable instruction count")
+            return len(code)
+
+        def visit(seq, in_def=False):
+            nonlocal while_in_def
+            for node in seq:
+                key = id(node)
+                if isinstance(node, DefNode):
+                    # DEF_REG, JUMP_ABS, landing LABEL; prologue/RET on CALL.
+                    costs[key] = (3,)
+                    visit(node.body, True)
+                elif isinstance(node, WhileNode):
+                    while_in_def = while_in_def or in_def
+                    # Counter initialization, condition/test, increment/guard,
+                    # explicit TRAP on overflow, and back-edge.
+                    costs[key] = (2, expr_cost(node.condition) + 2, 8, 1, 1)
+                    visit(node.body, in_def)
+                elif isinstance(node, IfNode):
+                    costs[key] = (expr_cost(node.condition) + 1, 2)
+                    visit(node.then_block, in_def)
+                    visit(node.else_block, in_def)
+                elif isinstance(node, CallNode) and "::" not in node.name:
+                    call_names.add(node.name)
+                    costs[key] = (sum(expr_cost(arg) for arg in node.args) + 1,)
+                elif isinstance(node, AssignNode):
+                    if node.is_call:
+                        if node.call_node is None:
+                            raise ValueError("missing call")
+                        costs[key] = (0,)
+                        visit([node.call_node], in_def)
+                    else:
+                        costs[key] = (expr_cost(node.expr),)
+                elif isinstance(node, PrintNode):
+                    costs[key] = (expr_cost(node.expr),)
+                elif isinstance(node, StopNode):
+                    costs[key] = (1,)
+                elif isinstance(node, SignatureNode):
+                    costs[key] = (0,)
+                else:
+                    raise ValueError("node outside metered subset")
+        try:
+            visit(nodes)
+        except (BytecodeError, ValueError, RecursionError):
+            return None
+        return cls(maximum, costs) if while_in_def and call_names <= declared else None
+
+
+class _DefWhileBudgetExceeded(BaseException):
+    def __init__(self, line):
+        self.line = line
+
+
 class UVIEvaluator:
     def __init__(self, ide: UVIHost, vfs: UVIVFS, *, limits: UVIResourceLimits = DEFAULT_RESOURCE_LIMITS,
-                 text_ports: Optional[Mapping[str, UVITextPort]] = None):
+                 text_ports: Optional[Mapping[str, UVITextPort]] = None,
+                 max_steps: Optional[int] = None):
+        self._require_instruction_budget = max_steps is not None
+        self.max_steps = DEFAULT_MAX_STEPS if max_steps is None else max_steps
+        if type(self.max_steps) is not int or not 1 <= self.max_steps <= DEFAULT_MAX_STEPS:
+            raise ValueError("max_steps must be within the VM instruction limit")
+        self._def_while_budget: Optional[_DefWhileBudget] = None
         self.ide = ide
         self.vfs = vfs
         self._text_ports = _text_port_grants(text_ports)
@@ -7252,7 +7346,12 @@ class UVIEvaluator:
             self.error_flag = saved_error_flag
             self.last_errors = saved_last_errors
 
-    def exec_node(self, node: ASTNode):
+    def _budget_take(self, count, line):
+        budget = self._def_while_budget
+        if budget is not None and not budget.take(count):
+            raise _DefWhileBudgetExceeded(line)
+
+    def exec_node(self, node: ASTNode, *, _embedded_call=False):
         # self.stop_requested inclus dans ce garde (pas seulement
         # error_flag) : exec_node est le point d'entrée UNIVERSEL de
         # toute instruction (voir commentaire juste plus bas sur
@@ -7276,6 +7375,10 @@ class UVIEvaluator:
             return ""
         if self.agent:
             self.agent.track_instruction(type(node).__name__)
+        budget = self._def_while_budget
+        costs = budget.costs[id(node)] if budget is not None else None
+        if costs is not None:
+            self._budget_take(costs[0], node.line)
 
         # Indented WHILE headers are separate source lines. Check them
         # on each condition evaluation instead of only at node entry.
@@ -7336,6 +7439,8 @@ class UVIEvaluator:
             return ""
 
         if isinstance(node, CallNode):
+            if budget is not None and _embedded_call:
+                return self._exec_call(node, _embedded_call=True)
             return self._exec_call(node)
 
         if isinstance(node, RoutineDefNode):
@@ -7371,18 +7476,23 @@ class UVIEvaluator:
 
         if isinstance(node, AssignNode):
             if node.is_call and node.call_node:
-                val = self.exec_node(node.call_node)
+                if budget is not None:
+                    val = self.exec_node(node.call_node, _embedded_call=True)
+                else:
+                    val = self.exec_node(node.call_node)
             else:
                 val = self.evaluate(node.expr)
             # @STOP inside a captured CALL terminates execution before
             # the VM reaches STORE; do not commit a partial return here.
             if not self.error_flag and not (node.is_call and self.stop_requested):
+                self._budget_take(1, node.line)  # STORE
                 self._safe_store(node.var, val)
             return ""
 
         if isinstance(node, PrintNode):
             val = self.evaluate(node.expr)
             if not self.error_flag:
+                self._budget_take(1, node.line)  # PRINT
                 self.ide.log(str(val))
             return ""
 
@@ -7393,11 +7503,17 @@ class UVIEvaluator:
                     if self.error_flag:
                         break
                     self.exec_node(n)
+                if costs is not None and not (self.error_flag or self.stop_requested):
+                    self._budget_take(costs[1], node.line)
             else:
+                if costs is not None:
+                    self._budget_take(1, node.line)  # else LABEL
                 for n in node.else_block:
                     if self.error_flag:
                         break
                     self.exec_node(n)
+                if costs is not None and not (self.error_flag or self.stop_requested):
+                    self._budget_take(1, node.line)  # end LABEL
             return ""
 
         if isinstance(node, WhileNode):
@@ -7409,14 +7525,24 @@ class UVIEvaluator:
                         node.line, self.memoire, self._evaluate_debug_condition,
                         self._debug_call_stack,
                     )
+                if costs is not None and not (self.error_flag or self.stop_requested):
+                    self._budget_take(costs[1], node.line)
                 if self.evaluate(node.condition) not in (True, "True", 1):
+                    if costs is not None and not (self.error_flag or self.stop_requested):
+                        self._budget_take(1, node.line)  # while_end LABEL
                     break
                 if self.error_flag or self.stop_requested:
                     break
                 tours += 1
+                if costs is not None:
+                    self._budget_take(costs[2], node.line)
                 if tours > MAX_LOOP_ITERATIONS:
+                    if costs is not None:
+                        self._budget_take(costs[3], node.line)
                     self._emit_error("INFINITE_LOOP", "Boucle infinie détectée.", node.line)
                     break
+                if costs is not None:
+                    self._budget_take(1, node.line)  # while_no_trap LABEL
                 for n in node.body:
                     if self.error_flag:
                         break
@@ -7425,6 +7551,8 @@ class UVIEvaluator:
                     # Etait self.ide.root.update() : seule dépendance Tk
                     # non gardée de l'évaluateur, cf. _pump_ui_events.
                     self._pump_ui_events()
+                if costs is not None and not (self.error_flag or self.stop_requested):
+                    self._budget_take(costs[4], node.line)
             return ""
 
         if isinstance(node, ForNode):
@@ -7730,7 +7858,7 @@ class UVIEvaluator:
                               node.line)
         return ""
 
-    def _exec_call(self, node: CallNode):
+    def _exec_call(self, node: CallNode, *, _embedded_call=False):
         if '::' in node.name:
             # CALL alias::nom(args) : fonction exportée d'un module.
             # Détecté AVANT tout incrément de call_depth/function_calls
@@ -7769,6 +7897,7 @@ class UVIEvaluator:
                 self._emit_error("WRONG_ARG_COUNT", f"'{node.name}' attend {len(params)} argument(s).", node.line)
                 return ""
             arg_values = [self.evaluate(a) for a in node.args]
+            self._budget_take(3, node.line)  # Entry LABEL and _retour prologue.
             # Arguments use the caller; the DEF body sees only its parameters
             # and the globals of the current script or isolated module.
             if saved_def_globals is None:
@@ -7793,6 +7922,8 @@ class UVIEvaluator:
                 if self.error_flag:
                     break
                 self.exec_node(n)
+            if not (self.error_flag or self.stop_requested):
+                self._budget_take(1, node.line)  # RET
             retour_val = self.memoire.get('_retour', "")
         except Exception as e:
             _signaler_crash(e, source="tree_walker_call", error_code="RUNTIME_ERROR",
@@ -7821,6 +7952,8 @@ class UVIEvaluator:
         # comme toute autre écriture de variable du langage.
         # Comme AssignNode et la VM (RET suivi de STORE), un appel
         # en erreur ne valide pas la destination dans la portée appelante.
+        if not (_embedded_call or self.error_flag or self.stop_requested):
+            self._budget_take(1, node.line)  # CALL statement's STORE or POP.
         if (getattr(node, "dest", None) and not self.error_flag
                 and not self.stop_requested):
             self._safe_store(node.dest, retour_val)
@@ -8616,6 +8749,7 @@ class UVIEvaluator:
             self.last_errors = []
             self.imported_files.clear()
 
+        lines = list(lines)
         try:
             ast_nodes = self.parser.parse_program(lines, source_name=source_name)
         except UVISyntaxError as exc:
@@ -8635,29 +8769,47 @@ class UVIEvaluator:
                              admin_node.line)
             return
 
-        for node in ast_nodes:
-            if self.error_flag:
-                break
-            if self.stop_requested:
-                # Pas un _emit_error : une interruption VOULUE n'est pas une
-                # erreur du script, et la signaler comme telle déclencherait
-                # l'auto-réparation de l'agent sur un script sain.
-                if self._stop_line:
-                    self.ide.log(f"⏹ Sortie anticipée : @STOP (ligne {self._stop_line}).", "sys")
-                else:
-                    self.ide.log("⏹ Exécution interrompue par l'utilisateur.", "sys")
-                break
-            self.current_run_line = node.line if node.line > 0 else 0
-            try:
-                self.exec_node(node)
-            except Exception as e:
-                _signaler_crash(e, source="tree_walker", error_code="CRASH",
-                                 ast_node_type=type(node).__name__, uvi_line=node.line)
-                self._emit_error("CRASH", f"Crash ligne {node.line} : {e}", node.line)
-
-        if not is_sub_sequence:
+        previous_budget = self._def_while_budget
+        header = uvi_syntax.source_header_lines(lines)
+        if not is_sub_sequence and header and not (
+                header == 2 and lines[1].rstrip("\r\n") == uvi_syntax.LEGACY_DIRECTIVE):
+            self._def_while_budget = _DefWhileBudget.from_ast(ast_nodes, self.max_steps)
+        if not is_sub_sequence and self._require_instruction_budget and self._def_while_budget is None:
             self.is_running = False
             self.current_run_line = 0
+            self._emit_error("INSTRUCTION_BUDGET_UNAVAILABLE",
+                             "Budget d’instructions indisponible pour ce programme.")
+            return
+        try:
+            for node in ast_nodes:
+                if self.error_flag:
+                    break
+                if self.stop_requested:
+                    # Pas un _emit_error : une interruption VOULUE n'est pas une
+                    # erreur du script, et la signaler comme telle déclencherait
+                    # l'auto-réparation de l'agent sur un script sain.
+                    if self._stop_line:
+                        self.ide.log(f"⏹ Sortie anticipée : @STOP (ligne {self._stop_line}).", "sys")
+                    else:
+                        self.ide.log("⏹ Exécution interrompue par l'utilisateur.", "sys")
+                    break
+                self.current_run_line = node.line if node.line > 0 else 0
+                try:
+                    self.exec_node(node)
+                except Exception as e:
+                    _signaler_crash(e, source="tree_walker", error_code="CRASH",
+                                     ast_node_type=type(node).__name__, uvi_line=node.line)
+                    self._emit_error("CRASH", f"Crash ligne {node.line} : {e}", node.line)
+
+            if not (self.error_flag or self.stop_requested):
+                self._budget_take(1, self.current_run_line)  # End-of-script HALT.
+        except _DefWhileBudgetExceeded as exc:
+            self._emit_error("RUNAWAY", "Trop d'instructions exécutées.", exc.line)
+        finally:
+            self._def_while_budget = previous_budget
+            if not is_sub_sequence:
+                self.is_running = False
+                self.current_run_line = 0
 
     def run_single_command(self, cmd):
         self.error_flag = False
