@@ -332,3 +332,237 @@ def test_stop_inside_while_final_variables_parity():
            "        @STOP\n        n = n - 1\n    _retour = n\n"
            "CALL f(3) -> r\n! r\n! \"after\"")
     assert_parity(src)
+
+
+# ----------------------------------------------------------------------
+# Inspection Axel 2026-12-21 (5 frictions) -- vérification CPU locale
+# sur référence 0c29e4a / passe 1 b09432a. Confirmé / réfuté par cas.
+# ----------------------------------------------------------------------
+
+LEGACY = "@UVI\n@SYNTAX LEGACY\n"
+
+
+def test_pipe_flat_in_def_while_body_single_instruction():
+    # CONFIRMÉ (legacy une ligne) : _parse_def découpe tous les '|' au
+    # niveau DEF ; WhileNode.body ne reçoit que la 1re instruction,
+    # i = i + 1 est après la boucle. Les deux moteurs partagent le
+    # parseur : parité d'échec (INFINITE_LOOP), pas divergence.
+    src = (LEGACY + "DEF f(n) -> i = 0 | a = 0 | %% i < n -> a = a + 1"
+           " | i = i + 1 | _retour = a\nCALL f(3) -> r\n! r")
+    nodes = U.UVIParser(U.UVILexer()).parse_program(src.splitlines())
+    while_node = nodes[0].body[2]
+    assert isinstance(while_node, U.WhileNode)
+    assert len(while_node.body) == 1
+    tw, vm = run_both(src)
+    assert tw["code"] == vm["code"] == "INFINITE_LOOP"
+    # Variante terminante : a n'est incrémenté qu'une fois après la
+    # boucle (10, pas 30), identique des deux côtés.
+    src2 = (LEGACY + "DEF f(n) -> i = 0 | a = 0 | %% i < n -> i = i + 1"
+            " | a = a + 10 | _retour = a\nCALL f(3) -> r\n! r")
+    tw, vm = assert_parity(src2)
+    assert tw["sortie"] == ["10"]
+    # Nuance : au top-level, le corps WHILE reçoit les deux
+    # instructions séparées par '|' (pas de découpage DEF préalable).
+    src3 = LEGACY + "i = 0\na = 0\n%% i < 3 -> a = a + 1 | i = i + 1\n! a"
+    tw, vm = assert_parity(src3)
+    assert tw["sortie"] == ["3"]
+
+
+@pytest.mark.xfail(strict=True, reason=(
+    "Portée DEF : le tree-walker copie la mémoire de l'appelant "
+    "(portée dynamique : B lit seuil=10 local à A, sortie 10), la VM "
+    "chaîne sur global_frame (lexicale globale : seuil='' -> trap "
+    "INVALID_OPERATION). Confirmé legacy ET indent. Avec seuil=4 "
+    "global : TW 10, VM 4."))
+@pytest.mark.parametrize("src", [
+    LEGACY + "DEF B() -> t = 0 | %% t < seuil -> t = t + 1 | _retour = t\n"
+    "DEF A() -> seuil = 10 | CALL B() -> r | _retour = r\n"
+    "CALL A() -> r\n! r",
+    HEADER + "DEF B() ->\n    t = 0\n    %% t < seuil ->\n"
+    "        t = t + 1\n    _retour = t\nDEF A() ->\n    seuil = 10\n"
+    "    CALL B() -> r\n    _retour = r\nCALL A() -> r\n! r",
+], ids=["legacy", "indent"])
+def test_def_scoping_dynamic_vs_lexical_parity(src):
+    assert_parity(src)
+
+
+def _debug_pause_both(src, line, condition):
+    hote = U.HeadlessHost()
+    moteur = U.UVIEngine(hote, U.InMemoryVFS())
+    moteur.debugger = U.UVIDebugger()
+    moteur.debugger.set_breakpoint(line, condition)
+    try:
+        moteur.run_sequence(src.splitlines())
+        tw = None
+    except U.UVIDebugPause as pause:
+        tw = dict(pause.pause_result.variables)
+    bytecode = U.UVIBytecodeCompilerV2().compile_program(
+        U.UVIParser(U.UVILexer()).parse_program(src.splitlines()))
+    vm = U.UVIVirtualMachine(vfs=U.InMemoryVFS())
+    vm.debugger = U.UVIDebugger()
+    vm.debugger.set_breakpoint(line, condition)
+    try:
+        vm.run(bytecode)
+        vm_vars = None
+    except U.UVIDebugPause as pause:
+        vm_vars = dict(pause.pause_result.variables)
+    return tw, vm_vars
+
+
+_LEGACY_ONELINE = (LEGACY + "DEF f(n) -> i = 0 | %% i < n -> i = i + 1"
+                   " | _retour = i\nCALL f(10) -> r\n! r")
+_INDENT_LOOP = (HEADER + "DEF f(n) ->\n    i = 0\n    %% i < n ->\n"
+                "        i = i + 1\n    _retour = i\n"
+                "CALL f(10) -> r\n! r")
+# Lignes AST (en-tête retiré) : legacy DEF/WHILE/corps = 1 ;
+# indent DEF=1, i=0:2, en-tête WHILE=3, corps=4.
+
+
+@pytest.mark.xfail(strict=True, reason=(
+    "Débogueur une ligne (legacy) : point d'arrêt conditionnel i == 5 "
+    "sur la ligne DEF+WHILE -- le tree-walker évalue à chaque "
+    "exec_node (pause i=5), la VM ne check_line qu'au changement de "
+    "ligne (last_debug_line) donc jamais après le 1er passage : "
+    "aucune pause. Confirmé tel qu'inspecté."))
+def test_debugger_conditional_oneline_while_parity():
+    tw, vm = _debug_pause_both(_LEGACY_ONELINE, 1, "i == 5")
+    assert tw is not None and tw.get("i") == 5
+    assert vm is not None and vm.get("i") == 5
+
+
+@pytest.mark.xfail(strict=True, reason=(
+    "Débogueur indent, en-tête WHILE (ligne AST 3), condition i == 5 : "
+    "INVERSE de l'inspection -- le tree-walker ne check que l'entrée "
+    "du WhileNode (i=0, jamais de pause), la VM ré-évalue l'en-tête à "
+    "chaque tour car la ligne du corps diffère (pause i=5)."))
+def test_debugger_conditional_indent_while_header_parity():
+    tw, vm = _debug_pause_both(_INDENT_LOOP, 3, "i == 5")
+    assert (tw is None) == (vm is None)
+
+
+def test_debugger_conditional_indent_while_body_both():
+    # Corps indent (ligne AST 4) : parité, pause i=5 des deux côtés.
+    tw, vm = _debug_pause_both(_INDENT_LOOP, 4, "i == 5")
+    assert tw is not None and tw.get("i") == 5
+    assert vm is not None and vm.get("i") == 5
+
+
+@pytest.mark.xfail(strict=True, reason=(
+    "Plafonds : DEF+WHILE répété -- avec max_steps VM injecté, la VM "
+    "trappe RUNAWAY là où le tree-walker (aucun compteur global "
+    "d'instructions ; seuls MAX_LOOP_ITERATIONS par WhileNode et "
+    "MAX_FUNCTION_CALLS=5000) termine. Au défaut 2_000_000 : "
+    "300 appels x 2000 tours = TW 600000 OK, VM RUNAWAY vers i=52."))
+def test_repeated_def_while_steps_ceiling_parity():
+    src = (HEADER + "DEF f(n) ->\n    t = 0\n    %% t < n ->\n"
+           "        t = t + 1\n    _retour = t\ntotal = 0\ni = 0\n"
+           "%% i < 10 ->\n    CALL f(100) -> r\n"
+           "    total = total + r\n    i = i + 1\n! total")
+    tw, vm = run_both(src, max_steps=500)
+    assert tw["sortie"] == vm["sortie"]
+    assert tw["code"] == vm["code"]
+
+
+@pytest.mark.xfail(strict=True, reason=(
+    "CALL dans la condition WHILE : échec des deux côtés confirmé, "
+    "mais codes non en parité -- TW EXPR_EVAL_FAILED (runtime), VM "
+    "BytecodeError à la compilation sans code assaini. Idem forme "
+    "nue est_valide(i) == 1."))
+def test_call_in_while_condition_parity():
+    src = (LEGACY + "DEF est_valide(i) -> _retour = 1\n"
+           "DEF f(n) -> i = 0 | %% CALL est_valide(i) == 1 -> i = i + 1"
+           " | _retour = i\nCALL f(3) -> r\n! r")
+    assert_parity(src)
+
+
+class _FakeEditor:
+    def __init__(self, code):
+        self._code = code
+
+    def get(self, _a, _b):
+        return self._code
+
+
+class _FakeIDE:
+    def __init__(self, code):
+        self.editor = _FakeEditor(code)
+
+    def log(self, _msg, _lvl="info"):
+        pass
+
+    def update_vfs_list(self):
+        pass
+
+
+def _analyze(code, run_first=False):
+    hote = U.HeadlessHost()
+    moteur = U.UVIEngine(hote, U.InMemoryVFS())
+    if run_first:
+        moteur.run_sequence(code.splitlines())
+    agent = U.IAAgent.__new__(U.IAAgent)
+    agent.engine = moteur
+    agent.ide = _FakeIDE(code)
+    agent.vfs = U.InMemoryVFS()
+    agent.speak_and_log = lambda _msg, _lvl="info": None
+    return agent.analyze_editor_code()
+
+
+@pytest.mark.xfail(strict=True, reason=(
+    "analyze_editor_code avant exécution : faux avertissement sur le "
+    "CALL top-level vers f pourtant définie dans le programme "
+    "(engine.fonctions vide, DefNode non pré-collectés). Après "
+    "exécution : plus d'avertissement."))
+def test_analyze_no_false_warning_defined_call():
+    code = (LEGACY + "DEF g(x) -> _retour = x * 2\n"
+            "DEF f(n) -> i = 0 | %% i < n -> CALL g(i) -> d"
+            " | _retour = d\nCALL f(3) -> r\n! r")
+    assert _analyze(code) == []
+
+
+@pytest.mark.xfail(strict=True, reason=(
+    "analyze_editor_code ne descend pas dans DefNode/WhileNode : un "
+    "CALL interne vers une fonction inconnue n'est JAMAIS signalé "
+    "(faux négatif, inverse du 'faux avertissement sur CALL interne' "
+    "inspecté ; seul le CALL top-level défini est faussement signalé)."))
+def test_analyze_warns_unknown_internal_call():
+    code = (LEGACY + "DEF f(n) -> i = 0 | %% i < n"
+            " -> CALL inconnue(i) -> d | _retour = d\nCALL f(3) -> r")
+    warnings = _analyze(code)
+    assert any("inconnue" in w for w in warnings)
+
+
+_GUARANTEED = ("@UVI\n"
+               "DEF pas_boucle(i, acc) -> acc = acc + i | _retour = acc\n\n"
+               "DEF somme_jusqua(n) -> i = 1 | acc = 0 | %% i <= n"
+               " -> CALL pas_boucle(i, acc) -> acc | _retour = acc\n"
+               "CALL somme_jusqua(4) -> r\n! r")
+
+
+def test_guaranteed_pattern_verbatim_rejected_both():
+    # RÉFUTÉ tel qu'écrit : @UVI seul = mode INDENT par défaut, les
+    # pipes une ligne sont rejetés BLOCK_INLINE_SEPARATOR des deux
+    # côtés (iso-rejet, pas iso-fonctionnel).
+    tw, vm = run_both(_GUARANTEED)
+    assert tw["code"] == vm["code"] == "BLOCK_INLINE_SEPARATOR"
+    assert tw["sortie"] == vm["sortie"] == []
+
+
+@pytest.mark.xfail(strict=True, reason=(
+    "Patron 'garanti' en LEGACY : i n'est jamais incrémenté (corps "
+    "WHILE = seul CALL, _retour après boucle) -- TW TOO_MANY_CALLS "
+    "(5000 appels pas_boucle), VM INFINITE_LOOP (10000 tours) : ni "
+    "somme retournée, ni codes en parité. n=0 seul retourne 0/0."))
+def test_guaranteed_pattern_legacy_parity():
+    assert_parity(_GUARANTEED.replace("@UVI\n", LEGACY))
+
+
+def test_corrected_indent_pattern_parity():
+    # Patron corrigé : corps WHILE indenté multi-instructions
+    # (CALL + incrément), somme 1..4 = 10 des deux côtés.
+    src = (HEADER + "DEF pas_boucle(i, acc) ->\n    _retour = acc + i\n"
+           "DEF somme_jusqua(n) ->\n    i = 1\n    acc = 0\n"
+           "    %% i <= n ->\n        CALL pas_boucle(i, acc) -> acc\n"
+           "        i = i + 1\n    _retour = acc\n"
+           "CALL somme_jusqua(4) -> r\n! r")
+    tw, vm = assert_parity(src)
+    assert tw["sortie"] == ["10"]
