@@ -9184,9 +9184,48 @@ class IAAgent:
                 warnings.append(f"Ligne {node.line}: Bloc FOR sans corps.")
             if isinstance(node, DefNode) and not node.body:
                 warnings.append(f"Ligne {node.line}: Fonction '{node.name}' sans corps.")
-            if isinstance(node, CallNode):
-                if node.name not in self.engine.fonctions:
-                    warnings.append(f"Ligne {node.line}: CALL vers '{node.name}' — fonction non encore définie.")
+
+        def control_blocks(node):
+            if isinstance(node, IfNode):
+                return (node.then_block, node.else_block)
+            if isinstance(node, (WhileNode, ForNode)):
+                return (node.body,)
+            if isinstance(node, PipeNode):
+                return (node.nodes,)
+            return ()
+
+        def script_definitions(nodes):
+            for node in nodes:
+                if isinstance(node, DefNode):
+                    yield node.name
+                # Ne précollecte pas les DEF d'un corps exécuté seulement sur appel.
+                for block in control_blocks(node):
+                    yield from script_definitions(block)
+
+        session_names = set(self.engine.fonctions)
+        possible_globals = session_names.union(script_definitions(ast_nodes))
+
+        def check_calls(nodes, visible):
+            for node in nodes:
+                call = node.call_node if isinstance(node, AssignNode) and node.is_call else node
+                # Un appel qualifié dépend des exports du module, pas de DEF locales.
+                if (isinstance(call, CallNode) and "::" not in call.name
+                        and call.name not in visible):
+                    warnings.append(f"Ligne {call.line}: CALL vers '{call.name}' — fonction non encore définie.")
+                if isinstance(node, DefNode):
+                    visible.add(node.name)
+                    # Le corps peut être appelé après les déclarations globales suivantes.
+                    check_calls(node.body, visible | possible_globals)
+                elif isinstance(node, RoutineDefNode):
+                    check_calls(node.body, visible | possible_globals)
+                else:
+                    # Chaque branche part du même état ; après le bloc, l'union
+                    # représente des noms possibles, pas des garanties d'exécution.
+                    outcomes = [check_calls(block, visible.copy()) for block in control_blocks(node)]
+                    visible.update(*outcomes)
+            return visible
+
+        check_calls(ast_nodes, session_names)
         if warnings:
             self.speak_and_log("IA : Avertissements d'analyse statique détectés :", "info")
             for w in warnings:
