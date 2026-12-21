@@ -87,7 +87,7 @@ def test_default_budget_stays_active_outside_exact_subset(monkeypatch):
     # Lower the default for this unit test, not the VM's production ceiling.
     import uvi_engine
     monkeypatch.setattr(uvi_engine, "DEFAULT_MAX_STEPS", 40)
-    source = REPEATED.replace("n > 0", "n > 0 AND True").replace("i < 4", "i < 100")
+    source = REPEATED.replace("n > 0", "n > 0 OR False").replace("i < 4", "i < 100")
     host = U.HeadlessHost()
     tw = U.UVIEngine(host, U.InMemoryVFS())
     tw.run_sequence(source.splitlines())
@@ -105,3 +105,24 @@ def test_an_earlier_arithmetic_error_wins_at_the_instruction_boundary(source):
     for cutoff in range(1, vm.steps):
         assert paired(source, cutoff).trapped == "RUNAWAY"
     assert paired(source, vm.steps).trapped == "DIVISION_BY_ZERO"
+
+
+def test_default_nested_while_with_and_hits_same_instruction_limit():
+    source = NESTED.replace("i < n", "i < n AND True").replace("NNN", "300")
+    result = paired(source, U.DEFAULT_MAX_STEPS)
+    assert result.trapped == "RUNAWAY"
+    assert result.output == [9] and result.variables == {"avant": 9}
+
+
+@pytest.mark.parametrize("condition", [
+    "i < n AND True",
+    "i < n AND i < 1",
+    "(i < n AND True) AND 1 / (n - i) > 0",
+])
+def test_exact_budget_charges_only_the_executed_and_path(condition):
+    source = NESTED.replace("i < n", condition).replace("NNN", "2")
+    vm = paired(source, U.DEFAULT_MAX_STEPS)
+    assert vm.trapped is None  # The final false left operand skips 1 / 0.
+    for cutoff in range(1, vm.steps):
+        assert paired(source, cutoff).trapped == "RUNAWAY"
+    assert paired(source, vm.steps).trapped is None

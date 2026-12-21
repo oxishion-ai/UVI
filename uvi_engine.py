@@ -5337,6 +5337,7 @@ class SafeEval:
     def __init__(self, *, max_string_length=DEFAULT_MAX_STRING_LENGTH):
         self.max_string_length = max_string_length
         self.step = None
+        self.meter_and_tail = False
 
     def clamp_string(self, value):
         if isinstance(value, str) and len(value) > self.max_string_length:
@@ -5425,12 +5426,20 @@ class SafeEval:
             return True
         if isinstance(node, ast.BoolOp):
             if isinstance(node.op, ast.And):
+                result = True
                 for val in node.values:
                     value = self._eval(val, variables)
-                    self._step()
+                    self._step()  # The conditional jump for this operand.
                     if not value:
-                        return False
-                return True
+                        result = False
+                        break
+                if self.meter_and_tail:
+                    # On the true path: PUSH_CONST, JUMP, LABEL.
+                    # On the false path: LABEL, PUSH_CONST, LABEL.
+                    # No skipped right-hand operand is charged.
+                    for _ in range(3):
+                        self._step()
+                return result
             if isinstance(node.op, ast.Or):
                 for val in node.values:
                     value = self._eval(val, variables)
@@ -6891,12 +6900,37 @@ class _DefWhileBudget:
                       or isinstance(node, AssignNode) and not node.is_call):
                 break
 
+        def boolean_operand(node):
+            # Only forms guaranteed to yield the same Boolean on both
+            # engines (their coercion of other values can differ).
+            return (
+                isinstance(node, ast.Constant) and type(node.value) is bool
+                or isinstance(node, ast.Compare) and len(node.ops) == 1
+                or isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not)
+                or isinstance(node, ast.BoolOp) and isinstance(node.op, ast.And)
+            )
+
         def expr_cost(expr):
             if "{" in expr or "}" in expr:
                 raise ValueError("interpolation outside exact fuel plan")
             code = compiler.compile_expr(expr)
-            if any(i.opcode not in cls._EXPR_OPS for i in code):
-                raise ValueError("variable instruction count")
+            if all(i.opcode in cls._EXPR_OPS for i in code):
+                return len(code)
+            # Admit only the compiler's AND lowering, not OR, chained
+            # comparisons or host calls with time/side effects.
+            normalized = SafeEval._NUM_PREFIX_RE.sub(
+                r"\2", compiler._replace_bools_for_parsing(str(expr)))
+            nodes = tuple(ast.walk(ast.parse(normalized, mode="eval")))
+            and_nodes = [n for n in nodes if isinstance(n, ast.BoolOp)]
+            if (not and_nodes
+                    or any(not isinstance(n.op, ast.And)
+                           or not all(boolean_operand(v) for v in n.values)
+                           for n in and_nodes)
+                    or any(isinstance(n, ast.Compare) and len(n.ops) != 1 for n in nodes)
+                    or any(i.opcode not in cls._EXPR_OPS
+                           and i.opcode not in {"JUMP_IF_FALSE", "JUMP_ABS", "LABEL"}
+                           for i in code)):
+                raise ValueError("expression outside exact fuel plan")
             return len(code)
 
         def visit(seq, in_def=False):
@@ -6944,7 +6978,7 @@ class _DefWhileBudget:
                     raise ValueError("node outside metered subset")
         try:
             visit(nodes)
-        except (BytecodeError, ValueError, RecursionError):
+        except (BytecodeError, ValueError, SyntaxError, RecursionError):
             return cls(maximum)
         return cls(maximum, costs if while_in_def and call_names <= declared else None)
 
@@ -8828,6 +8862,7 @@ class UVIEvaluator:
 
         previous_budget = self._def_while_budget
         previous_step = self.evaluator.step
+        previous_and_tail = self.evaluator.meter_and_tail
         if not is_sub_sequence or previous_budget is None:
             header = uvi_syntax.source_header_lines(lines)
             if header and not (
@@ -8836,6 +8871,7 @@ class UVIEvaluator:
             else:
                 self._def_while_budget = _DefWhileBudget(self.max_steps)
             self.evaluator.step = lambda: self._budget_take(1, self.current_run_line)
+            self.evaluator.meter_and_tail = self._def_while_budget.costs is not None
         try:
             for node in ast_nodes:
                 if self.error_flag:
@@ -8866,6 +8902,7 @@ class UVIEvaluator:
         finally:
             self._def_while_budget = previous_budget
             self.evaluator.step = previous_step
+            self.evaluator.meter_and_tail = previous_and_tail
             if not is_sub_sequence:
                 self.is_running = False
                 self.current_run_line = 0
