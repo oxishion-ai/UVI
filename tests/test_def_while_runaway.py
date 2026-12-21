@@ -83,10 +83,25 @@ def test_tree_walker_meter_never_raises_the_default_limit():
         U.UVIEngine(U.HeadlessHost(), U.InMemoryVFS(), max_steps=U.DEFAULT_MAX_STEPS + 1)
 
 
-def test_explicit_meter_refuses_unsupported_short_circuit_before_execution():
-    source = NESTED.replace("i < n", "i < n AND True").replace("NNN", "2")
+def test_default_budget_stays_active_outside_exact_subset(monkeypatch):
+    # Lower the default for this unit test, not the VM's production ceiling.
+    import uvi_engine
+    monkeypatch.setattr(uvi_engine, "DEFAULT_MAX_STEPS", 40)
+    source = REPEATED.replace("n > 0", "n > 0 AND True").replace("i < 4", "i < 100")
     host = U.HeadlessHost()
-    tw = U.UVIEngine(host, U.InMemoryVFS(), max_steps=200)
+    tw = U.UVIEngine(host, U.InMemoryVFS())
     tw.run_sequence(source.splitlines())
-    assert [err.kind for err in tw.last_errors] == ["INSTRUCTION_BUDGET_UNAVAILABLE"]
-    assert host.sortie == [] and tw.memoire == {}
+    assert [err.kind for err in tw.last_errors] == ["RUNAWAY"]
+    assert tw.memoire["i"] < 100
+
+
+@pytest.mark.parametrize("source", [
+    NESTED.replace("NNN", "(1 / 0) + (2 + 3)"),
+    NESTED.replace("NNN", "2").replace("i < n", "i < ((1 / 0) + 2)"),
+])
+def test_an_earlier_arithmetic_error_wins_at_the_instruction_boundary(source):
+    vm = paired(source, U.DEFAULT_MAX_STEPS)
+    assert vm.trapped == "DIVISION_BY_ZERO"
+    for cutoff in range(1, vm.steps):
+        assert paired(source, cutoff).trapped == "RUNAWAY"
+    assert paired(source, vm.steps).trapped == "DIVISION_BY_ZERO"

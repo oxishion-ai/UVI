@@ -5336,6 +5336,7 @@ class SafeEvalZeroDivision(SafeEvalError):
 class SafeEval:
     def __init__(self, *, max_string_length=DEFAULT_MAX_STRING_LENGTH):
         self.max_string_length = max_string_length
+        self.step = None
 
     def clamp_string(self, value):
         if isinstance(value, str) and len(value) > self.max_string_length:
@@ -5377,16 +5378,23 @@ class SafeEval:
             # diagnostic si quelqu'un inspecte la trace complète.
             raise SafeEvalError(f"Échec d'évaluation de '{expr}' : {e}") from e
 
+    def _step(self):
+        if self.step is not None:
+            self.step()
+
     def _eval(self, node, variables):
         if isinstance(node, ast.Constant):
+            self._step()
             return self.clamp_string(node.value)
         if isinstance(node, ast.Name):
+            self._step()
             return self.clamp_string(variables.get(node.id, ""))
         if isinstance(node, ast.BinOp):
             left = self._eval(node.left, variables)
             right = self._eval(node.right, variables)
             op = SAFE_OPERATORS.get(type(node.op))
             if op:
+                self._step()
                 if isinstance(node.op, ast.Pow):
                     # Même risque, même correctif que côté VM (voir
                     # UVIVirtualMachine.run, bloc BINOP/POW) -- vérifié
@@ -5410,6 +5418,7 @@ class SafeEval:
             for cmp_op, comparator in zip(node.ops, node.comparators):
                 right = self._eval(comparator, variables)
                 op = SAFE_COMPARATORS.get(type(cmp_op))
+                self._step()
                 if op and not op(left, right):
                     return False
                 left = right
@@ -5417,19 +5426,23 @@ class SafeEval:
         if isinstance(node, ast.BoolOp):
             if isinstance(node.op, ast.And):
                 for val in node.values:
-                    if not self._eval(val, variables):
+                    value = self._eval(val, variables)
+                    self._step()
+                    if not value:
                         return False
                 return True
             if isinstance(node.op, ast.Or):
                 for val in node.values:
-                    if self._eval(val, variables):
+                    value = self._eval(val, variables)
+                    self._step()
+                    if value:
                         return True
                 return False
         if isinstance(node, ast.UnaryOp):
-            if isinstance(node.op, ast.Not):
-                return not self._eval(node.operand, variables)
-            if isinstance(node.op, ast.USub):
-                return -self._eval(node.operand, variables)
+            if isinstance(node.op, (ast.Not, ast.USub)):
+                value = self._eval(node.operand, variables)
+                self._step()
+                return not value if isinstance(node.op, ast.Not) else -value
         raise ValueError(f"Expression non autorisée : {ast.dump(node)}")
 
 
@@ -6847,15 +6860,14 @@ class VMModule:
 
 
 class _DefWhileBudget:
-    """Instruction budget for the straight-line expression subset of DEF/WHILE.
+    """Global fuel, with exact opcode costs for the indented DEF/WHILE subset.
 
-    Count the same compiler instructions at observable interpreter boundaries.
-    No bytecode is executed here. A plan with a dynamic-cost expression or an
-    unhandled node is not advertised as budget-comparable.
+    Outside that subset, charge executed AST work units using the same numeric
+    limit. The fallback stays active; its units are not raw VM instructions.
     """
     _EXPR_OPS = {"PUSH_CONST", "LOAD", "BINOP", "CMP", "UNARY_NOT", "UNARY_NEG"}
 
-    def __init__(self, maximum, costs):
+    def __init__(self, maximum, costs=None):
         self.remaining = maximum
         self.costs = costs
 
@@ -6880,6 +6892,8 @@ class _DefWhileBudget:
                 break
 
         def expr_cost(expr):
+            if "{" in expr or "}" in expr:
+                raise ValueError("interpolation outside exact fuel plan")
             code = compiler.compile_expr(expr)
             if any(i.opcode not in cls._EXPR_OPS for i in code):
                 raise ValueError("variable instruction count")
@@ -6897,15 +6911,19 @@ class _DefWhileBudget:
                     while_in_def = while_in_def or in_def
                     # Counter initialization, condition/test, increment/guard,
                     # explicit TRAP on overflow, and back-edge.
-                    costs[key] = (2, expr_cost(node.condition) + 2, 8, 1, 1)
+                    expr_cost(node.condition)
+                    costs[key] = (2, 1, 8, 1, 1)
                     visit(node.body, in_def)
                 elif isinstance(node, IfNode):
-                    costs[key] = (expr_cost(node.condition) + 1, 2)
+                    expr_cost(node.condition)
+                    costs[key] = (0, 2)
                     visit(node.then_block, in_def)
                     visit(node.else_block, in_def)
                 elif isinstance(node, CallNode) and "::" not in node.name:
                     call_names.add(node.name)
-                    costs[key] = (sum(expr_cost(arg) for arg in node.args) + 1,)
+                    for arg in node.args:
+                        expr_cost(arg)
+                    costs[key] = (0,)
                 elif isinstance(node, AssignNode):
                     if node.is_call:
                         if node.call_node is None:
@@ -6913,9 +6931,11 @@ class _DefWhileBudget:
                         costs[key] = (0,)
                         visit([node.call_node], in_def)
                     else:
-                        costs[key] = (expr_cost(node.expr),)
+                        expr_cost(node.expr)
+                        costs[key] = (0,)
                 elif isinstance(node, PrintNode):
-                    costs[key] = (expr_cost(node.expr),)
+                    expr_cost(node.expr)
+                    costs[key] = (0,)
                 elif isinstance(node, StopNode):
                     costs[key] = (1,)
                 elif isinstance(node, SignatureNode):
@@ -6925,8 +6945,8 @@ class _DefWhileBudget:
         try:
             visit(nodes)
         except (BytecodeError, ValueError, RecursionError):
-            return None
-        return cls(maximum, costs) if while_in_def and call_names <= declared else None
+            return cls(maximum)
+        return cls(maximum, costs if while_in_def and call_names <= declared else None)
 
 
 class _DefWhileBudgetExceeded(BaseException):
@@ -6938,7 +6958,6 @@ class UVIEvaluator:
     def __init__(self, ide: UVIHost, vfs: UVIVFS, *, limits: UVIResourceLimits = DEFAULT_RESOURCE_LIMITS,
                  text_ports: Optional[Mapping[str, UVITextPort]] = None,
                  max_steps: Optional[int] = None):
-        self._require_instruction_budget = max_steps is not None
         self.max_steps = DEFAULT_MAX_STEPS if max_steps is None else max_steps
         if type(self.max_steps) is not int or not 1 <= self.max_steps <= DEFAULT_MAX_STEPS:
             raise ValueError("max_steps must be within the VM instruction limit")
@@ -7221,6 +7240,7 @@ class UVIEvaluator:
             # d'évaluation, pas introduite ici.
             tokens_test = self.lexer.tokenize(value)
             if len(tokens_test) == 1 and tokens_test[0].type == 'STRING':
+                self._budget_take(1, self.current_run_line)
                 return self.evaluator.clamp_string(self._interpolate_string(value[1:-1]))
         if '::' in value and value.count('::') == 1:
             # alias::nom : lecture qualifiée d'un export de module. Un
@@ -7273,6 +7293,7 @@ class UVIEvaluator:
                 return len(self.memoire[nom])
             return 0
         if value in self.memoire:
+            self._budget_take(1, self.current_run_line)
             return self.memoire[value]
         try:
             return self._eval_expr_or_eris(value)
@@ -7340,9 +7361,12 @@ class UVIEvaluator:
         sur le résultat, généralement "" dans ce cas)."""
         saved_error_flag = self.error_flag
         saved_last_errors = list(self.last_errors)
+        saved_step = self.evaluator.step
+        self.evaluator.step = None  # Debugger probes are not program execution.
         try:
             return self.evaluate(expr)
         finally:
+            self.evaluator.step = saved_step
             self.error_flag = saved_error_flag
             self.last_errors = saved_last_errors
 
@@ -7376,9 +7400,11 @@ class UVIEvaluator:
         if self.agent:
             self.agent.track_instruction(type(node).__name__)
         budget = self._def_while_budget
-        costs = budget.costs[id(node)] if budget is not None else None
+        costs = budget.costs[id(node)] if budget is not None and budget.costs is not None else None
         if costs is not None:
             self._budget_take(costs[0], node.line)
+        elif budget is not None:
+            self._budget_take(1, node.line)  # Fallback AST-dispatch work unit.
 
         # Indented WHILE headers are separate source lines. Check them
         # on each condition evaluation instead of only at node entry.
@@ -7498,6 +7524,10 @@ class UVIEvaluator:
 
         if isinstance(node, IfNode):
             cond_val = self.evaluate(node.condition)
+            if self.error_flag or self.stop_requested:
+                return ""
+            if costs is not None:
+                self._budget_take(1, node.line)  # Resolved conditional jump.
             if cond_val in (True, "True", 1):
                 for n in node.then_block:
                     if self.error_flag:
@@ -7525,9 +7555,20 @@ class UVIEvaluator:
                         node.line, self.memoire, self._evaluate_debug_condition,
                         self._debug_call_stack,
                     )
-                if costs is not None and not (self.error_flag or self.stop_requested):
+                # Debit the condition's AST operations first. The jump only
+                # consumes fuel after their evaluation succeeds.
+                if self.error_flag or self.stop_requested:
+                    break
+                if costs is None:
+                    self._budget_take(1, node.line)  # Fallback WHILE test.
+                else:
+                    self._budget_take(1, node.line)  # while_start LABEL.
+                condition = self.evaluate(node.condition)
+                if self.error_flag or self.stop_requested:
+                    break
+                if costs is not None:
                     self._budget_take(costs[1], node.line)
-                if self.evaluate(node.condition) not in (True, "True", 1):
+                if condition not in (True, "True", 1):
                     if costs is not None and not (self.error_flag or self.stop_requested):
                         self._budget_take(1, node.line)  # while_end LABEL
                     break
@@ -7566,6 +7607,7 @@ class UVIEvaluator:
                 return ""
             count = min(count, MAX_LOOP_ITERATIONS)
             for i in range(count):
+                self._budget_take(1, node.line)
                 if self.error_flag or self.stop_requested:
                     break
                 for n in node.body:
@@ -7870,6 +7912,17 @@ class UVIEvaluator:
             alias, _, nom_func = node.name.partition('::')
             return self._exec_module_call(node, alias.strip(), nom_func.strip())
 
+        budget = self._def_while_budget
+        exact = budget is not None and budget.costs is not None
+        arg_values = []
+        if exact:
+            # CALL_FUNC executes only after all argument expressions. Do not
+            # charge a later argument/opcode ahead of an earlier error.
+            for arg in node.args:
+                arg_values.append(self.evaluate(arg))
+                if self.error_flag or self.stop_requested:
+                    return ""
+            self._budget_take(1, node.line)  # CALL_FUNC
         self.call_depth += 1
         if self.call_depth > self.limits.max_call_depth:
             self.call_depth -= 1
@@ -7896,7 +7949,11 @@ class UVIEvaluator:
             if len(node.args) != len(params):
                 self._emit_error("WRONG_ARG_COUNT", f"'{node.name}' attend {len(params)} argument(s).", node.line)
                 return ""
-            arg_values = [self.evaluate(a) for a in node.args]
+            if not exact:
+                for arg in node.args:
+                    arg_values.append(self.evaluate(arg))
+                    if self.error_flag or self.stop_requested:
+                        return ""
             self._budget_take(3, node.line)  # Entry LABEL and _retour prologue.
             # Arguments use the caller; the DEF body sees only its parameters
             # and the globals of the current script or isolated module.
@@ -8770,16 +8827,15 @@ class UVIEvaluator:
             return
 
         previous_budget = self._def_while_budget
-        header = uvi_syntax.source_header_lines(lines)
-        if not is_sub_sequence and header and not (
-                header == 2 and lines[1].rstrip("\r\n") == uvi_syntax.LEGACY_DIRECTIVE):
-            self._def_while_budget = _DefWhileBudget.from_ast(ast_nodes, self.max_steps)
-        if not is_sub_sequence and self._require_instruction_budget and self._def_while_budget is None:
-            self.is_running = False
-            self.current_run_line = 0
-            self._emit_error("INSTRUCTION_BUDGET_UNAVAILABLE",
-                             "Budget d’instructions indisponible pour ce programme.")
-            return
+        previous_step = self.evaluator.step
+        if not is_sub_sequence or previous_budget is None:
+            header = uvi_syntax.source_header_lines(lines)
+            if header and not (
+                    header == 2 and lines[1].rstrip("\r\n") == uvi_syntax.LEGACY_DIRECTIVE):
+                self._def_while_budget = _DefWhileBudget.from_ast(ast_nodes, self.max_steps)
+            else:
+                self._def_while_budget = _DefWhileBudget(self.max_steps)
+            self.evaluator.step = lambda: self._budget_take(1, self.current_run_line)
         try:
             for node in ast_nodes:
                 if self.error_flag:
@@ -8804,9 +8860,12 @@ class UVIEvaluator:
             if not (self.error_flag or self.stop_requested):
                 self._budget_take(1, self.current_run_line)  # End-of-script HALT.
         except _DefWhileBudgetExceeded as exc:
+            if is_sub_sequence and previous_budget is not None:
+                raise
             self._emit_error("RUNAWAY", "Trop d'instructions exécutées.", exc.line)
         finally:
             self._def_while_budget = previous_budget
+            self.evaluator.step = previous_step
             if not is_sub_sequence:
                 self.is_running = False
                 self.current_run_line = 0
@@ -8814,14 +8873,24 @@ class UVIEvaluator:
     def run_single_command(self, cmd):
         self.error_flag = False
         node = None
+        previous_budget = self._def_while_budget
+        previous_step = self.evaluator.step
+        if previous_budget is None:
+            self._def_while_budget = _DefWhileBudget(self.max_steps)
+            self.evaluator.step = lambda: self._budget_take(1, self.current_run_line)
         try:
             node = self.parser.parse_line(cmd, 0)
             if node:
                 self.exec_node(node)
+        except _DefWhileBudgetExceeded as exc:
+            self._emit_error("RUNAWAY", "Trop d'instructions exécutées.", exc.line)
         except Exception as e:
             _signaler_crash(e, source="tree_walker_repl", error_code="RUNTIME_ERROR",
                              ast_node_type=type(node).__name__ if node else None)
             self._emit_error("RUNTIME_ERROR", str(e))
+        finally:
+            self._def_while_budget = previous_budget
+            self.evaluator.step = previous_step
 
 
 class UVIEngine(UVIEvaluator):
