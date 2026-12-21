@@ -566,3 +566,49 @@ def test_corrected_indent_pattern_parity():
            "CALL somme_jusqua(4) -> r\n! r")
     tw, vm = assert_parity(src)
     assert tw["sortie"] == ["10"]
+
+
+# ----------------------------------------------------------------------
+# Blocage Axel passe 5 RUNAWAY (2026-12-21) -- 2 points à corriger
+# avant codes d'erreur. Témoins reproduits CPU sur 8a2cd0e.
+# ----------------------------------------------------------------------
+
+@pytest.mark.xfail(strict=True, reason=(
+    "Passe 5 point 1 (uvi_engine.py:6928/8777) : hors sous-ensemble "
+    "mesuré (condition AND) et sans budget explicite, le tree-walker "
+    "continue sans compteur global -- imbriqué 300x300 TW termine "
+    "90000, VM RUNAWAY au plafond défaut 2_000_000. Avec budget "
+    "explicite TW refuse INSTRUCTION_BUDGET_UNAVAILABLE."))
+def test_runaway_outside_subset_default_budget_parity():
+    src = (HEADER + "DEF compter(n) ->\n    i = 0\n    total = 0\n"
+           "    %% i < n AND True ->\n        j = 0\n"
+           "        %% j < n ->\n            total = total + 1\n"
+           "            j = j + 1\n        i = i + 1\n"
+           "    _retour = total\nCALL compter(300) -> r\n! r")
+    tw, vm = run_both(src)
+    assert tw["sortie"] == vm["sortie"]
+    assert tw["code"] == vm["code"] == "RUNAWAY"
+    assert tw["variables"] == vm["variables"]
+
+
+@pytest.mark.xfail(strict=True, reason=(
+    "Passe 5 point 2 (uvi_engine.py:6908/7381) : coût complet des "
+    "arguments CALL décompté en bloc avant exécution -- budget 50, "
+    "CALL f(1/0, 1+...+1 x40) donne TW RUNAWAY alors que la VM "
+    "signale DIVISION_BY_ZERO en 6 pas. Compter au fil de "
+    "l'exécution, pas en bloc anticipé."))
+def test_runaway_call_args_counted_incrementally_parity():
+    long_expr = "+".join(["1"] * 40)
+    src = (HEADER + "DEF f(a, b) ->\n    t = 0\n    %% t < 1 ->\n"
+           "        t = t + 1\n    _retour = a\n"
+           f"CALL f(1 / 0, {long_expr}) -> r\n! r")
+    hote = U.HeadlessHost()
+    moteur = U.UVIEngine(hote, U.InMemoryVFS(), max_steps=50)
+    moteur.run_sequence(src.splitlines())
+    tw_code = moteur.last_errors[0].kind if moteur.last_errors else None
+    vm = U.compile_and_run(src.splitlines(), U.UVIParser(U.UVILexer()),
+                           U.UVIBytecodeCompilerV2(), vfs=U.InMemoryVFS(),
+                           max_steps=50)
+    assert tw_code == vm.trapped == "DIVISION_BY_ZERO"
+    assert list(hote.sortie) == [str(x) for x in vm.output]
+    assert dict(moteur.memoire) == dict(vm.variables)
