@@ -6857,6 +6857,8 @@ class UVIEvaluator:
         self.lexer = UVILexer()
         self.parser = UVIParser(self.lexer)
         self.memoire = {}
+        # Global bindings visible inside an ordinary DEF; None outside DEF.
+        self._def_globals: Optional[Dict[str, Any]] = None
         self.routines = {}
         self.fonctions = {}
         self.imported_files = set()
@@ -7639,6 +7641,7 @@ class UVIEvaluator:
         # swappés : une erreur dans un module doit remonter comme une
         # vraie erreur du script appelant, pas être avalée en silence.
         saved_memoire = self.memoire
+        saved_def_globals = self._def_globals
         saved_text_ports = self._text_ports
         saved_fonctions = self.fonctions
         saved_routines = self.routines
@@ -7652,6 +7655,7 @@ class UVIEvaluator:
         try:
             self._text_ports = None  # Les modules isolés n’héritent pas des ports racine.
             self.memoire = nouveau_module.memoire
+            self._def_globals = None
             self.fonctions = nouveau_module.fonctions
             self.routines = nouveau_module.routines
             self._module_en_construction = nouveau_module
@@ -7664,6 +7668,7 @@ class UVIEvaluator:
             # ne perd rien.
             self._text_ports = saved_text_ports
             self.memoire = saved_memoire
+            self._def_globals = saved_def_globals
             self.fonctions = saved_fonctions
             self.routines = saved_routines
             self._module_en_construction = saved_module_en_construction
@@ -7738,6 +7743,7 @@ class UVIEvaluator:
         self.named_call_counts[cle] = self.named_call_counts.get(cle, 0) + 1
 
         saved_memoire = self.memoire.copy()
+        saved_def_globals = self._def_globals
         saved_memory_usage = self.current_memory_usage
         retour_val = ""
         pushed_debug_frame = False
@@ -7750,7 +7756,11 @@ class UVIEvaluator:
                 self._emit_error("WRONG_ARG_COUNT", f"'{node.name}' attend {len(params)} argument(s).", node.line)
                 return ""
             arg_values = [self.evaluate(a) for a in node.args]
-            local_scope = saved_memoire.copy()
+            # Arguments use the caller; the DEF body sees only its parameters
+            # and the globals of the current script or isolated module.
+            if saved_def_globals is None:
+                self._def_globals = self.memoire
+            local_scope = self._def_globals.copy()
             for param, val in zip(params, arg_values):
                 local_scope[param] = val
             local_scope['_retour'] = ""
@@ -7780,6 +7790,7 @@ class UVIEvaluator:
             if pushed_debug_frame:
                 self._debug_call_stack.pop()
             self.memoire = saved_memoire
+            self._def_globals = saved_def_globals
             self.current_memory_usage = saved_memory_usage
             self.call_depth -= 1
         # « CALL f(x) -> dest » : on range le retour dans dest.
@@ -7849,11 +7860,13 @@ class UVIEvaluator:
         # traverse la frontière du module, avant que le scope ne bascule.
         arg_values = [self.evaluate(a) for a in node.args]
         saved_memoire = self.memoire
+        saved_def_globals = self._def_globals
         saved_text_ports = self._text_ports
         saved_memory_usage = self.current_memory_usage
         retour_val = ""
         try:
             self._text_ports = None  # Les modules isolés n’héritent pas des ports racine.
+            self._def_globals = module.memoire
             local_scope = module.memoire.copy()
             for param, val in zip(params, arg_values):
                 local_scope[param] = val
@@ -7872,6 +7885,7 @@ class UVIEvaluator:
         finally:
             self._text_ports = saved_text_ports
             self.memoire = saved_memoire
+            self._def_globals = saved_def_globals
             self.current_memory_usage = saved_memory_usage
             self.call_depth -= 1
         # « CALL alias::nom(x) -> dest » : BUG CORRIGÉ -- ce stockage
