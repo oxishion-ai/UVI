@@ -5333,6 +5333,10 @@ class SafeEvalZeroDivision(SafeEvalError):
     """Une opération arithmétique a réellement divisé par zéro."""
 
 
+class SafeEvalMissingOperand(SafeEvalError):
+    """An operation rejected the empty value of a missing variable."""
+
+
 class SafeEval:
     def __init__(self, *, max_string_length=DEFAULT_MAX_STRING_LENGTH):
         self.max_string_length = max_string_length
@@ -5360,6 +5364,19 @@ class SafeEval:
     # supplémentaire.
     _NUM_PREFIX_RE = re.compile(r'\b([ER])(-?\d+(?:\.\d+)?)\b')
 
+    @staticmethod
+    def _raise_operand_error(exc, variables, *operands):
+        # A missing name remains the legacy empty string. Only report an
+        # invalid operation when that value cannot be used as an operand.
+        missing = [n.id for n in operands
+                   if isinstance(n, ast.Name) and n.id not in variables]
+        if missing:
+            raise SafeEvalMissingOperand(
+                "Opération invalide avec une variable non définie : "
+                + ", ".join(dict.fromkeys(missing))
+            ) from exc
+        raise exc
+
     def eval_expr(self, expr: str, variables: dict):
         expr_str = self._replace_bools(str(expr))
         expr_str = self._NUM_PREFIX_RE.sub(r'\2', expr_str)
@@ -5368,6 +5385,8 @@ class SafeEval:
             return self._eval(tree.body, variables)
         except ZeroDivisionError as exc:
             raise SafeEvalZeroDivision(_DIVISION_BY_ZERO_MESSAGE) from exc
+        except SafeEvalMissingOperand:
+            raise
         except Exception as e:
             # Avant : `return expr` -- avalait toute erreur d'évaluation en
             # renvoyant l'expression SOURCE comme si c'était sa valeur. Voir
@@ -5387,32 +5406,39 @@ class SafeEval:
             right = self._eval(node.right, variables)
             op = SAFE_OPERATORS.get(type(node.op))
             if op:
-                if isinstance(node.op, ast.Pow):
-                    # Même risque, même correctif que côté VM (voir
-                    # UVIVirtualMachine.run, bloc BINOP/POW) -- vérifié
-                    # empiriquement identique ici : 10**10000000 via ce
-                    # chemin (SafeEval, utilisé par le tree-walker réel,
-                    # celui de ▶ EXÉCUTER) bloque le processus sans lever
-                    # la moindre exception, tout comme côté VM. Et c'est
-                    # même le chemin le PLUS exposé des deux : c'est le
-                    # moteur que les scripts réels utilisent. Le
-                    # même profil borne cette estimation dans les deux moteurs.
-                    if left != 0:
-                        import math
-                        chiffres_estimes = abs(right) * math.log10(abs(left))
-                        if chiffres_estimes > self.max_string_length:
-                            raise SafeEvalError(
-                                f"Résultat de puissance trop grand (~{int(chiffres_estimes)} chiffres estimés)."
-                            )
-                return self.clamp_string(op(left, right))
+                try:
+                    if isinstance(node.op, ast.Pow):
+                        # Même risque, même correctif que côté VM (voir
+                        # UVIVirtualMachine.run, bloc BINOP/POW) -- vérifié
+                        # empiriquement identique ici : 10**10000000 via ce
+                        # chemin (SafeEval, utilisé par le tree-walker réel,
+                        # celui de ▶ EXÉCUTER) bloque le processus sans lever
+                        # la moindre exception, tout comme côté VM. Et c'est
+                        # même le chemin le PLUS exposé des deux : c'est le
+                        # moteur que les scripts réels utilisent. Le
+                        # même profil borne cette estimation dans les deux moteurs.
+                        if left != 0:
+                            import math
+                            chiffres_estimes = abs(right) * math.log10(abs(left))
+                            if chiffres_estimes > self.max_string_length:
+                                raise SafeEvalError(
+                                    f"Résultat de puissance trop grand (~{int(chiffres_estimes)} chiffres estimés)."
+                                )
+                    return self.clamp_string(op(left, right))
+                except TypeError as exc:
+                    self._raise_operand_error(exc, variables, node.left, node.right)
         if isinstance(node, ast.Compare):
-            left = self._eval(node.left, variables)
+            left_node = node.left
+            left = self._eval(left_node, variables)
             for cmp_op, comparator in zip(node.ops, node.comparators):
                 right = self._eval(comparator, variables)
                 op = SAFE_COMPARATORS.get(type(cmp_op))
-                if op and not op(left, right):
-                    return False
-                left = right
+                try:
+                    if op and not op(left, right):
+                        return False
+                except TypeError as exc:
+                    self._raise_operand_error(exc, variables, left_node, comparator)
+                left_node, left = comparator, right
             return True
         if isinstance(node, ast.BoolOp):
             if isinstance(node.op, ast.And):
@@ -5429,7 +5455,11 @@ class SafeEval:
             if isinstance(node.op, ast.Not):
                 return not self._eval(node.operand, variables)
             if isinstance(node.op, ast.USub):
-                return -self._eval(node.operand, variables)
+                value = self._eval(node.operand, variables)
+                try:
+                    return -value
+                except TypeError as exc:
+                    self._raise_operand_error(exc, variables, node.operand)
         raise ValueError(f"Expression non autorisée : {ast.dump(node)}")
 
 
@@ -7278,6 +7308,9 @@ class UVIEvaluator:
             return self._eval_expr_or_eris(value)
         except SafeEvalZeroDivision as e:
             self._emit_error(_DIVISION_BY_ZERO_KIND, str(e), self.current_run_line)
+            return ""
+        except SafeEvalMissingOperand as e:
+            self._emit_error("INVALID_OPERATION", str(e), self.current_run_line)
             return ""
         except SafeEvalError as e:
             # Seul point d'appel de eval_expr qui n'était protégé par aucun
