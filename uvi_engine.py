@@ -7793,7 +7793,9 @@ class UVIEvaluator:
         # _safe_store et non memoire[dest] = : c'est le chemin qui
         # comptabilise la mémoire et tronque les chaînes trop longues,
         # comme toute autre écriture de variable du langage.
-        if getattr(node, "dest", None):
+        # Comme AssignNode et la VM (RET suivi de STORE), un appel
+        # en erreur ne valide pas la destination dans la portée appelante.
+        if getattr(node, "dest", None) and not self.error_flag:
             self._safe_store(node.dest, retour_val)
         return retour_val
 
