@@ -6222,14 +6222,21 @@ class UVIParser:
             return SnippetNode(line=line_num, pattern=rest_expr.strip('" '))
         return PrintNode(line=line_num, expr=rest_expr)
 
-    def _indented_expression(self, tokens, previous, *, following=None):
-        """Check syntax only; keep the exact historical expression lowering."""
+    def _indented_expression(self, tokens, previous, *, following=None, while_condition=False):
+        """Check source diagnostics without changing expression lowering."""
         if not tokens:
             raise uvi_syntax.source_error("EXPR_EXPECTED", previous.line, previous.end_column)
+        if while_condition:
+            call_token = next((token for token in tokens if token.type == "CALL"), None)
+            if call_token is not None:
+                raise uvi_syntax.source_error(
+                    "EXPR_WHILE_CALL_UNSUPPORTED", call_token.line,
+                    call_token.column + 1, call_token.end_column,
+                )
         source = self._reconstruct_expr(tokens)
         prepared = UVIBytecodeCompilerV2._prepare_expression(source)
         try:
-            pyast.parse(prepared, mode="eval")
+            tree = pyast.parse(prepared, mode="eval")
         except SyntaxError as exc:
             last = tokens[-1]
             if not exc.offset or (last.type == "EXPR" and last.value.endswith("::")):
@@ -6259,6 +6266,15 @@ class UVIParser:
                     raise uvi_syntax.source_error(code, token.line, column, end) from None
                 base += width + 1
             raise uvi_syntax.source_error("EXPR_INVALID", last.line, last.end_column) from None
+        if while_condition:
+            # Ces appels internes représentent des primitives, pas un CALL UVI.
+            primitives = {"__tab_get__", "__tab_len__", "__module_get__"}
+            if any(isinstance(node, pyast.Call) and getattr(node.func, "id", None) not in primitives
+                   for node in pyast.walk(tree)):
+                first = tokens[0]
+                raise uvi_syntax.source_error(
+                    "EXPR_WHILE_CALL_UNSUPPORTED", first.line, first.column + 1,
+                )
         return source
 
     def _indented_call(self, tokens):
@@ -6412,7 +6428,9 @@ class UVIParser:
             if text:
                 error("Écris *nom -> sans paramètre pour définir une routine.")
         else:
-            text = self._indented_expression(tokens[1:-1], head)
+            text = self._indented_expression(
+                tokens[1:-1], head, while_condition=head.type == "WHILE",
+            )
 
         child_flags = {"in_admin": in_admin,
                        "in_callable": in_callable or head.type in {"DEF", "ROUTINE"}}
