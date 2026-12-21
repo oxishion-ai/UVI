@@ -285,12 +285,8 @@ def test_debugger_breakpoint_same_line_both(line):
 # DIVERGENCES RÉELLES (première passe, référence 0c29e4a) -- xfail strict
 # ----------------------------------------------------------------------
 
-@pytest.mark.xfail(strict=True, reason=(
-    "WHILE imbriqué 300x300 dans DEF : chaque boucle est loin du plafond "
-    "10000, le tree-walker termine (90000) mais la VM trappe RUNAWAY "
-    "(max_steps=2_000_000, aucun équivalent steps côté tree-walker). "
-    "Plafond d'étapes VM sans pendant TW : divergence de comportement "
-    "sur programme légitime, à arbitrer par Ylan (une cause par passe)."))
+# Lot A (2026-12-21) : XPASS strict converti en test ordinaire,
+# divergence fermée par les 8 passes intégrées (16b9005).
 def test_nested_while_300_steps_parity():
     src = (HEADER + "DEF f(n) ->\n    total = 0\n    i = 0\n"
            "    %% i < n ->\n        j = 0\n        %% j < n ->\n"
@@ -299,10 +295,8 @@ def test_nested_while_300_steps_parity():
     assert_parity(src)
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "Variable indéfinie lue dans le corps WHILE : même sortie vide, mais "
-    "code TW EXPR_EVAL_FAILED contre code VM INVALID_OPERATION. "
-    "Les codes d'erreur/traps ne sont pas en parité sur ce cas."))
+# Lot A (2026-12-21) : XPASS strict converti en test ordinaire,
+# divergence fermée par les 8 passes intégrées (16b9005).
 def test_undefined_var_in_while_code_parity():
     src = (HEADER + "DEF f(n) ->\n    %% n > 0 ->\n"
            "        total = total + n\n        n = n - 1\n"
@@ -310,11 +304,8 @@ def test_undefined_var_in_while_code_parity():
     assert_parity(src)
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "État final après trap dans DEF+WHILE : le tree-walker pré-crée la "
-    "destination du CALL (r='') et la conserve après DIVISION_BY_ZERO, "
-    "la VM ne la crée pas (variables sans 'r'). Variables finales "
-    "divergentes alors que sortie et code sont identiques."))
+# Lot A (2026-12-21) : XPASS strict converti en test ordinaire,
+# divergence fermée par les 8 passes intégrées (16b9005).
 def test_final_variables_after_trap_parity():
     src = (HEADER + "avant = 5\nDEF f(n) ->\n    %% n >= 0 ->\n"
            "        x = 10 / n\n        n = n - 1\n    _retour = x\n"
@@ -322,11 +313,8 @@ def test_final_variables_after_trap_parity():
     assert_parity(src)
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "Même famille que l'état final après trap : @STOP dans le corps "
-    "WHILE donne la même sortie (['3']) des deux côtés, mais le "
-    "tree-walker conserve r='' (destination du CALL pré-créée) là où "
-    "la VM n'a pas de 'r'."))
+# Lot A (2026-12-21) : XPASS strict converti en test ordinaire,
+# divergence fermée par les 8 passes intégrées (16b9005).
 def test_stop_inside_while_final_variables_parity():
     src = (HEADER + "DEF f(n) ->\n    %% n > 0 ->\n        ! n\n"
            "        @STOP\n        n = n - 1\n    _retour = n\n"
@@ -368,12 +356,8 @@ def test_pipe_flat_in_def_while_body_single_instruction():
     assert tw["sortie"] == ["3"]
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "Portée DEF : le tree-walker copie la mémoire de l'appelant "
-    "(portée dynamique : B lit seuil=10 local à A, sortie 10), la VM "
-    "chaîne sur global_frame (lexicale globale : seuil='' -> trap "
-    "INVALID_OPERATION). Confirmé legacy ET indent. Avec seuil=4 "
-    "global : TW 10, VM 4."))
+# Lot A (2026-12-21) : XPASS strict converti en test ordinaire,
+# divergence fermée par les 8 passes intégrées (16b9005).
 @pytest.mark.parametrize("src", [
     LEGACY + "DEF B() -> t = 0 | %% t < seuil -> t = t + 1 | _retour = t\n"
     "DEF A() -> seuil = 10 | CALL B() -> r | _retour = r\n"
@@ -430,11 +414,8 @@ def test_debugger_conditional_oneline_while_parity():
     assert vm is not None and vm.get("i") == 5
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "Débogueur indent, en-tête WHILE (ligne AST 3), condition i == 5 : "
-    "INVERSE de l'inspection -- le tree-walker ne check que l'entrée "
-    "du WhileNode (i=0, jamais de pause), la VM ré-évalue l'en-tête à "
-    "chaque tour car la ligne du corps diffère (pause i=5)."))
+# Lot A (2026-12-21) : XPASS strict converti en test ordinaire,
+# divergence fermée par les 8 passes intégrées (16b9005).
 def test_debugger_conditional_indent_while_header_parity():
     tw, vm = _debug_pause_both(_INDENT_LOOP, 3, "i == 5")
     assert (tw is None) == (vm is None)
@@ -507,11 +488,8 @@ def _analyze(code, run_first=False):
     return agent.analyze_editor_code()
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "analyze_editor_code avant exécution : faux avertissement sur le "
-    "CALL top-level vers f pourtant définie dans le programme "
-    "(engine.fonctions vide, DefNode non pré-collectés). Après "
-    "exécution : plus d'avertissement."))
+# Lot A (2026-12-21) : XPASS strict converti en test ordinaire,
+# divergence fermée par les 8 passes intégrées (16b9005).
 def test_analyze_no_false_warning_defined_call():
     code = (LEGACY + "DEF g(x) -> _retour = x * 2\n"
             "DEF f(n) -> i = 0 | %% i < n -> CALL g(i) -> d"
@@ -519,11 +497,8 @@ def test_analyze_no_false_warning_defined_call():
     assert _analyze(code) == []
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "analyze_editor_code ne descend pas dans DefNode/WhileNode : un "
-    "CALL interne vers une fonction inconnue n'est JAMAIS signalé "
-    "(faux négatif, inverse du 'faux avertissement sur CALL interne' "
-    "inspecté ; seul le CALL top-level défini est faussement signalé)."))
+# Lot A (2026-12-21) : XPASS strict converti en test ordinaire,
+# divergence fermée par les 8 passes intégrées (16b9005).
 def test_analyze_warns_unknown_internal_call():
     code = (LEGACY + "DEF f(n) -> i = 0 | %% i < n"
             " -> CALL inconnue(i) -> d | _retour = d\nCALL f(3) -> r")
@@ -573,12 +548,8 @@ def test_corrected_indent_pattern_parity():
 # avant codes d'erreur. Témoins reproduits CPU sur 8a2cd0e.
 # ----------------------------------------------------------------------
 
-@pytest.mark.xfail(strict=True, reason=(
-    "Passe 5 point 1 (uvi_engine.py:6928/8777) : hors sous-ensemble "
-    "mesuré (condition AND) et sans budget explicite, le tree-walker "
-    "continue sans compteur global -- imbriqué 300x300 TW termine "
-    "90000, VM RUNAWAY au plafond défaut 2_000_000. Avec budget "
-    "explicite TW refuse INSTRUCTION_BUDGET_UNAVAILABLE."))
+# Lot A (2026-12-21) : XPASS strict converti en test ordinaire,
+# divergence fermée par les 8 passes intégrées (16b9005).
 def test_runaway_outside_subset_default_budget_parity():
     src = (HEADER + "DEF compter(n) ->\n    i = 0\n    total = 0\n"
            "    %% i < n AND True ->\n        j = 0\n"
@@ -591,12 +562,8 @@ def test_runaway_outside_subset_default_budget_parity():
     assert tw["variables"] == vm["variables"]
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "Passe 5 point 2 (uvi_engine.py:6908/7381) : coût complet des "
-    "arguments CALL décompté en bloc avant exécution -- budget 50, "
-    "CALL f(1/0, 1+...+1 x40) donne TW RUNAWAY alors que la VM "
-    "signale DIVISION_BY_ZERO en 6 pas. Compter au fil de "
-    "l'exécution, pas en bloc anticipé."))
+# Lot A (2026-12-21) : XPASS strict converti en test ordinaire,
+# divergence fermée par les 8 passes intégrées (16b9005).
 def test_runaway_call_args_counted_incrementally_parity():
     long_expr = "+".join(["1"] * 40)
     src = (HEADER + "DEF f(a, b) ->\n    t = 0\n    %% t < 1 ->\n"
