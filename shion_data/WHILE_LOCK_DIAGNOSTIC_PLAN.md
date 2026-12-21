@@ -181,15 +181,61 @@ simulé pendant la 2e publication (1er instantané intact
 octet pour octet), SIGKILL réel d'un processus pendant
 la 2e publication (1er instantané intact et lisible).
 
+Sauvegarde hors-cloud par requête (Axel, 2026-12-21,
+avant tout nouvel essai CPU), traitée sans génération :
+aucun envoi externe ni service — crochet d'export local
+seulement, vers un répertoire externe/monté fourni par
+l'opérateur (`--checkpoint-export-dir` ou
+`UVI_WHILE_CHECKPOINT_EXPORT_DIR`, divergence entre les
+deux refusée), obligatoire pour une génération réelle,
+optionnel mais pleinement appliqué en passage simulé.
+Chaque instantané publié à la destination (`in_flight`
+avant l'appel, après chaque entrée, rapport final
+inclus) est exporté en octets identiques (empreinte
+`report_sha256` revérifiée) de façon atomique
+(temporaire voisin, fsync fichier + répertoire,
+`os.replace`), sous
+`<destination>.checkpoint-NNNN.json` avec sidecar
+`.sha256` (format sha256sum), relecture de vérification
+et manifeste `<destination>.checkpoint-manifest.json`
+republié en dernier (point de validation), séquence
+monotone, aucun écrasement ni mélange de runs
+(checkpoints du même préfixe déjà présents = refus).
+Répertoire refusé avant réservation de la destination,
+chargement du panel et activation du backend s'il est
+dans le checkout (liens résolus), confondu avec la
+destination ou la contenant, inexistant (montage absent :
+pas de création silencieuse sur le disque local) ou non
+inscriptible (sonde d'écriture fsync, aussi au prévol).
+Échec d'export = arrêt avant la requête suivante, jamais
+de poursuite silencieuse (`in_flight` en échec = requête
+jamais envoyée ; échec après une entrée = cette entrée
+reste locale seulement, les suivantes ne partent pas).
+Limite honnête : le code ne peut pas prouver que le
+chemin fourni est réellement hors du cloud/de la VM —
+seuls l'extériorité au checkout, la distinction d'avec
+la destination et l'écriture durable vérifiée par
+empreinte sont garanties ; l'opérateur doit fournir un
+montage réellement externe. Aucun texte brut du modèle
+dans le rapport ni le manifeste d'export (compteurs et
+empreintes seulement). Témoins simulés : export nominal
+49 checkpoints (24 `in_flight` + 24 après entrée + final,
+séquence et sidecars vérifiés), refus chemin dans le
+checkout / confondu avec la destination / inexistant /
+mélange de runs / génération réelle sans export (zéro
+activation, destination non réservée), échec d'export
+simulé avant la 2e requête et après la 1re entrée (arrêt,
+aucun appel suivant), variable d'environnement.
+
 Manifeste hashes seuls :
 `shion_data/data/while_lock_diagnostic_panel_manifest.json`,
-ancre `09becfd12ec962fb9fdd2e3646293446159fccbeeb89e7312d069b0be0453493`
+ancre `639a9ca854e117316908c1cb96494bf604af5a85932adf63f9f8c2175c43970b`
 figée avant génération (seul `protocol_sha256` a changé
-pour la publication atomique, cas et calendrier
-identiques).
+pour l'export checkpoint, cas et calendrier identiques).
 
 **Aucune génération avant revue Ylan** de ce plan, du
 scorer diagnostic, du lanceur à blanc, du passage réel
-simulé, des deux points 6433033131 et de la publication
-atomique 6433141594. Aucun entraînement, banc figé
+simulé, des deux points 6433033131, de la publication
+atomique 6433141594 et de l'export checkpoint hors-cloud
+par requête. Aucun entraînement, banc figé
 fermé, rien fusionné, Shion désactivé.
