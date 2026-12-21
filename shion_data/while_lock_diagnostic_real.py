@@ -80,34 +80,14 @@ exclusive de la destination avant chargement du
 panel/activation du backend est inchangée : destination
 existante ou protégée = refus, zéro activation/appel.
 
-Sauvegarde hors-cloud par requête (Axel, 21 déc. 2026,
-avant tout nouvel essai CPU) : aucun envoi externe ni
-service — crochet d'export local seulement, vers un
-répertoire externe/monté fourni par l'opérateur
-(``--checkpoint-export-dir`` ou
-``UVI_WHILE_CHECKPOINT_EXPORT_DIR``), obligatoire pour
-une génération réelle, optionnel en passage simulé.
-Chaque instantané publié à la destination (``in_flight``
-avant l'appel, puis après chaque entrée, rapport final
-inclus) est exporté tel quel (octets identiques) de
-façon atomique avec sidecar sha256 et manifeste
-d'export, fsync fichier + répertoire, séquence monotone.
-Répertoire d'export refusé avant réservation du panel/
-activation s'il est dans le checkout, confondu avec la
-destination, inexistant (montage absent : pas de
-création silencieuse sur le disque local) ou non
-inscriptible (sonde fsync) ; échec d'export = arrêt
-avant la requête suivante, jamais de poursuite
-silencieuse. Limite honnête : le code ne peut pas
-prouver que le chemin fourni est réellement hors du
-cloud/de la VM — c'est à l'opérateur de fournir un
-montage externe ; seuls l'extériorité au checkout, la
-distinction d'avec la destination et l'écriture
-durable vérifiée par empreinte sont garanties. Le
-rapport exporté ne contient aucun texte brut du modèle
-(inchangé).
+Sauvegarde hors du volume : l'unique voie d'export est
+le superviseur Library privé avec accusé après relecture.
+Le rapport local reste atomique ; la boîte aux lettres est
+une zone de transit, pas une deuxième sauvegarde.
 """
 from __future__ import annotations
+
+from shion_data.while_backup_mailbox import BackupFailure, BackupMailbox
 
 import argparse
 import inspect
@@ -136,12 +116,6 @@ _PROTECTED_BASENAMES = {
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 PRODUCER = "shion_data.while_lock_diagnostic_real"
 SCHEMA_VERSION = 1
-# Export checkpoint hors-cloud (Axel 21 déc. 2026) :
-# chemin externe/monté fourni par l'opérateur, aucun
-# service ni envoi réseau dans ce module.
-CHECKPOINT_EXPORT_ENV_VAR = \
-    "UVI_WHILE_CHECKPOINT_EXPORT_DIR"
-CHECKPOINT_EXPORT_SCHEMA_VERSION = 1
 # Budget épinglé du lot : 24 générations, aucune reprise.
 BUDGET = {
     "generations": 24,
@@ -379,7 +353,8 @@ def _build_report(rows, journal, *, manifest,
 
 def run_while_real(records, anchor, backend, *,
                    provenance, fake_backend=True,
-                   monotonic=None, progress_callback=None):
+                   monotonic=None, progress_callback=None,
+                   recheck_budget_after_progress=False):
     """24 requêtes ordonnées par manifeste.
 
     ``backend(request, settings)`` rend un dict
@@ -548,51 +523,57 @@ def run_while_real(records, anchor, backend, *,
             inflight_journal["messages_sha256"] = \
                 _canonical_sha256(request["messages"])
             emit_partial([inflight_row], [inflight_journal])
-            # Timeout transport plafonné au budget mural
-            # restant (et au timeout épinglé par cas).
-            timeout_cap = min(
-                settings["per_case_timeout_seconds"],
-                wall_budget - elapsed_before)
-            try:
-                if _accepts_kwarg(backend, "timeout_seconds"):
-                    reply = backend(
-                        request, dict(settings),
-                        timeout_seconds=timeout_cap)
-                else:
-                    reply = backend(request, dict(settings))
-                if not isinstance(reply, dict) \
-                        or not isinstance(
-                            reply.get("text"), str) \
-                        or reply.get("stop_reason") \
-                        not in RECOGNIZED_STOP_REASONS \
-                        or type(reply.get("tokens")) is not int \
-                        or reply["tokens"] < 0 \
-                        or reply["tokens"] \
-                        > settings["max_new_tokens"]:
-                    # Motif non reconnu inclus : échec
-                    # technique, motif brut jamais journalisé.
-                    raise TypeError("réponse backend non "
-                                    "conforme")
-                text = reply["text"]
-                stop_reason = reply["stop_reason"]
-                tokens = reply["tokens"]
-                completed = True
-            except Exception:
-                infra = True
-                text, stop_reason, tokens = \
-                    "", "infra_failure", 0
-            if monotonic() - started > wall_budget:
-                # Rendu après l'échéance (réponse ou échec,
-                # timeout transport inclus) : dépassement
-                # en vol distinct — tentée, non mesurée,
-                # pas un échec technique, texte écarté.
-                overrun = True
-                infra = False
-                completed = False
-                text = ""
-                stop_reason = \
-                    "wall_clock_budget_exceeded_in_flight"
-                tokens = 0
+            if recheck_budget_after_progress:
+                elapsed_before = monotonic() - started
+            if elapsed_before >= wall_budget:
+                sent = False
+                stop_reason = "wall_clock_budget_exceeded"
+            else:
+                # Timeout transport plafonné au budget mural
+                # restant (et au timeout épinglé par cas).
+                timeout_cap = min(
+                    settings["per_case_timeout_seconds"],
+                    wall_budget - elapsed_before)
+                try:
+                    if _accepts_kwarg(backend, "timeout_seconds"):
+                        reply = backend(
+                            request, dict(settings),
+                            timeout_seconds=timeout_cap)
+                    else:
+                        reply = backend(request, dict(settings))
+                    if not isinstance(reply, dict) \
+                            or not isinstance(
+                                reply.get("text"), str) \
+                            or reply.get("stop_reason") \
+                            not in RECOGNIZED_STOP_REASONS \
+                            or type(reply.get("tokens")) is not int \
+                            or reply["tokens"] < 0 \
+                            or reply["tokens"] \
+                            > settings["max_new_tokens"]:
+                        # Motif non reconnu inclus : échec
+                        # technique, motif brut jamais journalisé.
+                        raise TypeError("réponse backend non "
+                                        "conforme")
+                    text = reply["text"]
+                    stop_reason = reply["stop_reason"]
+                    tokens = reply["tokens"]
+                    completed = True
+                except Exception:
+                    infra = True
+                    text, stop_reason, tokens = \
+                        "", "infra_failure", 0
+                if monotonic() - started > wall_budget:
+                    # Rendu après l'échéance (réponse ou échec,
+                    # timeout transport inclus) : dépassement
+                    # en vol distinct — tentée, non mesurée,
+                    # pas un échec technique, texte écarté.
+                    overrun = True
+                    infra = False
+                    completed = False
+                    text = ""
+                    stop_reason = \
+                        "wall_clock_budget_exceeded_in_flight"
+                    tokens = 0
         if completed:
             row = score(record, text)
             row["infra_failure"] = False
@@ -804,268 +785,17 @@ def _dump_report(report, destination):
                 pass
 
 
-class CheckpointExportError(RuntimeError):
-    """Export checkpoint impossible : arrêt fail-closed.
-
-    Levée avant réservation/activation (chemin invalide)
-    ou pendant le parcours (écriture/empreinte) ; dans
-    ce dernier cas elle remonte du ``progress_callback``
-    et arrête le parcours avant la requête suivante —
-    jamais de poursuite silencieuse sans sauvegarde."""
-
-
-def resolve_checkpoint_export_dir(cli_value, environ=None):
-    """Répertoire d'export explicite : CLI ou environnement.
-
-    Aucun défaut implicite (un défaut local battrait le
-    but hors-cloud). CLI et environnement tous deux
-    fournis mais divergents = refus (ambiguïté sur la
-    destination de sauvegarde, fail-closed)."""
-    environ = os.environ if environ is None else environ
-    env_value = environ.get(CHECKPOINT_EXPORT_ENV_VAR)
-    if cli_value is not None and env_value is not None \
-            and os.path.realpath(cli_value) \
-            != os.path.realpath(env_value):
-        raise CheckpointExportError(
-            "lot WHILE réel: --checkpoint-export-dir et "
-            "%s divergent (fail-closed)"
-            % CHECKPOINT_EXPORT_ENV_VAR)
-    value = cli_value if cli_value is not None else env_value
-    if value is not None and not str(value).strip():
-        raise CheckpointExportError(
-            "lot WHILE réel: répertoire d'export checkpoint "
-            "vide (fail-closed)")
-    return value
-
-
-def _is_within(path, directory):
-    return path == directory or path.startswith(
-        directory + os.sep)
-
-
-def validate_checkpoint_export_dir(export_dir, destination,
-                                   repo_root=None):
-    """Valide le chemin d'export avant toute réservation.
-
-    Refus (fail-closed, zéro activation/appel, destination
-    non réservée donc non brûlée) : chemin inexistant ou
-    non-répertoire (un montage absent ne doit pas être
-    créé silencieusement sur le disque local), racine du
-    système de fichiers, répertoire dans le checkout
-    (liens symboliques résolus), répertoire confondu avec
-    celui de la destination ou la contenant, sonde
-    d'écriture exclusive + fsync fichier/répertoire en
-    échec. Ne prouve pas que le chemin est réellement
-    hors-cloud : seul l'opérateur connaît son montage."""
-    if not export_dir or not str(export_dir).strip():
-        raise CheckpointExportError(
-            "lot WHILE réel: répertoire d'export checkpoint "
-            "requis (fail-closed)")
-    resolved = os.path.realpath(export_dir)
-    if os.path.dirname(resolved) == resolved:
-        raise CheckpointExportError(
-            "lot WHILE réel: export checkpoint à la racine "
-            "refusé (fail-closed)")
-    if not os.path.isdir(resolved):
-        raise CheckpointExportError(
-            "lot WHILE réel: répertoire d'export checkpoint "
-            "inexistant ou non-répertoire, montage absent ? "
-            "refus sans création locale (fail-closed): %s"
-            % resolved)
-    checkout = os.path.realpath(
-        repo_root or os.path.dirname(HERE))
-    if _is_within(resolved, checkout):
-        raise CheckpointExportError(
-            "lot WHILE réel: export checkpoint dans le "
-            "checkout refusé (fail-closed): %s" % resolved)
-    destination_abs = os.path.realpath(destination)
-    if _is_within(destination_abs, resolved):
-        raise CheckpointExportError(
-            "lot WHILE réel: export checkpoint confondu "
-            "avec la destination refusé (fail-closed): %s"
-            % resolved)
-    # Sonde durable : écriture exclusive + fsync, puis
-    # retrait + fsync du répertoire. Un montage en lecture
-    # seule ou plein est refusé ici, avant le panel et le
-    # backend, pas après la première génération.
-    probe = None
-    try:
-        handle = tempfile.NamedTemporaryFile(
-            mode="wb", dir=resolved,
-            prefix=".uvi-while-checkpoint-probe.",
-            suffix=".tmp", delete=False)
-        probe = handle.name
-        with handle:
-            handle.write(
-                b"uvi-while-checkpoint-export-probe\n")
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.unlink(probe)
-        probe = None
-        _fsync_directory(resolved)
-    except OSError as exc:
-        raise CheckpointExportError(
-            "lot WHILE réel: sonde d'écriture export "
-            "checkpoint en échec (fail-closed): %s"
-            % exc) from exc
-    finally:
-        if probe is not None:
-            try:
-                os.unlink(probe)
-            except OSError:
-                pass
-    return resolved
-
-
-def _atomic_write_bytes(directory, basename, data):
-    # Même publication que _dump_report, en octets :
-    # temporaire voisin exclusif, flush + fsync,
-    # os.replace atomique, fsync du répertoire.
-    handle = tempfile.NamedTemporaryFile(
-        mode="wb", dir=directory,
-        prefix=".%s." % basename, suffix=".tmp",
-        delete=False)
-    temporary = handle.name
-    try:
-        with handle:
-            handle.write(data)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(temporary, os.path.join(directory, basename))
-        temporary = None
-        _fsync_directory(directory)
-    finally:
-        if temporary is not None:
-            try:
-                os.unlink(temporary)
-            except FileNotFoundError:
-                pass
-
-
-class CheckpointExporter:
-    """Export atomique par instantané publié, séquence 1..N.
-
-    Chaque export recopie les octets exacts publiés à la
-    destination (relus, empreinte ``report_sha256``
-    revérifiée), les publie sous
-    ``<destination>.checkpoint-NNNN.json`` (jamais
-    d'écrasement : un fichier du même préfixe déjà
-    présent refuse le démarrage, les runs ne se
-    mélangent pas), avec sidecar ``.sha256`` au format
-    sha256sum, relecture de vérification, puis manifeste
-    ``<destination>.checkpoint-manifest.json`` republié
-    atomiquement en dernier (point de validation : un
-    crash avant le manifeste laisse un checkpoint
-    orphelin non listé, jamais relu comme validé).
-    Compteurs seulement dans le manifeste, aucun texte
-    brut. Tout échec lève ``CheckpointExportError`` et
-    arrête le parcours avant la requête suivante."""
-
-    def __init__(self, export_dir, destination):
-        self.export_dir = export_dir
-        self.destination = destination
-        self.prefix = os.path.basename(
-            os.path.abspath(destination))
-        existing = sorted(
-            name for name in os.listdir(export_dir)
-            if name.startswith(self.prefix + ".checkpoint"))
-        if existing:
-            raise CheckpointExportError(
-                "lot WHILE réel: checkpoints déjà présents "
-                "pour cette destination dans le répertoire "
-                "d'export, refus de mélanger les runs "
-                "(fail-closed): %s" % existing[0])
-        self.sequence = 0
-        self.entries = []
-
-    def export_published_snapshot(self, report):
-        try:
-            with open(self.destination, "rb") as handle:
-                data = handle.read()
-            published = json.loads(data.decode("utf-8"))
-        except (OSError, ValueError) as exc:
-            raise CheckpointExportError(
-                "lot WHILE réel: instantané publié illisible, "
-                "export refusé (fail-closed): %s"
-                % exc) from exc
-        claimed = published.get("report_sha256") \
-            if isinstance(published, dict) else None
-        body = dict(published) if isinstance(
-            published, dict) else {}
-        body.pop("report_sha256", None)
-        if not isinstance(report, dict) \
-                or claimed != report.get("report_sha256") \
-                or claimed != _canonical_sha256(body):
-            raise CheckpointExportError(
-                "lot WHILE réel: instantané publié != rapport "
-                "à exporter ou empreinte invalide, export "
-                "refusé (fail-closed)")
-        sequence = self.sequence + 1
-        basename = "%s.checkpoint-%04d.json" % (
-            self.prefix, sequence)
-        sidecar = basename + ".sha256"
-        for name in (basename, sidecar):
-            if os.path.exists(os.path.join(
-                    self.export_dir, name)):
-                raise CheckpointExportError(
-                    "lot WHILE réel: checkpoint déjà présent, "
-                    "écrasement refusé (fail-closed): %s"
-                    % name)
-        digest = hashlib.sha256(data).hexdigest()
-        try:
-            _atomic_write_bytes(self.export_dir, basename, data)
-            if _file_sha256(os.path.join(
-                    self.export_dir, basename)) != digest:
-                raise CheckpointExportError(
-                    "lot WHILE réel: checkpoint exporté "
-                    "d'empreinte divergente après relecture "
-                    "(fail-closed): %s" % basename)
-            _atomic_write_bytes(
-                self.export_dir, sidecar,
-                ("%s  %s\n" % (digest, basename)).encode())
-            entry = {
-                "sequence": sequence,
-                "file": basename,
-                "sha256": digest,
-                "bytes": len(data),
-                "partial": bool(published.get("partial")),
-                "generations_attempted": published.get(
-                    "generations_attempted"),
-                "generations_completed": published.get(
-                    "generations_completed"),
-                "generations_in_flight": published.get(
-                    "generations_in_flight"),
-            }
-            self.entries.append(entry)
-            manifest = {
-                "schema_version":
-                    CHECKPOINT_EXPORT_SCHEMA_VERSION,
-                "produced_by": PRODUCER,
-                "mode": "while_lock_checkpoint_export",
-                "destination_basename": self.prefix,
-                "manifest_sha256":
-                    published.get("manifest_sha256"),
-                "protocol_sha256":
-                    published.get("protocol_sha256"),
-                "fake_backend":
-                    published.get("fake_backend"),
-                "latest_sequence": sequence,
-                "checkpoints": list(self.entries),
-            }
-            _atomic_write_bytes(
-                self.export_dir,
-                self.prefix + ".checkpoint-manifest.json",
-                (json.dumps(manifest, ensure_ascii=False,
-                            indent=2) + "\n").encode("utf-8"))
-        except CheckpointExportError:
-            raise
-        except OSError as exc:
-            raise CheckpointExportError(
-                "lot WHILE réel: export checkpoint %d en "
-                "échec, arrêt avant la requête suivante "
-                "(fail-closed): %s" % (sequence, exc)) from exc
-        self.sequence = sequence
-        return entry
+def _confirm_published_report(report, destination):
+    """Preserve the previous guard over the exact local report."""
+    with open(destination, "rb") as handle:
+        published = json.load(handle)
+    if not isinstance(published, dict) or not isinstance(report, dict):
+        raise BackupFailure("rapport publié invalide")
+    body = dict(published)
+    claimed = body.pop("report_sha256", None)
+    if published != report or claimed != _canonical_sha256(body):
+        raise BackupFailure("rapport publié ou empreinte divergente")
+    return published
 
 
 def write_report(report, out=DEFAULT_OUT):
@@ -1093,19 +823,12 @@ def main(argv=None, *, backend_factory=None,
     parser.add_argument("--llama-server")
     parser.add_argument("--port", type=int, default=0)
     parser.add_argument("--out", default=DEFAULT_OUT)
-    parser.add_argument(
-        "--checkpoint-export-dir",
-        help="répertoire externe/monté (fourni par "
-             "l'opérateur) recevant chaque instantané "
-             "checkpoint ; obligatoire en génération "
-             "réelle, ou variable %s"
-             % CHECKPOINT_EXPORT_ENV_VAR)
+    parser.add_argument("--backup-mailbox")
+    parser.add_argument("--backup-run-id")
+    parser.add_argument("--backup-ack-timeout", type=int, default=90)
     args = parser.parse_args(argv)
-    try:
-        export_dir = resolve_checkpoint_export_dir(
-            args.checkpoint_export_dir)
-    except CheckpointExportError as exc:
-        raise SystemExit(str(exc))
+    if bool(args.backup_mailbox) != bool(args.backup_run_id):
+        raise SystemExit("--backup-mailbox et --backup-run-id vont ensemble")
     if args.preflight_qwen:
         if not args.confirm_real_preflight:
             raise SystemExit(
@@ -1115,21 +838,11 @@ def main(argv=None, *, backend_factory=None,
             raise SystemExit(
                 "lot WHILE réel: --gguf et --llama-server "
                 "requis")
-        # Prévol de l'export aussi : l'opérateur prouve son
-        # montage (sonde fsync) sans génération.
-        validated_export = None
-        if export_dir is not None:
-            try:
-                validated_export = \
-                    validate_checkpoint_export_dir(
-                        export_dir, args.out)
-            except CheckpointExportError as exc:
-                raise SystemExit(str(exc))
-        result = preflight_while_real(
-            args.gguf, args.llama_server)
-        result["checkpoint_export_dir"] = validated_export
-        result["checkpoint_export_required_for_real_run"] = \
-            True
+        if args.backup_mailbox:
+            raise SystemExit("ce prévol sans serveur ne réserve pas de boîte ; "
+                             "l'accusé Library est exigé au démarrage réel")
+        result = preflight_while_real(args.gguf, args.llama_server)
+        result["library_backup_required_for_real_run"] = True
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0
     if not args.confirm_real_generation:
@@ -1146,40 +859,26 @@ def main(argv=None, *, backend_factory=None,
     # au runner et vérifié sur le rapport avant écriture.
     fake_backend = backend_factory is not None \
         or panel_loader is not None or runner is not None
-    # Sauvegarde hors-cloud obligatoire avant tout essai
-    # réel (Axel 21 déc. 2026) : sans répertoire d'export
-    # explicite, aucune génération réelle ; en simulé,
-    # optionnel mais alors pleinement appliqué. Validation
-    # + sonde + refus de mélange AVANT réservation de la
-    # destination, chargement du panel et activation.
-    if not fake_backend and export_dir is None:
+    if not fake_backend and not args.backup_mailbox:
         raise SystemExit(
-            "lot WHILE réel: --checkpoint-export-dir (ou %s) "
-            "requis avant toute génération réelle, "
-            "sauvegarde hors-cloud par requête "
-            "(fail-closed, aucun modèle chargé)"
-            % CHECKPOINT_EXPORT_ENV_VAR)
-    exporter = None
-    if export_dir is not None:
-        try:
-            validated_export = validate_checkpoint_export_dir(
-                export_dir, args.out)
-            exporter = CheckpointExporter(
-                validated_export, args.out)
-        except CheckpointExportError as exc:
-            raise SystemExit(str(exc))
+            "lot WHILE réel: superviseur de sauvegarde hors hôte "
+            "obligatoire (--backup-mailbox et --backup-run-id)")
     if panel_loader is None:
         from shion_data.while_lock_diagnostic_dry_run import (
             load_while_panel)
         panel_loader = load_while_panel
     backend_factory = backend_factory or llama_while_backend
     runner = runner or run_while_real
-    if exporter is not None and not _accepts_kwarg(
+    if args.backup_mailbox and not _accepts_kwarg(
             runner, "progress_callback"):
-        raise SystemExit(
-            "lot WHILE réel: runner sans progress_callback, "
-            "export checkpoint par requête impossible "
-            "(fail-closed, avant tout appel)")
+        raise SystemExit("lot WHILE réel: runner sans rappel de sauvegarde")
+    mailbox = None
+    if args.backup_mailbox:
+        try:
+            mailbox = BackupMailbox(args.backup_mailbox, args.backup_run_id,
+                                    ack_timeout=args.backup_ack_timeout)
+        except (BackupFailure, OSError) as exc:
+            raise SystemExit("boîte Library refusée avant activation") from exc
     reservation = reserve_output(args.out)
     try:
         destination = reservation.__enter__()
@@ -1198,34 +897,35 @@ def main(argv=None, *, backend_factory=None,
             raise SystemExit(
                 "lot WHILE réel refusé avant activation "
                 "du backend (fail-closed): %s" % exc)
+        if mailbox is not None:
+            mailbox.seal("preflight", {
+                "anchor_sha256": _canonical_sha256(anchor),
+                "manifest_sha256": anchor["manifest_sha256"],
+                "protocol_sha256": anchor["manifest"]["protocol_sha256"],
+                "scorer_sha256": scorer_identity(),
+                "settings_sha256": _canonical_sha256(pinned_settings()),
+                "per_case_timeout_seconds":
+                    pinned_settings()["per_case_timeout_seconds"],
+                "fake_backend": fake_backend,
+            })
         with backend_factory(
-                args.gguf, args.llama_server,
-                port=args.port) as backend:
+                args.gguf, args.llama_server, port=args.port) as backend:
             runner_kwargs = {}
             if _accepts_kwarg(runner, "progress_callback"):
-                # Rapport partiel durable publié
-                # atomiquement sur la destination
-                # réservée (Ylan 6433141594), avant chaque
-                # appel (in_flight) et après chaque entrée,
-                # puis exporté tel quel vers le répertoire
-                # externe si demandé ; un échec d'export
-                # remonte et arrête le parcours avant la
-                # requête suivante (in_flight en échec =
-                # requête jamais envoyée).
                 def publish_partial(partial):
                     _dump_report(partial, destination)
-                    if exporter is not None:
-                        exporter.export_published_snapshot(
-                            partial)
-                runner_kwargs["progress_callback"] = \
-                    publish_partial
-            try:
-                report = runner(
-                    records, anchor, backend,
-                    provenance=backend.provenance,
-                    fake_backend=fake_backend, **runner_kwargs)
-            except CheckpointExportError as exc:
-                raise SystemExit(str(exc))
+                    if mailbox is not None:
+                        mailbox.seal(
+                            "before_request" if partial["generations_in_flight"]
+                            else "after_entry",
+                            _confirm_published_report(partial, destination))
+                runner_kwargs["progress_callback"] = publish_partial
+                if mailbox is not None and _accepts_kwarg(
+                        runner, "recheck_budget_after_progress"):
+                    runner_kwargs["recheck_budget_after_progress"] = True
+            report = runner(
+                records, anchor, backend, provenance=backend.provenance,
+                fake_backend=fake_backend, **runner_kwargs)
         if not isinstance(report, dict) \
                 or report.get("fake_backend") \
                 is not fake_backend:
@@ -1235,14 +935,11 @@ def main(argv=None, *, backend_factory=None,
                 "(injecté = factice), écriture refusée "
                 "(fail-closed)")
         _dump_report(report, destination)
-        if exporter is not None:
-            # Rapport final exporté comme dernier
-            # checkpoint ; échec = sortie en erreur, pas
-            # un succès silencieux sans sauvegarde finale.
-            try:
-                exporter.export_published_snapshot(report)
-            except CheckpointExportError as exc:
-                raise SystemExit(str(exc))
+        if mailbox is not None:
+            mailbox.seal("final", _confirm_published_report(report, destination))
+    except (BackupFailure, OSError, json.JSONDecodeError) as exc:
+        raise SystemExit("lot WHILE arrêté : stockage non confirmé. "
+                         "Aucune relance automatique.") from exc
     finally:
         reservation.__exit__(None, None, None)
     print(json.dumps(
@@ -1270,10 +967,8 @@ def main(argv=None, *, backend_factory=None,
              "by_family_condition":
                  report["aggregate"][
                      "by_family_condition"]},
-         "checkpoint_export_dir":
-             exporter.export_dir if exporter else None,
-         "checkpoint_exports":
-             exporter.sequence if exporter else 0,
+         "library_backup_run_id": mailbox.run_id if mailbox else None,
+         "library_backups_confirmed": mailbox.sequence if mailbox else 0,
          "out": args.out}, ensure_ascii=False))
     return 0
 
