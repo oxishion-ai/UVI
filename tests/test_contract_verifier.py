@@ -305,3 +305,76 @@ def test_condition_present_effective_use_unverifiable():
     assert not verdict["ok"]
     assert any(k.startswith("construct_presence:")
                for k in verdict["covered"])
+
+
+# Lot C : témoins synthétiques inédits, indépendants des panels et modèles.
+_PROMPT_WHILE = "Affiche 23 en utilisant une boucle WHILE (`%%`)."
+_LOOP_FN = (
+    "DEF AvancerBalise(n) ->\n"
+    "    %% n < 23 ->\n"
+    "        n = n + 1\n"
+    "    _retour = n\n"
+)
+
+
+def test_while_in_helper_of_uncalled_function_not_credited():
+    code = (HEADER + _LOOP_FN
+            + "DEF RouteOubliee() ->\n"
+              "    CALL AvancerBalise(22) -> r\n"
+              "    _retour = r\n! 23\n")
+    verdict = verify_contract(_PROMPT_WHILE, code, ["23"])
+    assert verdict["first_gap"] == "construct_missing"
+    assert verdict["checks"]["construct_presence:boucle WHILE (%%)"] is False
+
+
+def test_recursive_helper_without_entry_not_credited():
+    code = (HEADER + "DEF ResteInvisible(n) ->\n"
+            "    %% n > 0 ->\n"
+            "        CALL ResteInvisible(n - 1) -> r\n"
+            "        n = 0\n"
+            "    _retour = n\n! 23\n")
+    verdict = verify_contract(_PROMPT_WHILE, code, ["23"])
+    assert verdict["first_gap"] == "construct_missing"
+
+
+def test_reachable_helper_via_assignment_call_counts_as_presence_only():
+    code = (HEADER + _LOOP_FN
+            + "DEF EntrerBalise() ->\n"
+              "    r = CALL AvancerBalise(22)\n"
+              "    _retour = r\n"
+              "r = CALL EntrerBalise()\n! r\n")
+    verdict = verify_contract(_PROMPT_WHILE, code, ["23"])
+    assert verdict["status"] == "unverifiable"
+    assert verdict["checks"]["construct_presence:boucle WHILE (%%)"] is True
+    assert verdict["checks"]["construct_effective_use:boucle WHILE (%%)"] == "unverifiable"
+
+
+def test_reachable_helper_via_direct_call_counts_as_presence_only():
+    code = (HEADER + _LOOP_FN
+            + "DEF EntrerBalise() ->\n"
+              "    CALL AvancerBalise(22) -> r\n"
+              "    _retour = r\n"
+              "CALL EntrerBalise() -> r\n! r\n")
+    verdict = verify_contract(_PROMPT_WHILE, code, ["23"])
+    assert verdict["status"] == "unverifiable"
+    assert verdict["checks"]["construct_presence:boucle WHILE (%%)"] is True
+
+
+def test_required_recursive_function_needs_entry_call():
+    prompt = "Définis `DEF Eclairer(n)`, appelle-la puis affiche 23."
+    code = (HEADER + "DEF Eclairer(n) ->\n"
+            "    CALL Eclairer(n) -> r\n"
+            "    _retour = r\n! 23\n")
+    verdict = verify_contract(prompt, code, ["23"])
+    assert verdict["first_gap"] == "def_call_incoherent"
+    assert not verdict["ok"]
+
+
+def test_unexecuted_root_branch_does_not_prove_effective_use():
+    code = (HEADER + _LOOP_FN
+            + "~ 0 == 1 ->\n"
+              "    CALL AvancerBalise(22) -> r\n"
+              "! 23\n")
+    verdict = verify_contract(_PROMPT_WHILE, code, ["23"])
+    assert verdict["status"] == "unverifiable"
+    assert verdict["checks"]["construct_effective_use:boucle WHILE (%%)"] == "unverifiable"

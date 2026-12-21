@@ -74,6 +74,7 @@ def _ast_facts(code):
     facts = {"defs": {}, "calls": [], "writes": Counter(),
              "write_sites": {}, "unknown": False,
              "constructs": [], "untracked": []}
+    calls_from = {}
     # Inventaire explicite des effets suivis (Ylan 6426043899) :
     # affectation, retour de CALL -> dest, saisie. Tout autre
     # nœud à effet possible (TAB/STR/DRAW/routine/...) est
@@ -92,6 +93,11 @@ def _ast_facts(code):
             {"expr": expr, "kind": kind,
              "top_level": top_level, "repeatable": repeatable})
 
+    def record_call(node, in_def):
+        if node.name not in facts["calls"]:
+            facts["calls"].append(node.name)
+        calls_from.setdefault(in_def, set()).add(node.name)
+
     def visit(children, top_level, repeatable, in_def=None):
         for node in children or []:
             if type(node).__name__ == "UnknownNode":
@@ -102,14 +108,18 @@ def _ast_facts(code):
                 visit(node.body, False, True, node.name)
                 continue
             elif isinstance(node, engine.CallNode):
-                if node.name not in facts["calls"]:
-                    facts["calls"].append(node.name)
+                record_call(node, in_def)
                 # CALL f(...) -> dest écrit dest (Ylan 6426043899).
                 add_write(node.dest, "", "call_return",
                           top_level, repeatable)
             elif isinstance(node, engine.AssignNode):
-                add_write(node.var, (node.expr or "").strip(),
-                          "assign", top_level, repeatable)
+                if node.is_call and isinstance(node.call_node, engine.CallNode):
+                    record_call(node.call_node, in_def)
+                    add_write(node.var, "", "call_return",
+                              top_level, repeatable)
+                else:
+                    add_write(node.var, (node.expr or "").strip(),
+                              "assign", top_level, repeatable)
             elif isinstance(node, engine.InputNode):
                 add_write(node.var, "", "input",
                           top_level, repeatable)
@@ -143,15 +153,24 @@ def _ast_facts(code):
                     visit(sub, False, repeatable, in_def)
 
     visit(nodes, True, False)
-    # Construction comptée seulement si atteignable : hors
-    # fonction, ou dans une fonction effectivement appelée.
+    # Portée statique des appels depuis le code hors DEF. Une branche
+    # conditionnelle est possible, pas réputée exécutée. Une DEF isolée
+    # n'entre pas dans le graphe par sa seule récursion.
+    pending = list(calls_from.get(None, ()))
+    reachable_defs = set()
+    while pending:
+        name = pending.pop()
+        if name in facts["defs"] and name not in reachable_defs:
+            reachable_defs.add(name)
+            pending.extend(calls_from.get(name, ()))
+    facts["reachable_defs"] = reachable_defs
     facts["constructs_reachable"] = [
         (kind, detail) for kind, in_def, detail
         in facts["constructs"]
-        if in_def is None or in_def in facts["calls"]]
+        if in_def is None or in_def in reachable_defs]
     facts["constructs_present"] = {
         kind for kind, _detail in facts["constructs_reachable"]}
-    if facts["defs"] and facts["calls"]:
+    if reachable_defs:
         facts["constructs_present"].add("def_call")
     return facts
 
@@ -209,8 +228,9 @@ def verify_contract(prompt, code, expected_output=None):
     # 2. Cohérence DEF/CALL, avant le nom imposé.
     unknown_calls = [c for c in facts["calls"]
                      if c not in facts["defs"]]
+    reachable_defs = facts["reachable_defs"]
     uncalled_defs = [d for d in facts["defs"]
-                     if d not in facts["calls"]]
+                     if d not in reachable_defs]
     checks["def_call_coherent"] = not unknown_calls
     if unknown_calls:
         return _verdict(
@@ -218,7 +238,7 @@ def verify_contract(prompt, code, expected_output=None):
             "Appel(s) sans définition : %s (définies : %s)."
             % (", ".join(unknown_calls),
                ", ".join(facts["defs"]) or "aucune"), checks)
-    if contract["defs"] and uncalled_defs and not facts["calls"]:
+    if contract["defs"] and uncalled_defs and not reachable_defs:
         return _verdict(
             "def_call_incoherent",
             "Fonction définie mais jamais appelée : %s."
@@ -228,16 +248,16 @@ def verify_contract(prompt, code, expected_output=None):
     # paramètres, et être appelée).
     for imposed in contract["defs"]:
         name = imposed["name"]
-        ok = name in facts["defs"] and name in facts["calls"]
+        ok = name in reachable_defs
         checks["imposed_name:%s" % name] = bool(ok)
         if not ok:
             return _verdict(
                 "imposed_name_mismatch",
                 "Nom imposé %s absent en DEF+CALL (définies : %s ; "
-                "appelées : %s), même si la fonction écrite est "
+                "atteignables : %s), même si la fonction écrite est "
                 "cohérente." % (name,
                                 ", ".join(facts["defs"]) or "aucune",
-                                ", ".join(facts["calls"]) or "aucune"),
+                                ", ".join(sorted(reachable_defs)) or "aucune"),
                 checks)
         params = facts["defs"][name]
         sig_ok = params == list(imposed["params"])
