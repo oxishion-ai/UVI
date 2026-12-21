@@ -7277,7 +7277,12 @@ class UVIEvaluator:
         if self.agent:
             self.agent.track_instruction(type(node).__name__)
 
-        if self.debugger is not None and node.line:
+        # Indented WHILE headers are separate source lines. Check them
+        # on each condition evaluation instead of only at node entry.
+        debug_while_header = (self.debugger is not None and node.line
+                              and isinstance(node, WhileNode) and node.body
+                              and node.body[0].line != node.line)
+        if self.debugger is not None and node.line and not debug_while_header:
             # Centralisé ICI plutôt que dans run_sequence seul : exec_node
             # est le point d'entrée UNIVERSEL, appelé aussi bien pour le
             # top-level (run_sequence) que pour chaque ligne à l'intérieur
@@ -7397,7 +7402,15 @@ class UVIEvaluator:
 
         if isinstance(node, WhileNode):
             tours = 0
-            while self.evaluate(node.condition) in (True, "True", 1):
+            while True:
+                if debug_while_header and self.debugger is not None and not (
+                        self.error_flag or self.stop_requested):
+                    self.debugger.check_line(
+                        node.line, self.memoire, self._evaluate_debug_condition,
+                        self._debug_call_stack,
+                    )
+                if self.evaluate(node.condition) not in (True, "True", 1):
+                    break
                 if self.error_flag or self.stop_requested:
                     break
                 tours += 1
