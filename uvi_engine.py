@@ -7367,7 +7367,9 @@ class UVIEvaluator:
                 val = self.exec_node(node.call_node)
             else:
                 val = self.evaluate(node.expr)
-            if not self.error_flag:
+            # @STOP inside a captured CALL terminates execution before
+            # the VM reaches STORE; do not commit a partial return here.
+            if not self.error_flag and not (node.is_call and self.stop_requested):
                 self._safe_store(node.var, val)
             return ""
 
@@ -7795,7 +7797,8 @@ class UVIEvaluator:
         # comme toute autre écriture de variable du langage.
         # Comme AssignNode et la VM (RET suivi de STORE), un appel
         # en erreur ne valide pas la destination dans la portée appelante.
-        if getattr(node, "dest", None) and not self.error_flag:
+        if (getattr(node, "dest", None) and not self.error_flag
+                and not self.stop_requested):
             self._safe_store(node.dest, retour_val)
         return retour_val
 
