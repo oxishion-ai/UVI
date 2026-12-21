@@ -11,13 +11,7 @@ import tempfile
 import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
-# These three one-line legacy witnesses are outside the indented DEF + WHILE
-# integration scope. The audit rejects missing, new, or duplicated entries.
-KNOWN_XFAILS = frozenset({
-    "tests.test_def_while_parity::test_debugger_conditional_oneline_while_parity",
-    "tests.test_def_while_parity::test_call_in_while_condition_parity",
-    "tests.test_def_while_parity::test_guaranteed_pattern_legacy_parity",
-})
+KNOWN_XFAILS = frozenset()
 
 
 def audit(report: Path) -> list[str]:
