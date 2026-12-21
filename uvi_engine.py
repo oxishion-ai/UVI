@@ -4987,6 +4987,8 @@ class IfNode(ASTNode):
 class WhileNode(ASTNode):
     condition: str = ""
     body: List[Any] = field(default_factory=list)
+    # Condition indentée avec TAB.LEN composé : texte interne, marqueur, tableau.
+    tab_length: Optional[tuple[str, str, str]] = None
 
 @dataclass
 class ForNode(ASTNode):
@@ -5337,6 +5339,10 @@ class SafeEvalMissingOperand(SafeEvalError):
     """An operation rejected the empty value of a missing variable."""
 
 
+class SafeEvalNotArray(SafeEvalError):
+    """TAB.LEN in a composed condition evaluated a non-table operand."""
+
+
 class SafeEval:
     def __init__(self, *, max_string_length=DEFAULT_MAX_STRING_LENGTH):
         self.max_string_length = max_string_length
@@ -5379,15 +5385,15 @@ class SafeEval:
             ) from exc
         raise exc
 
-    def eval_expr(self, expr: str, variables: dict):
+    def eval_expr(self, expr: str, variables: dict, *, tab_length=None):
         expr_str = self._replace_bools(str(expr))
         expr_str = self._NUM_PREFIX_RE.sub(r'\2', expr_str)
         try:
             tree = ast.parse(expr_str, mode='eval')
-            return self._eval(tree.body, variables)
+            return self._eval(tree.body, variables, tab_length)
         except ZeroDivisionError as exc:
             raise SafeEvalZeroDivision(_DIVISION_BY_ZERO_MESSAGE) from exc
-        except SafeEvalMissingOperand:
+        except (SafeEvalMissingOperand, SafeEvalNotArray):
             raise
         except Exception as e:
             # Avant : `return expr` -- avalait toute erreur d'évaluation en
@@ -5402,16 +5408,22 @@ class SafeEval:
         if self.step is not None:
             self.step()
 
-    def _eval(self, node, variables):
+    def _eval(self, node, variables, tab_length=None):
         if isinstance(node, ast.Constant):
             self._step()
             return self.clamp_string(node.value)
         if isinstance(node, ast.Name):
             self._step()
+            if tab_length is not None and node.id == tab_length[0]:
+                table = variables.get(tab_length[1], "")
+                self._step()  # LOAD suivi de LEN, seulement si l'opérande est évalué.
+                if not isinstance(table, list):
+                    raise SafeEvalNotArray(f"'{tab_length[1]}' n'est pas un tableau.")
+                return len(table)
             return self.clamp_string(variables.get(node.id, ""))
         if isinstance(node, ast.BinOp):
-            left = self._eval(node.left, variables)
-            right = self._eval(node.right, variables)
+            left = self._eval(node.left, variables, tab_length)
+            right = self._eval(node.right, variables, tab_length)
             op = SAFE_OPERATORS.get(type(node.op))
             if op:
                 try:
@@ -5438,9 +5450,9 @@ class SafeEval:
                     self._raise_operand_error(exc, variables, node.left, node.right)
         if isinstance(node, ast.Compare):
             left_node = node.left
-            left = self._eval(left_node, variables)
+            left = self._eval(left_node, variables, tab_length)
             for cmp_op, comparator in zip(node.ops, node.comparators):
-                right = self._eval(comparator, variables)
+                right = self._eval(comparator, variables, tab_length)
                 op = SAFE_COMPARATORS.get(type(cmp_op))
                 self._step()
                 try:
@@ -5454,7 +5466,7 @@ class SafeEval:
             if isinstance(node.op, ast.And):
                 result = True
                 for val in node.values:
-                    value = self._eval(val, variables)
+                    value = self._eval(val, variables, tab_length)
                     self._step()  # The conditional jump for this operand.
                     if not value:
                         result = False
@@ -5468,14 +5480,14 @@ class SafeEval:
                 return result
             if isinstance(node.op, ast.Or):
                 for val in node.values:
-                    value = self._eval(val, variables)
+                    value = self._eval(val, variables, tab_length)
                     self._step()
                     if value:
                         return True
                 return False
         if isinstance(node, ast.UnaryOp):
             if isinstance(node.op, (ast.Not, ast.USub)):
-                value = self._eval(node.operand, variables)
+                value = self._eval(node.operand, variables, tab_length)
                 self._step()
                 try:
                     return not value if isinstance(node.op, ast.Not) else -value
@@ -6441,7 +6453,25 @@ class UVIParser:
         if head.type == "FOR":
             return ForNode(line=line, count_expr=text, body=body)
         if head.type == "WHILE":
-            return WhileNode(line=line, condition=text, body=body)
+            # Un seul TAB.LEN composé est déjà accepté par le compilateur.
+            # Utiliser les vrais tokens : une chaîne contenant TAB.LEN ne compte pas.
+            operands = tokens[1:-1]
+            positions = [i for i, t in enumerate(operands)
+                         if t.type == "TAB_CMD" and t.value == "TAB.LEN"]
+            tab_length = None
+            if len(positions) == 1 and len(operands) > 2:
+                i = positions[0]
+                if (i + 1 < len(operands) and operands[i + 1].type == "EXPR"
+                        and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", operands[i + 1].value)):
+                    marker = "__uvi_while_table_length"
+                    while marker in text:
+                        marker += "_"
+                    expression = " ".join(part for part in (
+                        self._reconstruct_expr(operands[:i]), marker,
+                        self._reconstruct_expr(operands[i + 2:]),
+                    ) if part)
+                    tab_length = (expression, marker, operands[i + 1].value)
+            return WhileNode(line=line, condition=text, body=body, tab_length=tab_length)
         if head.type == "ROUTINE":
             return RoutineDefNode(line=line, name=head.value[1:], body=body)
         return DefNode(line=line, name=name, params=params, body=body)
@@ -7647,7 +7677,27 @@ class UVIEvaluator:
                     self._budget_take(1, node.line)  # Fallback WHILE test.
                 else:
                     self._budget_take(1, node.line)  # while_start LABEL.
-                condition = self.evaluate(node.condition)
+                if node.tab_length is None:
+                    condition = self.evaluate(node.condition)
+                else:
+                    expression, marker, table = node.tab_length
+                    try:
+                        condition = self.evaluator.eval_expr(
+                            expression, self.memoire, tab_length=(marker, table),
+                        )
+                    except SafeEvalNotArray as exc:
+                        self._emit_error("NOT_A_ARRAY", str(exc), node.line)
+                        break
+                    except SafeEvalZeroDivision as exc:
+                        self._emit_error(_DIVISION_BY_ZERO_KIND, str(exc), node.line)
+                        break
+                    except SafeEvalMissingOperand as exc:
+                        self._emit_error("INVALID_OPERATION", str(exc), node.line)
+                        break
+                    except SafeEvalError as exc:
+                        message = str(exc).replace(marker, f"TAB.LEN {table}")
+                        self._emit_error("EXPR_EVAL_FAILED", message, node.line)
+                        break
                 if self.error_flag or self.stop_requested:
                     break
                 if costs is not None:
