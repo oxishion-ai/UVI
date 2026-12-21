@@ -30,6 +30,7 @@ LAYOUT_MESSAGES = {
 
 EXPRESSION_MESSAGES = {
     "EXPR_EXPECTED": "Une expression est attendue à cet endroit.",
+    "EXPR_WHILE_CALL_UNSUPPORTED": "Une condition %% ne peut pas appeler de fonction ; évalue CALL séparément et teste sa valeur de retour.",
     "EXPR_UNEXPECTED_TOKEN": "Opérateur attendu ou fin d’expression inattendue.",
     "EXPR_INVALID": "Cette expression est mal formée.",
     "EXPR_UNCLOSED_PAREN": "Parenthèse ouvrante non refermée.",
