@@ -78,3 +78,24 @@ def test_explicit_preservation_after_multiword_string():
 def test_multiword_string_without_preservation_is_not_protected():
     contract = extract_scaffold('`mode` vaut "en pause". Affiche `mode`.')
     assert contract["protected"] == []
+
+
+def test_preservation_fallback_does_not_spill_into_next_state():
+    prompt = (
+        "État fourni : `palier` vaut 9 ; la valeur doit rester inchangée. "
+        "État fourni : `tempo` vaut 2. Affiche `tempo`."
+    )
+    assert extract_scaffold(prompt)["protected"] == ["palier"]
+
+
+def test_preservation_fallback_is_read_for_later_state_at_end_of_prompt():
+    prompt = (
+        "État fourni : `tempo` vaut 2. "
+        "État fourni : `palier` vaut 9 ; la valeur doit rester inchangée"
+    )
+    assert extract_scaffold(prompt)["protected"] == ["palier"]
+
+
+def test_preservation_fallback_ignores_words_in_state_value():
+    prompt = 'État fourni : `note` vaut "inchangé". Affiche `note`.'
+    assert extract_scaffold(prompt)["protected"] == []
