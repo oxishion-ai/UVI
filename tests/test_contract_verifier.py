@@ -444,3 +444,34 @@ def test_different_decimal_is_rejected_even_with_the_expected_output():
     verdict = verify_contract(prompt, code, ["1.25"])
     assert verdict["first_gap"] == "state_init_mismatch"
     assert "run" not in verdict["checks"]
+
+
+def test_wrong_call_arity_is_a_static_gap_even_on_unexecuted_path():
+    code = (HEADER + "DEF CalibrerJauge(n) ->\n"
+            "    _retour = n + 1\n"
+            "~ 0 == 1 ->\n"
+            "    CALL CalibrerJauge() -> r\n"
+            "! 3\n")
+    verdict = verify_contract(PROMPT_DEF, code, ["3"])
+    assert verdict["first_gap"] == "def_call_incoherent"
+    assert verdict["checks"]["def_call_coherent"] is False
+    assert "run" not in verdict["checks"]
+
+
+def test_wrong_assignment_call_arity_is_a_static_gap():
+    code = (HEADER + "DEF CalibrerJauge(n) ->\n"
+            "    _retour = n + 1\n"
+            "r = CALL CalibrerJauge(2, 8)\n! r\n")
+    verdict = verify_contract(PROMPT_DEF, code, ["3"])
+    assert verdict["first_gap"] == "def_call_incoherent"
+    assert verdict["checks"]["def_call_coherent"] is False
+    assert "run" not in verdict["checks"]
+
+
+def test_assignment_call_preserves_valid_argument_count():
+    code = (HEADER + "DEF CalibrerJauge(n) ->\n"
+            "    _retour = n + 1\n"
+            "r = CALL CalibrerJauge(1 + 1)\n! r\n")
+    verdict = verify_contract(PROMPT_DEF, code, ["3"])
+    assert verdict["checks"]["def_call_coherent"] is True
+    assert verdict["status"] == "verified"
