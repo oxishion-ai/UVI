@@ -1,5 +1,5 @@
-"""PROPOSITION NON EXECUTEE. Exige deux validations et un checkout figé.
-À installer sous shion_data/ sur une branche isolée issue de 21903db.
+"""Candidat de lancement indépendant, sans autorisation précréée.
+Exige le GO final explicite pour cinq empreintes et un seul run.
 Aucun modèle ne démarre à l'import. Aucun corpus historique n'est chargé.
 """
 from __future__ import annotations
@@ -114,22 +114,64 @@ def validate_observation_lot(lot):
     return lot
 
 
-def load_and_validate(lot_path, approval_path, server_path, model_path):
-    """No model/server/worker activation before approval and identity checks."""
-    raw = Path(lot_path).read_bytes()
-    demand(len(raw) < 32768, "lot_too_large")
-    lot = json.loads(raw)
-    approval = json.loads(Path(approval_path).read_bytes())
-    demand(set(approval) == {"runner_sha256", "lot_sha256", "checkout_sha",
-                             "server_sha256", "model_sha256", "runner_go",
-                             "lot_go", "real_generation_go"}, "approval_schema")
+APPROVAL_PURPOSE = "def_while_observation_real_v1"
+REAL_RUN_ID = re.compile(r"obs-real-[a-z0-9][a-z0-9-]{0,46}\Z")
+CHECKOUT_SHA = re.compile(r"[a-f0-9]{40}\Z")
+APPROVAL_KEYS = {"purpose", "run_id", "max_requests", "retries",
+                 "runner_sha256", "lot_sha256", "checkout_sha", "server_sha256",
+                 "model_sha256", "runner_go", "lot_go", "real_generation_go"}
+
+
+def validate_signed_approval(approval, run_id):
+    """Validate a local record of the owner's explicit final five-pin GO.
+
+    No approval file is generated here. The orchestrator may create one only
+    after the owner has signed the exact five identities and single run ID.
+    This is an authorization record, not a cryptographic user signature.
+    """
+    demand(isinstance(approval, dict) and set(approval) == APPROVAL_KEYS,
+           "final_approval_schema")
+    demand(approval["purpose"] == APPROVAL_PURPOSE, "final_approval_purpose")
+    demand(isinstance(run_id, str) and REAL_RUN_ID.fullmatch(run_id)
+           and approval["run_id"] == run_id, "final_run_id")
     demand(all(approval[k] is True for k in
-               ("runner_go", "lot_go", "real_generation_go")), "double_go_missing")
+               ("runner_go", "lot_go", "real_generation_go")), "final_go_missing")
+    demand(type(approval["max_requests"]) is int and
+           approval["max_requests"] == SETTINGS["max_requests"] == 8 and
+           type(approval["retries"]) is int and approval["retries"] == SETTINGS["retries"] == 0,
+           "final_request_limits")
+    demand(all(isinstance(approval[k], str) and SHA.fullmatch(approval[k])
+               for k in ("runner_sha256", "lot_sha256", "server_sha256", "model_sha256")),
+           "final_sha256_format")
+    demand(isinstance(approval["checkout_sha"], str) and
+           CHECKOUT_SHA.fullmatch(approval["checkout_sha"]), "final_checkout_format")
+    demand(approval["model_sha256"] == MODEL_SHA, "wrong_external_7b")
+    return approval
+
+
+def read_signed_approval(path, run_id):
+    demand(isinstance(path, (str, Path)) and bool(path), "final_approval_required")
+    def unique_keys(pairs):
+        result = {}
+        for key, value in pairs:
+            demand(key not in result, "final_approval_duplicate_key")
+            result[key] = value
+        return result
+    try:
+        with Path(path).open("rb") as stream:
+            raw = stream.read(4097)
+        demand(len(raw) <= 4096, "final_approval_size")
+        approval = json.loads(raw, object_pairs_hook=unique_keys)
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        raise ValueError("final_approval_unreadable") from None
+    return validate_signed_approval(approval, run_id)
+
+
+def verify_signed_checkout(approval):
     demand(approval["runner_sha256"] == digest_file(__file__), "runner_identity")
-    demand(approval["lot_sha256"] == digest_bytes(raw), "lot_identity")
     checkout = git("rev-parse", "HEAD")
-    demand(approval["checkout_sha"] == checkout and re.fullmatch(r"[a-f0-9]{40}", checkout)
-           is not None, "checkout_identity")
+    demand(approval["checkout_sha"] == checkout and CHECKOUT_SHA.fullmatch(checkout),
+           "checkout_identity")
     demand(not git("status", "--porcelain", "--untracked-files=no"), "dirty_checkout")
     root = Path(git("rev-parse", "--show-toplevel")).resolve()
     demand(Path.cwd().resolve() == root and Path(__file__).resolve() ==
@@ -137,15 +179,44 @@ def load_and_validate(lot_path, approval_path, server_path, model_path):
     subprocess.run(["git", "ls-files", "--error-unmatch",
                     "shion_data/def_while_diagnostic_runner.py"], check=True,
                    stdout=subprocess.DEVNULL, timeout=10)
-    for parent in (BASE, TRANSPORT):
+    for parent in (BASE, TRANSPORT, "39eba7e3e360a94ec1781850ca97540a75d6f027"):
         subprocess.run(["git", "merge-base", "--is-ancestor", parent, checkout],
                        check=True, timeout=10)
-    demand(approval["model_sha256"] == MODEL_SHA and
-           digest_file(model_path) == MODEL_SHA, "wrong_external_7b")
-    demand(SHA.fullmatch(approval["server_sha256"]) is not None and
-           digest_file(server_path) == approval["server_sha256"], "server_identity")
-    validate_observation_lot(lot)
-    return lot, approval, checkout
+    return checkout
+
+
+def load_and_validate(lot_path, approval, server_path, model_path, run_id):
+    """All five signed identities checked before local server startup."""
+    validate_signed_approval(approval, run_id)
+    checkout = verify_signed_checkout(approval)
+    with Path(lot_path).open("rb") as stream:
+        raw = stream.read(32768)
+    demand(len(raw) < 32768, "lot_too_large")
+    demand(approval["lot_sha256"] == digest_bytes(raw), "lot_identity")
+    lot = validate_observation_lot(json.loads(raw))
+    server = Path(server_path).resolve(strict=True)
+    model = Path(model_path).resolve(strict=True)
+    demand(digest_file(server) == approval["server_sha256"], "server_identity")
+    demand(digest_file(model) == approval["model_sha256"] == MODEL_SHA, "wrong_external_7b")
+    return lot, checkout, server, model
+
+
+def claim_once(approval_path, run_id, approval):
+    """Consume this run locally, before creating any server or sending requests.
+
+    The same run ID cannot be repeated in this approval directory even if the
+    approval filename is changed. Cross-environment loss is covered by the
+    orchestrator's private durable snapshot ledger and no-relaunch policy.
+    """
+    from shion_data.while_backup_mailbox import atomic_create
+    validate_signed_approval(approval, run_id)
+    parent = Path(approval_path).resolve(strict=True).parent
+    receipt = parent / (run_id + ".consumed")
+    payload = (digest_json(approval) + "\n").encode("ascii")
+    try:
+        atomic_create(receipt, payload)
+    except FileExistsError:
+        raise ValueError("final_approval_already_consumed") from None
 
 
 def make_prompt(case, arm):
@@ -382,14 +453,16 @@ def local_server(server, model):
                 child.kill(); child.wait()
 
 
-PREPARATION_ONLY = True
-
-
 def run(args):
-    demand(not PREPARATION_ONLY, "observability_preparation_only")
+    # First action: reject absent, malformed, retired or unsigned approval.
+    # No lot/asset access, mailbox, server or worker before this gate.
+    approval_path = getattr(args, "approval", None)
+    run_id = getattr(args, "run_id", None)
+    approval = read_signed_approval(approval_path, run_id)
+    lot, checkout, server, model = load_and_validate(
+        args.lot, approval, args.server, args.model, run_id)
     from shion_data.while_backup_mailbox import BackupMailbox
-    server, model = Path(args.server).resolve(strict=True), Path(args.model).resolve(strict=True)
-    lot, approval, checkout = load_and_validate(args.lot, args.approval, server, model)
+    claim_once(approval_path, run_id, approval)
     pins = {"manifest_sha256": approval["lot_sha256"],
             "protocol_sha256": digest_json({p:digest_file(p) for p in
                     ("shion_data/def_while_diagnostic_runner.py",

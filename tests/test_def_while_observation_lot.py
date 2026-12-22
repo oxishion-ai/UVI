@@ -36,5 +36,5 @@ def test_reject_nondiscriminating_parameter():
         row["expected"]=0
     with pytest.raises(ValueError,match="missing_discriminating_parameter_control"): validate_observation_lot(lot)
 
-def test_preparation_lock_precedes_args_access():
-    with pytest.raises(ValueError,match="observability_preparation_only"): run(None)
+def test_signature_lock_precedes_args_access():
+    with pytest.raises(ValueError,match="final_approval_required"): run(None)

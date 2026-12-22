@@ -134,9 +134,9 @@ def test_observation_survives_structure_rejection():
     assert s["parse"] is True and s["structural_scope"] is False
     assert s["observation"]["parse"]["code"]=="PARSE_OK"
 
-def test_preparation_does_not_open_files_or_start_model():
+def test_missing_final_approval_does_not_open_lot_or_start_model():
     with patch.object(runner,"local_server",side_effect=AssertionError("model forbidden")) as srv, patch.object(runner,"load_and_validate",side_effect=AssertionError("lot forbidden")) as lot:
-        with pytest.raises(ValueError,match="observability_preparation_only"):
+        with pytest.raises(ValueError,match="final_approval_required"):
             runner.run(SimpleNamespace())
         srv.assert_not_called();lot.assert_not_called()
 
