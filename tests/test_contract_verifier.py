@@ -541,3 +541,34 @@ def test_direct_assignment_call_in_straight_line_remains_verifiable():
     verdict = verify_contract(PROMPT_DEF, code, ["3"])
     assert verdict["status"] == "verified"
     assert verdict["checks"]["call_effective_use:CalibrerJauge"] is True
+
+
+def test_homonymous_definitions_do_not_certify_an_imposed_signature():
+    code = (HEADER + "DEF CalibrerJauge(n) ->\n    _retour = n + 1\n"
+            "DEF CalibrerJauge(autre) ->\n    _retour = 3\n"
+            "CALL CalibrerJauge(2) -> r\n! r\n")
+    verdict = verify_contract(PROMPT_DEF, code, ["3"])
+    assert verdict["status"] == "unverifiable"
+    assert verdict["checks"]["signature:CalibrerJauge"] == "unverifiable"
+    assert verdict["checks"]["call_effective_use:CalibrerJauge"] == "unverifiable"
+    assert verdict["checks"]["trace"] is True
+
+
+def test_homonymous_definitions_with_no_matching_signature_are_still_a_gap():
+    code = (HEADER + "DEF CalibrerJauge(a) ->\n    _retour = a + 1\n"
+            "DEF CalibrerJauge(b) ->\n    _retour = b + 1\n"
+            "CALL CalibrerJauge(2) -> r\n! r\n")
+    verdict = verify_contract(PROMPT_DEF, code, ["3"])
+    assert verdict["first_gap"] == "signature_mismatch"
+    assert verdict["checks"]["signature:CalibrerJauge"] is False
+    assert "run" not in verdict["checks"]
+
+
+def test_while_in_only_one_homonym_does_not_certify_scope():
+    code = (HEADER + "DEF Cumuler(n) ->\n    i = 0\n"
+            "    %% i < n ->\n        i = i + 1\n    _retour = i\n"
+            "DEF Cumuler(n) ->\n    _retour = n\n"
+            "CALL Cumuler(2) -> r\n! r\n")
+    verdict = verify_contract(SCOPED_WHILE, code, ["2"])
+    assert verdict["status"] == "unverifiable"
+    assert verdict["checks"]["construct_scope:while:Cumuler"] == "unverifiable"

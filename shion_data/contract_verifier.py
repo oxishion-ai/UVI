@@ -73,7 +73,8 @@ def _ast_facts(code):
     import uvi_engine as engine
     nodes = engine.UVIParser(engine.UVILexer()).parse_program(
         code.splitlines())
-    facts = {"defs": {}, "definition_arities": {}, "calls": [],
+    facts = {"defs": {}, "definitions": {}, "definition_arities": {},
+             "calls": [],
              "call_shapes": {}, "writes": Counter(),
              "write_sites": {}, "unknown": False,
              "constructs": [], "untracked": []}
@@ -109,6 +110,7 @@ def _ast_facts(code):
             elif isinstance(node, engine.DefNode):
                 params = list(node.params or [])
                 facts["defs"].setdefault(node.name, params)
+                facts["definitions"].setdefault(node.name, []).append(params)
                 facts["definition_arities"].setdefault(
                     node.name, set()).add(len(params))
                 visit(node.body, False, True, node.name)
@@ -295,15 +297,22 @@ def verify_contract(prompt, code, expected_output=None):
                                 ", ".join(facts["defs"]) or "aucune",
                                 ", ".join(sorted(reachable_defs)) or "aucune"),
                 checks)
-        params = facts["defs"][name]
-        sig_ok = params == list(imposed["params"])
-        checks["signature:%s" % name] = bool(sig_ok)
-        if not sig_ok:
+        declarations = facts["definitions"][name]
+        sig_key = "signature:%s" % name
+        if list(imposed["params"]) not in declarations:
+            checks[sig_key] = False
             return _verdict(
                 "signature_mismatch",
-                "Signature de %s : paramètres %s alors que la "
-                "consigne impose %s."
-                % (name, params, list(imposed["params"])), checks)
+                "Signature de %s : paramètres déclarés %s, alors "
+                "que la consigne impose %s."
+                % (name, declarations, list(imposed["params"])), checks)
+        if len(declarations) > 1:
+            checks[sig_key] = "unverifiable"
+            unverifiable.append(
+                "plusieurs DEF nommées %s : signature de la "
+                "déclaration appelée non vérifiable" % name)
+        else:
+            checks[sig_key] = True
     # 4. Constructions exigées : présence AST étiquetée comme
     # telle, jamais confondue avec l'emploi effectif
     # (Ylan 6426043899, 6426072555). Une bonne sortie sans la
@@ -316,7 +325,14 @@ def verify_contract(prompt, code, expected_output=None):
         present = target in reachable_defs and any(
             kind == "while" and owner == target
             for kind, owner, _detail in facts["constructs"])
-        checks["construct_scope:while:%s" % target] = present
+        key = "construct_scope:while:%s" % target
+        if present and len(facts["definitions"][target]) > 1:
+            checks[key] = "unverifiable"
+            unverifiable.append(
+                "plusieurs DEF nommées %s : attribution de la "
+                "boucle WHILE non vérifiable" % target)
+        else:
+            checks[key] = present
         if not present:
             return _verdict(
                 "construct_missing",
@@ -477,13 +493,14 @@ def verify_contract(prompt, code, expected_output=None):
     for imposed in contract["defs"]:
         name = imposed["name"]
         key = "call_effective_use:%s" % name
-        if name == facts["first_straight_call"]:
+        if (name == facts["first_straight_call"]
+                and len(facts["definitions"][name]) == 1):
             checks[key] = True
         else:
             checks[key] = "unverifiable"
             unverifiable.append(
                 "emploi effectif de CALL %s non vérifiable : "
-                "appel possible hors préfixe linéaire prouvé" % name)
+                "préfixe linéaire non prouvé ou déclaration ambiguë" % name)
     # 8. Trace : sans attendue, non vérifiable — jamais
     # « Contrat respecté » sur une trace quelconque.
     if expected_output is None:
