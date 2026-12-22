@@ -511,3 +511,33 @@ def test_required_while_inside_target_has_presence_not_execution_proof():
     assert verdict["status"] == "unverifiable"
     assert verdict["checks"]["construct_scope:while:Cumuler"] is True
     assert verdict["checks"]["construct_effective_use:boucle WHILE (%%)"] == "unverifiable"
+
+
+def test_correct_arity_call_in_unexecuted_branch_cannot_certify_contract():
+    code = (HEADER + "DEF CalibrerJauge(n) ->\n"
+            "    _retour = n + 1\n"
+            "~ 0 == 1 ->\n    CALL CalibrerJauge(2) -> r\n"
+            "! 3\n")
+    verdict = verify_contract(PROMPT_DEF, code, ["3"])
+    assert verdict["status"] == "unverifiable"
+    assert verdict["checks"]["call_effective_use:CalibrerJauge"] == "unverifiable"
+    assert verdict["checks"]["trace"] is True
+
+
+def test_call_after_stop_cannot_certify_contract():
+    code = (HEADER + "DEF CalibrerJauge(n) ->\n"
+            "    _retour = n + 1\n"
+            "! 3\n@STOP\nCALL CalibrerJauge(2) -> r\n")
+    verdict = verify_contract(PROMPT_DEF, code, ["3"])
+    assert verdict["status"] == "unverifiable"
+    assert verdict["checks"]["call_effective_use:CalibrerJauge"] == "unverifiable"
+    assert verdict["checks"]["trace"] is True
+
+
+def test_direct_assignment_call_in_straight_line_remains_verifiable():
+    code = (HEADER + "DEF CalibrerJauge(n) ->\n"
+            "    _retour = n + 1\n"
+            "r = CALL CalibrerJauge(2)\n! r\n")
+    verdict = verify_contract(PROMPT_DEF, code, ["3"])
+    assert verdict["status"] == "verified"
+    assert verdict["checks"]["call_effective_use:CalibrerJauge"] is True
