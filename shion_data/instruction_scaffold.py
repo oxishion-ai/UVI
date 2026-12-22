@@ -55,7 +55,9 @@ def extract_scaffold(prompt):
     # Le repli par phrase ne vaut que pour son propre état nommé.
     # Les mots et la ponctuation d'une valeur citée ne sont pas une consigne.
     text = re.sub(r'"[^"\r\n]*"', " ", prompt)
-    for sentence in re.split(r"[.?!\r\n]", text):
+    # Un point entre deux chiffres ASCII appartient au littéral
+    # décimal UVI ; un point final reste un séparateur de phrase.
+    for sentence in re.split(r"[?!\r\n]|(?<![0-9])\.|\.(?![0-9])", text):
         mentions = list(re.finditer(
             r"État fourni : `(%s)`" % _IDENT, sentence))
         if len(mentions) != 1:
