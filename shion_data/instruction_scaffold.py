@@ -10,6 +10,9 @@ from __future__ import annotations
 import re
 
 _IDENT = r"[A-Za-z_][A-Za-z0-9_]*"
+_INTEGER = r"-?[0-9]+"
+_DECIMAL = _INTEGER + r"\.[0-9]+"
+_SCALAR_NUMBER = r"(" + _INTEGER + r"(?:\.[0-9]+)?)(?![\w\"]|[.,][0-9])"
 
 
 def extract_scaffold(prompt):
@@ -30,16 +33,17 @@ def extract_scaffold(prompt):
     state = []
     patterns = [
         r'`(%s)`\s+(?:vaut|=)\s+("[^"]*")' % _IDENT,
-        r'`(%s)`\s+vaut\s+(-?\d+)(?![\w"])' % _IDENT,
-        r"`(%s)`\s+commence à\s+(-?\d+)" % _IDENT,
-        r'`(%s)`\s*=\s*(-?\d+)(?![\w"])' % _IDENT,
+        r"`(%s)`\s+vaut\s+%s" % (_IDENT, _SCALAR_NUMBER),
+        r"`(%s)`\s+commence à\s+%s" % (_IDENT, _SCALAR_NUMBER),
+        r"`(%s)`\s*=\s*%s" % (_IDENT, _SCALAR_NUMBER),
         r"sur\s+`(%s)`\s+de\s+(-?\d+)\s+à\s+-?\d+" % _IDENT,
     ]
     for pat in patterns:
         for name, value in re.findall(pat, prompt):
             if name not in [s["name"] for s in state]:
-                kind = "chaîne" if value.startswith('"') \
-                    else "entier"
+                kind = ("chaîne" if value.startswith('"')
+                        else "réel" if re.fullmatch(_DECIMAL, value)
+                        else "entier")
                 state.append({"name": name, "value": value,
                               "type": kind})
     protected = []

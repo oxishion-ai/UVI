@@ -420,3 +420,27 @@ def test_preservation_fallback_only_freezes_the_named_state():
     assert verdict["status"] == "verified"
     assert verdict["checks"]["protected:palier"] is True
     assert "protected:tempo" not in verdict["checks"]
+
+
+def test_matching_plain_decimal_state_is_verified_without_rounding():
+    prompt = '`niveau` vaut -1.250. Affiche `niveau`.'
+    code = HEADER + "niveau = -1.25\n! niveau\n"
+    verdict = verify_contract(prompt, code, ["-1.25"])
+    assert verdict["status"] == "verified"
+    assert verdict["checks"]["state_init:niveau"] is True
+
+
+def test_fractional_state_cannot_be_truncated_to_integer():
+    prompt = '`niveau` vaut -1.25. Affiche `niveau`.'
+    code = HEADER + "niveau = -1\n! niveau\n"
+    verdict = verify_contract(prompt, code, ["-1"])
+    assert verdict["first_gap"] == "typed_state_mismatch"
+    assert "run" not in verdict["checks"]
+
+
+def test_different_decimal_is_rejected_even_with_the_expected_output():
+    prompt = '`niveau` vaut 1.25. Affiche 1.25.'
+    code = HEADER + "niveau = 1.26\n! 1.25\n"
+    verdict = verify_contract(prompt, code, ["1.25"])
+    assert verdict["first_gap"] == "state_init_mismatch"
+    assert "run" not in verdict["checks"]

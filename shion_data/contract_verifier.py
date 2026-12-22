@@ -46,8 +46,9 @@ from __future__ import annotations
 
 import re
 from collections import Counter
+from decimal import Decimal
 
-from shion_data.instruction_scaffold import extract_scaffold
+from shion_data.instruction_scaffold import _DECIMAL, extract_scaffold
 
 CATEGORIES = (
     "ok", "unverifiable", "parse_error", "def_call_incoherent",
@@ -179,18 +180,22 @@ def _literal_kind(expr):
     """Type d'un littéral d'affectation initiale, sinon None."""
     if re.fullmatch(r'"[^"]*"', expr or ""):
         return "chaîne"
+    if re.fullmatch(_DECIMAL, expr or ""):
+        return "réel"
     if re.fullmatch(r"-?\d+", expr or ""):
         return "entier"
     return None
 
 
 def _literal_value(expr):
-    """Valeur d'un littéral entier/chaîne, sinon None."""
+    """Valeur littérale de chaîne, entier ou décimal simple."""
     kind = _literal_kind(expr)
     if kind == "entier":
         return str(int(expr))
     if kind == "chaîne":
         return expr[1:-1]
+    if kind == "réel":
+        return Decimal(expr)
     return None
 
 
@@ -404,7 +409,7 @@ def verify_contract(prompt, code, expected_output=None):
         # Le contrat conserve les guillemets pour le texte d'aide ;
         # le verdict compare le contenu après le contrôle de type.
         wanted = str(state["value"])
-        if kind == "chaîne":
+        if kind in ("chaîne", "réel"):
             wanted = _literal_value(wanted)
         if _literal_value(expr) != wanted:
             checks[key] = False
