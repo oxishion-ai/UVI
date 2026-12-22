@@ -34,7 +34,8 @@ Ordre des étapes (premier écart rapporté), statique d'abord :
    suivi rend le contrôle non vérifiable, jamais un succès ;
 6. initialisations explicites : présence au niveau supérieur
    (portée), type et valeur exacts (``"42"`` != ``42``) ;
-7. exécution VM — seulement si le statique passe ;
+7. exécution VM — seulement si le statique passe ; un CALL imposé
+   hors premier appel direct du préfixe linéaire reste non vérifiable ;
 8. trace (muette / longueur / ordre / valeur), si attendue.
 
 Le verdict ne certifie que les obligations couvertes, listées
@@ -158,6 +159,22 @@ def _ast_facts(code):
                     visit(sub, False, repeatable, in_def)
 
     visit(nodes, True, False)
+    # Seul le premier appel direct d'un préfixe linéaire connu
+    # est prouvé par un run réussi, sans instrumenter les moteurs.
+    # Une bifurcation, un STOP, un effet inconnu ou un appel
+    # précédent peut empêcher d'atteindre les appels suivants.
+    facts["first_straight_call"] = None
+    for node in nodes:
+        if isinstance(node, engine.CallNode):
+            facts["first_straight_call"] = node.name
+            break
+        if isinstance(node, engine.AssignNode) and node.is_call:
+            if isinstance(node.call_node, engine.CallNode):
+                facts["first_straight_call"] = node.call_node.name
+            break
+        if not isinstance(node, (engine.SignatureNode, engine.DefNode,
+                                 engine.AssignNode, engine.PrintNode)):
+            break
     # Portée statique des appels depuis le code hors DEF. Une branche
     # conditionnelle est possible, pas réputée exécutée. Une DEF isolée
     # n'entre pas dans le graphe par sa seule récursion.
@@ -457,6 +474,16 @@ def verify_contract(prompt, code, expected_output=None):
             "execution_error",
             "Échec d'exécution : %s" % probe.get("error", ""),
             checks)
+    for imposed in contract["defs"]:
+        name = imposed["name"]
+        key = "call_effective_use:%s" % name
+        if name == facts["first_straight_call"]:
+            checks[key] = True
+        else:
+            checks[key] = "unverifiable"
+            unverifiable.append(
+                "emploi effectif de CALL %s non vérifiable : "
+                "appel possible hors préfixe linéaire prouvé" % name)
     # 8. Trace : sans attendue, non vérifiable — jamais
     # « Contrat respecté » sur une trace quelconque.
     if expected_output is None:
