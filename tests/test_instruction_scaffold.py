@@ -99,3 +99,17 @@ def test_preservation_fallback_is_read_for_later_state_at_end_of_prompt():
 def test_preservation_fallback_ignores_words_in_state_value():
     prompt = 'État fourni : `note` vaut "inchangé". Affiche `note`.'
     assert extract_scaffold(prompt)["protected"] == []
+
+
+def test_scalar_decimal_literal_is_not_truncated():
+    for clause in ('`niveau` vaut -1.25.', '`niveau` = -1.25.',
+                   '`niveau` commence à -1.25.'):
+        assert extract_scaffold(clause)["state"] == [
+            {"name": "niveau", "value": "-1.25", "type": "réel"}
+        ]
+
+
+def test_sentence_period_does_not_change_integer_type():
+    assert extract_scaffold('`niveau` vaut -1. Affiche-le.')["state"] == [
+        {"name": "niveau", "value": "-1", "type": "entier"}
+    ]
