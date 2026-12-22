@@ -106,6 +106,7 @@ def load_and_validate(lot_path, approval_path, server_path, model_path):
                and case["id"] not in ids and case["function"] not in names,
                "duplicate_or_invalid_id")
         ids.add(case["id"]); names.add(case["function"])
+        demand(isinstance(case["family"], str) and IDENT.fullmatch(case["family"]), "family_label")
         params = case["params"]
         demand(isinstance(params, list) and 1 <= len(params) <= 3
                and len(params) == len(set(params))
@@ -261,27 +262,23 @@ def trace_check(code, expected):
 
 
 def score_worker(case, text):
-    from shion_data.contract_runtime import parse_ok
-    if len(text.encode()) > 8192 or not text.startswith("@UVI\n") or "```" in text:
+    from shion_data.def_while_observability import observe
+    observation = observe(text)
+    if observation["format_code"] != "FORMAT_OK":
         return {"format": False, "parse": None, "vm_faithful_dev": False,
-                "first_gap": "raw_format"}
-    code = text
-    try:
-        ok, _ = parse_ok(code)
-        if not ok:
-            return {"format": True, "parse": False, "vm_faithful_dev": False,
-                    "first_gap": "parse"}
-    except Exception:
+                "first_gap": "raw_format", "observation": observation}
+    if observation["parse"]["code"] != "PARSE_OK":
         return {"format": True, "parse": False, "vm_faithful_dev": False,
-                "first_gap": "parse_exception"}
+                "first_gap": "parse", "observation": observation}
+    code = text
     try:
         prefix, gap = candidate_structure(code, case)
     except Exception:
         return {"format": True, "parse": True, "structural_scope": None,
-                "vm_faithful_dev": None, "first_gap": "scorer_structure_exception"}
+                "vm_faithful_dev": None, "first_gap": "scorer_structure_exception", "observation": observation}
     if prefix is None:
         return {"format": True, "parse": True, "structural_scope": False,
-                "vm_faithful_dev": False, "first_gap": gap}
+                "vm_faithful_dev": False, "first_gap": gap, "observation": observation}
     visible = trace_check(code, [x["expected"] for x in case["visible"]])
     probes = []
     for row in case["probes"]:
@@ -292,7 +289,7 @@ def score_worker(case, text):
     return {"format": True, "parse": True, "structural_scope": True,
             "visible": visible, "probes": probes, "vm_faithful_dev": bool(good),
             "while_effective_use": "unverifiable",
-            "full_compliance": None,
+            "full_compliance": None, "observation": observation,
             "first_gap": next((p["first_gap"] for p in [visible]+probes
                                if not p["trace_exact"]), "ok_behavior_only")}
 
@@ -373,17 +370,23 @@ def local_server(server, model):
                 child.kill(); child.wait()
 
 
+PREPARATION_ONLY = True
+
+
 def run(args):
+    demand(not PREPARATION_ONLY, "observability_preparation_only")
     from shion_data.while_backup_mailbox import BackupMailbox
     server, model = Path(args.server).resolve(strict=True), Path(args.model).resolve(strict=True)
     lot, approval, checkout = load_and_validate(args.lot, args.approval, server, model)
     pins = {"manifest_sha256": approval["lot_sha256"],
             "protocol_sha256": digest_json({p:digest_file(p) for p in
                     ("shion_data/def_while_diagnostic_runner.py",
-                     "shion_data/while_backup_mailbox.py", "shion_data/library-supervisor.js")}),
+                     "shion_data/while_backup_mailbox.py", "shion_data/library-supervisor.js",
+                     "shion_data/def_while_observability.py")}),
             "scorer_sha256": digest_json({p:digest_file(p) for p in
                     ("uvi_engine.py", "shion_data/contract_runtime.py",
-                     "shion_data/contract_verifier.py", "shion_data/def_while_diagnostic_runner.py")}),
+                     "shion_data/contract_verifier.py", "shion_data/def_while_diagnostic_runner.py",
+                     "shion_data/def_while_observability.py")}),
             "settings_sha256": digest_json(SETTINGS)}
     schedule = [(case, arm) for i, case in enumerate(lot["cases"])
                 for arm in (ARMS if i%2==0 else ARMS[::-1])]
@@ -413,7 +416,7 @@ def run(args):
             if remaining() <= 0:
                 break
             prompt = make_prompt(case, arm)
-            identity = {"id":case["id"], "arm":arm, "prompt_sha256":digest_bytes(prompt.encode())}
+            identity = {"id":case["id"], "family":case["family"], "arm":arm, "prompt_sha256":digest_bytes(prompt.encode())}
             report("before_request", identity)
             budget = min(180.0, remaining())
             if budget <= 0:
