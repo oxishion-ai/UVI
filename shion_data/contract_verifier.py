@@ -295,6 +295,17 @@ def verify_contract(prompt, code, expected_output=None):
     # tour, branche non prise) rend l'emploi effectif non
     # vérifiable faute d'instrumentation de couverture.
     # Construction extraite mais non couverte : non vérifiable.
+    for target in contract["scoped_whiles"]:
+        present = target in reachable_defs and any(
+            kind == "while" and owner == target
+            for kind, owner, _detail in facts["constructs"])
+        checks["construct_scope:while:%s" % target] = present
+        if not present:
+            return _verdict(
+                "construct_missing",
+                "Boucle WHILE exigée dans le corps de %s : une "
+                "boucle ailleurs ne répond pas à la consigne." % target,
+                checks)
     for label in contract["constructs"]:
         if label.startswith("boucle WHILE"):
             kind = "while"
