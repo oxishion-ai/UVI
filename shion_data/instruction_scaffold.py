@@ -66,8 +66,14 @@ def extract_scaffold(prompt):
                 r"\b(?:inchang(?:é|ée|és|ées)|ne doit pas changer)\b",
                 sentence[mention.end():])):
             protected.append(name)
+    # Périmètre explicite seulement ; ne pas déduire une portée
+    # de la simple cooccurrence d'un DEF et d'un WHILE.
+    scoped_whiles = list(dict.fromkeys(re.findall(
+        r"(?:^|[.!?;\n])\s*(?:Utilise|Ajoute|Place)\s+une\s+boucle\s+"
+        r"(?:WHILE(?:\s*\(`%%`\))?|`%%`)\s+dans\s+la\s+fonction\s+"
+        rf"`({_IDENT})`", prompt, flags=re.IGNORECASE | re.ASCII)))
     constructs = []
-    if "%%" in prompt or "WHILE" in prompt:
+    if scoped_whiles or "%%" in prompt or "WHILE" in prompt:
         constructs.append("boucle WHILE (%%)")
     for n in re.findall(r"`%\s*(\d+)`", prompt):
         label = "répétition %% %s" % n
@@ -92,7 +98,8 @@ def extract_scaffold(prompt):
             labels.append(lab)
     return {"defs": defs, "state": state, "protected": protected,
             "constructs": constructs, "identifiers": backticks,
-            "numbers": numbers, "labels": labels}
+            "numbers": numbers, "labels": labels,
+            "scoped_whiles": scoped_whiles}
 
 
 def scaffold_help(prompt):

@@ -113,3 +113,9 @@ def test_sentence_period_does_not_change_integer_type():
     assert extract_scaffold('`niveau` vaut -1. Affiche-le.')["state"] == [
         {"name": "niveau", "value": "-1", "type": "entier"}
     ]
+
+
+def test_scoped_while_explicit_named_target_only():
+    explicit = "Définis `DEF Cumuler(n)`. Utilise une boucle `%%` dans la fonction `Cumuler`."
+    assert extract_scaffold(explicit)["scoped_whiles"] == ["Cumuler"]
+    assert extract_scaffold("Utilise une boucle WHILE.")["scoped_whiles"] == []

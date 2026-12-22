@@ -475,3 +475,39 @@ def test_assignment_call_preserves_valid_argument_count():
     verdict = verify_contract(PROMPT_DEF, code, ["3"])
     assert verdict["checks"]["def_call_coherent"] is True
     assert verdict["status"] == "verified"
+
+
+SCOPED_WHILE = (
+    "Définis `DEF Cumuler(n)`. Utilise une boucle WHILE dans la "
+    "fonction `Cumuler`. Appelle-la avec 2 et affiche le résultat."
+)
+
+
+def test_required_while_outside_named_function_is_not_credited():
+    code = (HEADER + "DEF Cumuler(n) ->\n    _retour = n\n"
+            "i = 0\n%% i < 1 ->\n    i = i + 1\n"
+            "CALL Cumuler(2) -> r\n! r\n")
+    verdict = verify_contract(SCOPED_WHILE, code, ["2"])
+    assert verdict["first_gap"] == "construct_missing"
+    assert verdict["checks"]["construct_scope:while:Cumuler"] is False
+    assert "run" not in verdict["checks"]
+
+
+def test_required_while_in_reached_helper_is_not_directly_inside_target():
+    code = (HEADER + "DEF Compter(n) ->\n    i = 0\n"
+            "    %% i < n ->\n        i = i + 1\n    _retour = i\n"
+            "DEF Cumuler(n) ->\n    CALL Compter(n) -> _retour\n"
+            "CALL Cumuler(2) -> r\n! r\n")
+    verdict = verify_contract(SCOPED_WHILE, code, ["2"])
+    assert verdict["first_gap"] == "construct_missing"
+    assert verdict["checks"]["construct_scope:while:Cumuler"] is False
+
+
+def test_required_while_inside_target_has_presence_not_execution_proof():
+    code = (HEADER + "DEF Cumuler(n) ->\n    i = 0\n"
+            "    %% i < n ->\n        i = i + 1\n    _retour = i\n"
+            "CALL Cumuler(2) -> r\n! r\n")
+    verdict = verify_contract(SCOPED_WHILE, code, ["2"])
+    assert verdict["status"] == "unverifiable"
+    assert verdict["checks"]["construct_scope:while:Cumuler"] is True
+    assert verdict["checks"]["construct_effective_use:boucle WHILE (%%)"] == "unverifiable"
