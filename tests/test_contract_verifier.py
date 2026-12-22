@@ -666,3 +666,21 @@ def test_unreached_internal_stop_and_later_outer_stop_keep_output_verified():
     verdict = verify_contract(PROMPT_DEF, code, ["3"])
     assert verdict["status"] == "verified"
     assert verdict["checks"]["call_result_output:CalibrerJauge"] is True
+
+
+def test_decimal_protected_state_modified_then_restored_is_rejected():
+    prompt = ("État fourni : `niveau` vaut 1.25 ; la valeur doit rester "
+              "inchangée. Affiche `niveau`.")
+    code = HEADER + "niveau = 1.25\nniveau = 2.5\nniveau = 1.25\n! niveau\n"
+    verdict = verify_contract(prompt, code, ["1.25"])
+    assert verdict["first_gap"] == "protected_state_modified"
+    assert verdict["checks"]["protected:niveau"] is False
+    assert "run" not in verdict["checks"]
+
+
+def test_decimal_protected_state_intact_remains_verified():
+    prompt = ("État fourni : `niveau` vaut 1.25 ; la valeur doit rester "
+              "inchangée. Affiche `niveau`.")
+    verdict = verify_contract(prompt, HEADER + "niveau = 1.25\n! niveau\n", ["1.25"])
+    assert verdict["status"] == "verified"
+    assert verdict["checks"]["protected:niveau"] is True

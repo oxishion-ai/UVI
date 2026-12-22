@@ -119,3 +119,20 @@ def test_scoped_while_explicit_named_target_only():
     explicit = "Définis `DEF Cumuler(n)`. Utilise une boucle `%%` dans la fonction `Cumuler`."
     assert extract_scaffold(explicit)["scoped_whiles"] == ["Cumuler"]
     assert extract_scaffold("Utilise une boucle WHILE.")["scoped_whiles"] == []
+
+
+def test_protected_decimal_sentence_is_not_split_at_decimal_point():
+    for value in ("1.25", "-5.125", "0.001"):
+        prompt = (
+            f"État fourni : `niveau` vaut {value} ; la valeur doit rester inchangée. "
+            "État fourni : `tempo` vaut 2. Affiche `tempo`."
+        )
+        assert extract_scaffold(prompt)["protected"] == ["niveau"]
+
+
+def test_period_after_decimal_still_separates_state_sentences():
+    prompt = (
+        "État fourni : `niveau` vaut 1.25. "
+        "État fourni : `tempo` vaut -2.5 ; la valeur doit rester inchangée."
+    )
+    assert extract_scaffold(prompt)["protected"] == ["tempo"]
