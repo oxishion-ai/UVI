@@ -2142,6 +2142,7 @@ class VMResult:
     trap_message: Optional[str]
     steps: int
     profile_data: Optional[dict] = None
+    returned_from_root_call: bool = False
 
 
 class InMemoryVFS:
@@ -2964,6 +2965,7 @@ class UVIVirtualMachine:
         local_call_limit = self.max_call_depth - _parent_depth
         trapped_code: Optional[str] = None
         trapped_msg: Optional[str] = None
+        returned_from_root_call = False
         # Débogueur (ajout de cette session) : -1 = valeur impossible
         # (aucune vraie ligne source ne peut être négative), garantit
         # que la toute première ligne rencontrée déclenche bien un
@@ -3213,6 +3215,10 @@ class UVIVirtualMachine:
                     continue
                 elif op == "RET":
                     ret_val = self.current_frame.locals.get("_retour", "")
+                    # Observe le RET réellement pris, jamais un HALT
+                    # interne ou un retour d'auxiliaire seulement.
+                    if len(call_stack_pcs) == 1 and not call_stack_pcs_init:
+                        returned_from_root_call = True
                     self.frame_stack.pop()
                     self.stack.append(ret_val)
                     pc = call_stack_pcs.pop()
@@ -3387,6 +3393,7 @@ class UVIVirtualMachine:
             trap_message=trapped_msg,
             steps=steps,
             profile_data=profile_data,
+            returned_from_root_call=returned_from_root_call,
         )
 
     @staticmethod

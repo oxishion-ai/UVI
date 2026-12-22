@@ -22,7 +22,7 @@ def run_tree_walker(code: str) -> Tuple[List[str], List[dict]]:
     return list(host.sortie), diagnostics
 
 
-def run_vm(code: str) -> Tuple[List[str], Optional[str]]:
+def run_vm(code: str) -> Tuple[List[str], Optional[str], bool]:
     engine = _engine()
     parser = engine.UVIParser(engine.UVILexer())
     try:
@@ -30,8 +30,9 @@ def run_vm(code: str) -> Tuple[List[str], Optional[str]]:
             (code or "").splitlines(), parser,
             engine.UVIBytecodeCompilerV2(), vfs=engine.InMemoryVFS())
     except Exception as exc:  # compilation impossible = échec
-        return [], "%s: %s" % (type(exc).__name__, exc)
-    return [str(x) for x in result.output], result.trapped
+        return [], "%s: %s" % (type(exc).__name__, exc), False
+    return ([str(x) for x in result.output], result.trapped,
+            result.returned_from_root_call)
 
 
 def parse_ok(code: str) -> Tuple[bool, str]:
@@ -59,7 +60,7 @@ def verify_code(code: str, expected_output: List[str]) -> Dict[str, object]:
     except Exception as exc:
         return {"parse": True, "run": False, "vm_agree": False,
                 "output_match": False, "error": str(exc)}
-    vm_sortie, trapped = run_vm(code)
+    vm_sortie, trapped, returned = run_vm(code)
     return {
         "parse": True,
         "run": not diagnostics,
@@ -68,6 +69,7 @@ def verify_code(code: str, expected_output: List[str]) -> Dict[str, object]:
         "actual_output": sortie,
         "vm_output": vm_sortie,
         "vm_trapped": trapped,
+        "vm_returned_from_root_call": returned,
         "diagnostics": diagnostics,
         "error": "" if not diagnostics else diagnostics[0]["message"],
     }

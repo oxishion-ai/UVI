@@ -162,7 +162,7 @@ def _ast_facts(code):
 
     visit(nodes, True, False)
     # Seul le premier appel direct d'un préfixe linéaire connu
-    # est prouvé par un run réussi, sans instrumenter les moteurs.
+    # est candidat à la preuve ; le RET de la VM doit la confirmer.
     # Une bifurcation, un STOP, un effet inconnu ou un appel
     # précédent peut empêcher d'atteindre les appels suivants.
     facts["straight_initializations"] = set()
@@ -527,13 +527,14 @@ def verify_contract(prompt, code, expected_output=None):
         name = imposed["name"]
         key = "call_effective_use:%s" % name
         if (name == facts["first_straight_call"]
-                and len(facts["definitions"][name]) == 1):
+                and len(facts["definitions"][name]) == 1
+                and probe.get("vm_returned_from_root_call") is True):
             checks[key] = True
         else:
             checks[key] = "unverifiable"
             unverifiable.append(
                 "emploi effectif de CALL %s non vérifiable : "
-                "préfixe linéaire non prouvé ou déclaration ambiguë" % name)
+                "déclaration ambiguë, préfixe linéaire ou retour non prouvé" % name)
     # Seulement la formulation explicite et non ambiguë du
     # contrat à une fonction. Les alias ne sont pas prouvés.
     prose = re.sub(r"```.*?```", " ", prompt, flags=re.S)
