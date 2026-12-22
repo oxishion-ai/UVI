@@ -64,38 +64,16 @@ def git(*args):
     return subprocess.check_output(["git", *args], text=True, timeout=10).strip()
 
 
-def load_and_validate(lot_path, approval_path, server_path, model_path):
-    """No model/server/worker activation before approval and identity checks."""
-    raw = Path(lot_path).read_bytes()
-    demand(len(raw) < 32768, "lot_too_large")
-    lot = json.loads(raw)
-    approval = json.loads(Path(approval_path).read_bytes())
-    demand(set(approval) == {"runner_sha256", "lot_sha256", "checkout_sha",
-                             "server_sha256", "model_sha256", "runner_go",
-                             "lot_go", "real_generation_go"}, "approval_schema")
-    demand(all(approval[k] is True for k in
-               ("runner_go", "lot_go", "real_generation_go")), "double_go_missing")
-    demand(approval["runner_sha256"] == digest_file(__file__), "runner_identity")
-    demand(approval["lot_sha256"] == digest_bytes(raw), "lot_identity")
-    checkout = git("rev-parse", "HEAD")
-    demand(approval["checkout_sha"] == checkout and re.fullmatch(r"[a-f0-9]{40}", checkout)
-           is not None, "checkout_identity")
-    demand(not git("status", "--porcelain", "--untracked-files=no"), "dirty_checkout")
-    root = Path(git("rev-parse", "--show-toplevel")).resolve()
-    demand(Path.cwd().resolve() == root and Path(__file__).resolve() ==
-           root / "shion_data/def_while_diagnostic_runner.py", "runner_location")
-    subprocess.run(["git", "ls-files", "--error-unmatch",
-                    "shion_data/def_while_diagnostic_runner.py"], check=True,
-                   stdout=subprocess.DEVNULL, timeout=10)
-    for parent in (BASE, TRANSPORT):
-        subprocess.run(["git", "merge-base", "--is-ancestor", parent, checkout],
-                       check=True, timeout=10)
-    demand(approval["model_sha256"] == MODEL_SHA and
-           digest_file(model_path) == MODEL_SHA, "wrong_external_7b")
-    demand(SHA.fullmatch(approval["server_sha256"]) is not None and
-           digest_file(server_path) == approval["server_sha256"], "server_identity")
+def validate_observation_lot(lot):
+    """Schema-only private preflight: no server, model, execution or approval.
+
+    Retired diagnostic lot IDs are refused; each new lot still needs its own
+    exact signed SHA-256 at the real-run gate.
+    """
     demand(set(lot) == {"schema", "lot_id", "cases"}, "lot_schema")
-    demand(lot["schema"] == 1 and lot["lot_id"] == "def-while-fresh-dec22",
+    demand(type(lot["schema"]) is int and lot["schema"] == 1
+           and isinstance(lot["lot_id"], str)
+           and re.fullmatch(r"def-while-observation-[a-z0-9][a-z0-9-]{0,40}", lot["lot_id"]) is not None,
            "lot_id")
     demand(len(lot["cases"]) == 4, "case_count")
     ids, names = set(), set()
@@ -133,6 +111,40 @@ def load_and_validate(lot_path, approval_path, server_path, model_path):
                        [j for j,(a,b) in enumerate(zip(row["args"], base_probe["args"]))
                         if a != b] == [i] for row in case["probes"]),
                    "missing_discriminating_parameter_control")
+    return lot
+
+
+def load_and_validate(lot_path, approval_path, server_path, model_path):
+    """No model/server/worker activation before approval and identity checks."""
+    raw = Path(lot_path).read_bytes()
+    demand(len(raw) < 32768, "lot_too_large")
+    lot = json.loads(raw)
+    approval = json.loads(Path(approval_path).read_bytes())
+    demand(set(approval) == {"runner_sha256", "lot_sha256", "checkout_sha",
+                             "server_sha256", "model_sha256", "runner_go",
+                             "lot_go", "real_generation_go"}, "approval_schema")
+    demand(all(approval[k] is True for k in
+               ("runner_go", "lot_go", "real_generation_go")), "double_go_missing")
+    demand(approval["runner_sha256"] == digest_file(__file__), "runner_identity")
+    demand(approval["lot_sha256"] == digest_bytes(raw), "lot_identity")
+    checkout = git("rev-parse", "HEAD")
+    demand(approval["checkout_sha"] == checkout and re.fullmatch(r"[a-f0-9]{40}", checkout)
+           is not None, "checkout_identity")
+    demand(not git("status", "--porcelain", "--untracked-files=no"), "dirty_checkout")
+    root = Path(git("rev-parse", "--show-toplevel")).resolve()
+    demand(Path.cwd().resolve() == root and Path(__file__).resolve() ==
+           root / "shion_data/def_while_diagnostic_runner.py", "runner_location")
+    subprocess.run(["git", "ls-files", "--error-unmatch",
+                    "shion_data/def_while_diagnostic_runner.py"], check=True,
+                   stdout=subprocess.DEVNULL, timeout=10)
+    for parent in (BASE, TRANSPORT):
+        subprocess.run(["git", "merge-base", "--is-ancestor", parent, checkout],
+                       check=True, timeout=10)
+    demand(approval["model_sha256"] == MODEL_SHA and
+           digest_file(model_path) == MODEL_SHA, "wrong_external_7b")
+    demand(SHA.fullmatch(approval["server_sha256"]) is not None and
+           digest_file(server_path) == approval["server_sha256"], "server_identity")
+    validate_observation_lot(lot)
     return lot, approval, checkout
 
 
