@@ -166,17 +166,35 @@ def _ast_facts(code):
     # Une bifurcation, un STOP, un effet inconnu ou un appel
     # précédent peut empêcher d'atteindre les appels suivants.
     facts["first_straight_call"] = None
+    facts["straight_call_output"] = False
+    dest = None
     for node in nodes:
-        if isinstance(node, engine.CallNode):
-            facts["first_straight_call"] = node.name
-            break
-        if isinstance(node, engine.AssignNode) and node.is_call:
-            if isinstance(node.call_node, engine.CallNode):
-                facts["first_straight_call"] = node.call_node.name
-            break
-        if not isinstance(node, (engine.SignatureNode, engine.DefNode,
-                                 engine.AssignNode, engine.PrintNode)):
-            break
+        if facts["first_straight_call"] is None:
+            if isinstance(node, engine.CallNode):
+                facts["first_straight_call"] = node.name
+                dest = node.dest
+                continue
+            if isinstance(node, engine.AssignNode) and node.is_call:
+                if isinstance(node.call_node, engine.CallNode):
+                    facts["first_straight_call"] = node.call_node.name
+                    dest = node.var
+                    continue
+                break
+            if not isinstance(node, (engine.SignatureNode, engine.DefNode,
+                                     engine.AssignNode, engine.PrintNode)):
+                break
+        else:
+            # La preuve s'arrête à une réécriture, un deuxième appel,
+            # une bifurcation ou tout effet que l'on ne suit pas.
+            if not dest:
+                break
+            if isinstance(node, engine.PrintNode):
+                if node.expr.strip() == dest:
+                    facts["straight_call_output"] = True
+                    break
+            elif (not isinstance(node, engine.AssignNode)
+                  or node.is_call or node.var == dest):
+                break
     # Portée statique des appels depuis le code hors DEF. Une branche
     # conditionnelle est possible, pas réputée exécutée. Une DEF isolée
     # n'entre pas dans le graphe par sa seule récursion.
@@ -501,6 +519,23 @@ def verify_contract(prompt, code, expected_output=None):
             unverifiable.append(
                 "emploi effectif de CALL %s non vérifiable : "
                 "préfixe linéaire non prouvé ou déclaration ambiguë" % name)
+    # Seulement la formulation explicite et non ambiguë du
+    # contrat à une fonction. Les alias ne sont pas prouvés.
+    prose = re.sub(r"```.*?```", " ", prompt, flags=re.S)
+    prose = re.sub(r'"[^"\r\n]*"', " ", prose)
+    if len(contract["defs"]) == 1 and re.search(
+            r"\baffiche\s+le\s+résultat\b", prose,
+            flags=re.IGNORECASE):
+        name = contract["defs"][0]["name"]
+        key = "call_result_output:%s" % name
+        if (checks["call_effective_use:%s" % name] is True
+                and facts["straight_call_output"]):
+            checks[key] = True
+        else:
+            checks[key] = "unverifiable"
+            unverifiable.append(
+                "l'affichage du résultat de CALL %s n'est pas prouvé : "
+                "destination directe intacte non observée" % name)
     # 8. Trace : sans attendue, non vérifiable — jamais
     # « Contrat respecté » sur une trace quelconque.
     if expected_output is None:

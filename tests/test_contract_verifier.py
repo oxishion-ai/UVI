@@ -572,3 +572,36 @@ def test_while_in_only_one_homonym_does_not_certify_scope():
     verdict = verify_contract(SCOPED_WHILE, code, ["2"])
     assert verdict["status"] == "unverifiable"
     assert verdict["checks"]["construct_scope:while:Cumuler"] == "unverifiable"
+
+
+def test_literal_output_cannot_certify_requested_call_result():
+    code = (HEADER + "DEF CalibrerJauge(n) ->\n    _retour = n + 100\n"
+            "CALL CalibrerJauge(2) -> r\n! 3\n")
+    verdict = verify_contract(PROMPT_DEF, code, ["3"])
+    assert verdict["status"] == "unverifiable"
+    assert verdict["checks"]["call_result_output:CalibrerJauge"] == "unverifiable"
+    assert verdict["checks"]["trace"] is True
+
+
+def test_overwritten_call_destination_cannot_certify_requested_result():
+    code = (HEADER + "DEF CalibrerJauge(n) ->\n    _retour = n + 100\n"
+            "r = CALL CalibrerJauge(2)\nr = 3\n! r\n")
+    verdict = verify_contract(PROMPT_DEF, code, ["3"])
+    assert verdict["status"] == "unverifiable"
+    assert verdict["checks"]["call_result_output:CalibrerJauge"] == "unverifiable"
+
+
+def test_direct_unmodified_destination_is_output_evidence():
+    code = (HEADER + "DEF CalibrerJauge(n) ->\n    _retour = n + 1\n"
+            "CALL CalibrerJauge(2) -> r\nautre = 10\n! r\n")
+    verdict = verify_contract(PROMPT_DEF, code, ["3"])
+    assert verdict["status"] == "verified"
+    assert verdict["checks"]["call_result_output:CalibrerJauge"] is True
+
+
+def test_alias_output_is_conservatively_unverifiable():
+    code = (HEADER + "DEF CalibrerJauge(n) ->\n    _retour = n + 1\n"
+            "r = CALL CalibrerJauge(2)\nalias = r\n! alias\n")
+    verdict = verify_contract(PROMPT_DEF, code, ["3"])
+    assert verdict["status"] == "unverifiable"
+    assert verdict["checks"]["trace"] is True
