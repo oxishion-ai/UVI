@@ -15,7 +15,7 @@ attendue on n'affirme jamais « Contrat respecté ».
 
 Ordre des étapes (premier écart rapporté), statique d'abord :
 1. parse (parseur seul, aucune exécution) ;
-2. cohérence DEF/CALL ;
+2. cohérence DEF/CALL (nom et nombre d'arguments) ;
 3. nom imposé et signature exacte (paramètres) ;
 4. constructions exigées présentes dans l'AST (boucle WHILE,
    répétition, condition, DEF+CALL) : une bonne sortie sans la
@@ -72,7 +72,8 @@ def _ast_facts(code):
     import uvi_engine as engine
     nodes = engine.UVIParser(engine.UVILexer()).parse_program(
         code.splitlines())
-    facts = {"defs": {}, "calls": [], "writes": Counter(),
+    facts = {"defs": {}, "definition_arities": {}, "calls": [],
+             "call_shapes": {}, "writes": Counter(),
              "write_sites": {}, "unknown": False,
              "constructs": [], "untracked": []}
     calls_from = {}
@@ -97,6 +98,7 @@ def _ast_facts(code):
     def record_call(node, in_def):
         if node.name not in facts["calls"]:
             facts["calls"].append(node.name)
+        facts["call_shapes"].setdefault((node.name, len(node.args)), None)
         calls_from.setdefault(in_def, set()).add(node.name)
 
     def visit(children, top_level, repeatable, in_def=None):
@@ -104,8 +106,10 @@ def _ast_facts(code):
             if type(node).__name__ == "UnknownNode":
                 facts["unknown"] = True
             elif isinstance(node, engine.DefNode):
-                facts["defs"].setdefault(
-                    node.name, list(node.params or []))
+                params = list(node.params or [])
+                facts["defs"].setdefault(node.name, params)
+                facts["definition_arities"].setdefault(
+                    node.name, set()).add(len(params))
                 visit(node.body, False, True, node.name)
                 continue
             elif isinstance(node, engine.CallNode):
@@ -243,6 +247,16 @@ def verify_contract(prompt, code, expected_output=None):
             "Appel(s) sans définition : %s (définies : %s)."
             % (", ".join(unknown_calls),
                ", ".join(facts["defs"]) or "aucune"), checks)
+    for name, count in facts["call_shapes"]:
+        expected = facts["definition_arities"][name]
+        if count not in expected:
+            checks["def_call_coherent"] = False
+            return _verdict(
+                "def_call_incoherent",
+                "CALL %s : %d argument(s), nombre attendu par les "
+                "définitions déclarées : %s."
+                % (name, count, ", ".join(map(str, sorted(expected)))),
+                checks)
     if contract["defs"] and uncalled_defs and not reachable_defs:
         return _verdict(
             "def_call_incoherent",
