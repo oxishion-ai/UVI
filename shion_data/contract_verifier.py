@@ -165,6 +165,7 @@ def _ast_facts(code):
     # est prouvé par un run réussi, sans instrumenter les moteurs.
     # Une bifurcation, un STOP, un effet inconnu ou un appel
     # précédent peut empêcher d'atteindre les appels suivants.
+    facts["straight_initializations"] = set()
     facts["first_straight_call"] = None
     facts["straight_call_output"] = False
     dest = None
@@ -183,6 +184,8 @@ def _ast_facts(code):
             if not isinstance(node, (engine.SignatureNode, engine.DefNode,
                                      engine.AssignNode, engine.PrintNode)):
                 break
+            if isinstance(node, engine.AssignNode):
+                facts["straight_initializations"].add(node.var)
         else:
             # La preuve s'arrête à une réécriture, un deuxième appel,
             # une bifurcation ou tout effet que l'on ne suit pas.
@@ -435,9 +438,15 @@ def verify_contract(prompt, code, expected_output=None):
         sites = facts["write_sites"].get(name, [])
         repeatable = any(w["repeatable"] for w in sites)
         ok = len(sites) == 1 and not repeatable
-        checks["protected:%s" % name] = (
-            "unverifiable" if ok and facts["untracked"]
-            else bool(ok))
+        key = "protected:%s" % name
+        checks[key] = ok
+        if ok and (facts["untracked"]
+                   or name not in facts["straight_initializations"]):
+            checks[key] = "unverifiable"
+            if name not in facts["straight_initializations"]:
+                unverifiable.append(
+                    "initialisation de l'état protégé %s non prouvée : "
+                    "écriture hors préfixe linéaire connu" % name)
         if not ok:
             why = ("écriture répétable (boucle ou fonction) : "
                    "plusieurs écritures à l'exécution possibles"
@@ -456,6 +465,12 @@ def verify_contract(prompt, code, expected_output=None):
         sites = facts["write_sites"].get(name, [])
         top = [w for w in sites if w["top_level"]]
         key = "state_init:%s" % name
+        if (name in contract["protected"]
+                and name not in facts["straight_initializations"]):
+            # L'inventaire statique a prouvé une écriture unique,
+            # pas que le programme l'a atteinte.
+            checks[key] = "unverifiable"
+            continue
         if not top:
             checks[key] = False
             return _verdict(

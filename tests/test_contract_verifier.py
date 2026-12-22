@@ -605,3 +605,36 @@ def test_alias_output_is_conservatively_unverifiable():
     verdict = verify_contract(PROMPT_DEF, code, ["3"])
     assert verdict["status"] == "unverifiable"
     assert verdict["checks"]["trace"] is True
+
+
+def test_protected_initialization_after_stop_is_unverifiable():
+    prompt = '`stock` vaut 42 et doit rester inchangé. Affiche 42.'
+    verdict = verify_contract(prompt, HEADER + "! 42\n@STOP\nstock = 42\n", ["42"])
+    assert verdict["status"] == "unverifiable"
+    assert verdict["checks"]["protected:stock"] == "unverifiable"
+    assert verdict["checks"]["state_init:stock"] == "unverifiable"
+    assert verdict["checks"]["trace"] is True
+
+
+def test_protected_initialization_in_dead_branch_is_unverifiable():
+    prompt = '`stock` vaut 42 et doit rester inchangé. Affiche 42.'
+    code = HEADER + "~ 0 == 1 ->\n    stock = 42\n! 42\n"
+    verdict = verify_contract(prompt, code, ["42"])
+    assert verdict["status"] == "unverifiable"
+    assert verdict["checks"]["protected:stock"] == "unverifiable"
+    assert verdict["checks"]["state_init:stock"] == "unverifiable"
+
+
+def test_protected_initialization_without_expected_value_still_needs_execution():
+    prompt = '`stock` doit rester inchangé. Affiche 42.'
+    verdict = verify_contract(prompt, HEADER + "! 42\n@STOP\nstock = 42\n", ["42"])
+    assert verdict["status"] == "unverifiable"
+    assert verdict["checks"]["protected:stock"] == "unverifiable"
+
+
+def test_protected_initialization_before_stop_is_verified():
+    prompt = '`stock` vaut 42 et doit rester inchangé. Affiche `stock`.'
+    verdict = verify_contract(prompt, HEADER + "stock = 42\n! stock\n@STOP\n", ["42"])
+    assert verdict["status"] == "verified"
+    assert verdict["checks"]["protected:stock"] is True
+    assert verdict["checks"]["state_init:stock"] is True
