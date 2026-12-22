@@ -638,3 +638,31 @@ def test_protected_initialization_before_stop_is_verified():
     assert verdict["status"] == "verified"
     assert verdict["checks"]["protected:stock"] is True
     assert verdict["checks"]["state_init:stock"] is True
+
+
+def test_stop_inside_required_call_does_not_certify_result_output():
+    code = (HEADER + "DEF CalibrerJauge(n) ->\n    _retour = n + 100\n"
+            "    ! 3\n    @STOP\nCALL CalibrerJauge(2) -> r\n! r\n")
+    verdict = verify_contract(PROMPT_DEF, code, ["3"])
+    assert verdict["status"] == "unverifiable"
+    assert verdict["checks"]["call_effective_use:CalibrerJauge"] == "unverifiable"
+    assert verdict["checks"]["call_result_output:CalibrerJauge"] == "unverifiable"
+    assert verdict["checks"]["trace"] is True
+
+
+def test_stop_in_nested_call_does_not_certify_assignment_call_output():
+    code = (HEADER + "DEF Interrompre() ->\n    ! 3\n    @STOP\n"
+            "DEF CalibrerJauge(n) ->\n    CALL Interrompre()\n"
+            "    _retour = n + 1\nr = CALL CalibrerJauge(2)\n! r\n")
+    verdict = verify_contract(PROMPT_DEF, code, ["3"])
+    assert verdict["status"] == "unverifiable"
+    assert verdict["checks"]["call_result_output:CalibrerJauge"] == "unverifiable"
+
+
+def test_unreached_internal_stop_and_later_outer_stop_keep_output_verified():
+    code = (HEADER + "DEF CalibrerJauge(n) ->\n"
+            "    ~ n < 0 ->\n        @STOP\n"
+            "    _retour = n + 1\nCALL CalibrerJauge(2) -> r\n! r\n@STOP\n")
+    verdict = verify_contract(PROMPT_DEF, code, ["3"])
+    assert verdict["status"] == "verified"
+    assert verdict["checks"]["call_result_output:CalibrerJauge"] is True
