@@ -410,3 +410,13 @@ def test_multiword_string_cannot_be_modified_then_restored():
     verdict = verify_contract(prompt, code, ["en pause"])
     assert verdict["first_gap"] == "protected_state_modified"
     assert "run" not in verdict["checks"]
+
+
+def test_preservation_fallback_only_freezes_the_named_state():
+    prompt = ("État fourni : `palier` vaut 9 ; la valeur doit rester inchangée. "
+              "État fourni : `tempo` vaut 2. Ajoute 3 à `tempo`, puis affiche-le.")
+    code = HEADER + "palier = 9\ntempo = 2\ntempo = tempo + 3\n! tempo\n"
+    verdict = verify_contract(prompt, code, ["5"])
+    assert verdict["status"] == "verified"
+    assert verdict["checks"]["protected:palier"] is True
+    assert "protected:tempo" not in verdict["checks"]

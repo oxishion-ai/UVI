@@ -48,12 +48,19 @@ def extract_scaffold(prompt):
             r"inchangé|inchangée|inchangé)" % _IDENT, prompt):
         if name not in protected:
             protected.append(name)
-    # État fourni explicitement marqué à préserver dans la phrase.
-    for name in re.findall(r"État fourni : `(%s)`" % _IDENT, prompt):
-        seg = prompt[prompt.find("État fourni"):]
-        seg = seg[:seg.find(".") + 1]
-        if ("inchang" in seg or "ne doit pas changer" in seg) \
-                and name not in protected:
+    # Le repli par phrase ne vaut que pour son propre état nommé.
+    # Les mots et la ponctuation d'une valeur citée ne sont pas une consigne.
+    text = re.sub(r'"[^"\r\n]*"', " ", prompt)
+    for sentence in re.split(r"[.?!\r\n]", text):
+        mentions = list(re.finditer(
+            r"État fourni : `(%s)`" % _IDENT, sentence))
+        if len(mentions) != 1:
+            continue
+        mention = mentions[0]
+        name = mention.group(1)
+        if (name not in protected and re.search(
+                r"\b(?:inchang(?:é|ée|és|ées)|ne doit pas changer)\b",
+                sentence[mention.end():])):
             protected.append(name)
     constructs = []
     if "%%" in prompt or "WHILE" in prompt:
