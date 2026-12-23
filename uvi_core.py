@@ -28,7 +28,9 @@ import subprocess
 import tempfile
 import urllib.request
 import urllib.error
+import uuid
 import uvi_auth
+import uvi_assistant
 import uvi_updater
 from uvi_syntax import INDENT_WIDTH, editor_diagnostic_line, editor_script_lines, source_header_lines
 from uvi_host import vm_host_callbacks
@@ -1249,6 +1251,12 @@ class UVIIDE:
         # fenêtre en croyant avoir sauvegardé.
         self.fichier_courant = None
         self.modifie = False
+        # Identite du document affiche dans l'editeur (lot proposition
+        # Shion) : regeneree a chaque ouverture/changement de document,
+        # jamais derivee du nom ni du contenu -- deux tampons identiques
+        # restent deux documents distincts. Voir _nouveau_document.
+        self._document_id = uuid.uuid4().hex
+        self._proposition_shion = None
         # File des travaux d'interface demandés par les threads secondaires.
         # Voir _poster_ui / _pomper_file_ui : c'est le SEUL canal autorisé
         # entre un thread d'exécution et Tkinter.
@@ -2077,6 +2085,7 @@ class UVIIDE:
                 return
         self.editor.delete("1.0", tk.END)
         self.editor.insert("1.0", "@UVI\n")
+        self._nouveau_document()
         self._update_line_numbers()
         self.fichier_courant = None
         self._chemin_disque_courant = None
@@ -3408,6 +3417,7 @@ class UVIIDE:
                 return
             self.editor.delete("1.0", tk.END)
             self.editor.insert("1.0", contenu)
+            self._nouveau_document()
             if hasattr(self, "etiquette_fichier"):
                 self.etiquette_fichier.config(text=nom)
         self.show_editor()
@@ -4613,6 +4623,21 @@ class UVIIDE:
         self.btn_shion_send.pack(side=tk.RIGHT, padx=(8, 0), ipady=4)
         self.frame_shion_panneau = cadre
 
+        # --- proposition d'edition (lot Piko, issue #1) ----------------
+        # Le modele ne touche jamais l'editeur : sa reponse peut devenir
+        # une proposition (diff), appliquee uniquement apres confirmation
+        # explicite, refusee si le document a change, annulable (undo).
+        # Voir uvi_assistant.py + tests/test_edit_proposal.py.
+        self._proposition_shion = None
+        self.btn_appliquer_proposition = tk.Button(
+            cadre, text="APPLIQUER LA PROPOSITION DE SHION…",
+            bg=T.PANNEAU, fg=T.TEXTE_FAIBLE, relief=tk.FLAT, bd=0,
+            highlightthickness=0, font=("Segoe UI", 8, "bold"),
+            cursor="hand2", state=tk.DISABLED,
+            command=self._appliquer_proposition_shion,
+        )
+        self.btn_appliquer_proposition.pack(fill=tk.X, padx=12, pady=(0, 10))
+
         # --- actions rapides ----------------------------------------
         # Elles ne font qu'assembler un prompt autour du code de l'éditeur.
         # C'est modeste, et c'est justement ce qui manquait : SHION savait
@@ -5446,6 +5471,12 @@ class UVIIDE:
         if prompt_envoye is None:
             prompt_envoye = question
 
+        # Capture du document a l'ENVOI (pas a l'arrivee de la reponse) :
+        # la proposition eventuelle sera liee a cette identite + cette
+        # empreinte. Modifier ou changer de document pendant l'attente
+        # la rendra perimee au lieu de la rebaser en silence.
+        capture_shion = (self._capturer_document_shion()
+                         if prefixe == "shion" else None)
         if interactif:
             saisie.delete(0, tk.END)
         self._chat_append(prefixe, question, "vous", entete="Vous :")
@@ -5474,6 +5505,8 @@ class UVIIDE:
                         self.shion_avatar.react("ERROR_OCCURRED")
                 else:
                     self._chat_append(prefixe, reponse, "assistant", entete=nom_repondeur + " :")
+                    if prefixe == "shion":
+                        self._detecter_proposition_shion(reponse, capture_shion)
                     if getattr(self, "shion_avatar", None) is not None:
                         self.shion_avatar.react("USER_MESSAGE_RECEIVED")
                 saisie.config(state=tk.NORMAL)
@@ -5499,6 +5532,161 @@ class UVIIDE:
     # utilisée) les appelle toujours -- voir _build_colonne_shion.
     def _shion_send_message(self):
         self._chat_send("shion", self.engine.llm_client_prioritaire(), "SHION")
+
+    # --- identite de document / proposition Shion ---------------------
+    def _nouveau_document(self):
+        """Le tampon affiche devient un autre document : nouvelle
+        identite, et toute proposition en attente (visee sur l'ancien
+        document) est abandonnee. A appeler a chaque ouverture /
+        nouveau fichier / saut vers un autre fichier du VFS. Sauver
+        (meme sous un autre nom) ne change PAS l'identite : c'est le
+        meme document."""
+        self._document_id = uuid.uuid4().hex
+        self._proposition_shion = None
+        bouton = getattr(self, "btn_appliquer_proposition", None)
+        if bouton is not None:
+            bouton.config(state=tk.DISABLED,
+                          text="APPLIQUER LA PROPOSITION DE SHION…")
+
+    def _identite_document_courant(self):
+        if not getattr(self, "_document_id", None):
+            self._document_id = uuid.uuid4().hex
+        return self._document_id
+
+    def _capturer_document_shion(self):
+        """Capture identite + nom + texte + empreinte, a l'envoi."""
+        chemin = getattr(self, "_chemin_disque_courant", None)
+        nom = (getattr(self, "fichier_courant", None)
+               or (os.path.basename(chemin) if chemin else None)
+               or "main.uvi")
+        return uvi_assistant.capture_document(
+            self._identite_document_courant(), nom,
+            uvi_assistant.editor_text(self.editor))
+
+    def _desactiver_bouton_proposition(self):
+        self._proposition_shion = None
+        bouton = getattr(self, "btn_appliquer_proposition", None)
+        if bouton is not None:
+            bouton.config(state=tk.DISABLED,
+                          text="APPLIQUER LA PROPOSITION DE SHION…")
+
+    def _detecter_proposition_shion(self, reponse, capture=None):
+        """Transforme une reponse Shion contenant un bloc ```uvi en
+        proposition d'edition relisible. N'ecrit rien dans l'editeur.
+
+        La base est la capture faite a l'ENVOI de la demande, jamais le
+        tampon actif a l'arrivee : si le document a ete modifie ou
+        remplace pendant l'attente, la proposition est refusee ici,
+        avant meme l'apercu."""
+        if capture is None:
+            # Sans capture d'envoi, impossible de lier la proposition au
+            # document vise : on ne devine pas une base apres coup.
+            self._desactiver_bouton_proposition()
+            return
+        proposition = uvi_assistant.make_proposal_from_snapshot(
+            capture, reponse or "")
+        if proposition is None:
+            self._desactiver_bouton_proposition()
+            return
+        try:
+            uvi_assistant.verify_proposal_current(
+                proposition, self._identite_document_courant(),
+                uvi_assistant.editor_text(self.editor))
+        except uvi_assistant.StaleProposalError as e:
+            self._desactiver_bouton_proposition()
+            self.log("Proposition Shion refusee : %s" % e, "err")
+            return
+        ok, erreur = uvi_assistant.validate_uvi_syntax(proposition.proposed_text)
+        if not ok:
+            self._desactiver_bouton_proposition()
+            self.log("Proposition Shion refusee (syntaxe) : %s" % erreur, "err")
+            return
+        self._proposition_shion = proposition
+        bouton = getattr(self, "btn_appliquer_proposition", None)
+        if bouton is not None:
+            bouton.config(
+                state=tk.NORMAL,
+                text="APPLIQUER LA PROPOSITION (%d ligne(s) modifiee(s))…"
+                     % proposition.changed_lines)
+        self.log("Shion propose une modification : cliquez "
+                 "« APPLIQUER LA PROPOSITION » pour voir le diff et confirmer.",
+                 "sys")
+
+    def _confirmer_proposition_shion(self, proposition):
+        """Apercu du diff COMPLET dans une zone defilante + confirmation.
+
+        Jamais de troncature : appliquer des changements que
+        l'utilisateur n'a pas pu voir est interdit, quelle que soit la
+        taille du diff. Retourne True seulement sur clic explicite."""
+        fenetre = tk.Toplevel(self.root)
+        fenetre.title("Appliquer la proposition de Shion ?")
+        fenetre.transient(self.root)
+        tk.Label(fenetre, anchor="w", justify="left",
+                 text="Diff complet (faites defiler pour tout relire) :"
+                 ).pack(fill=tk.X, padx=12, pady=(12, 6))
+        cadre = tk.Frame(fenetre)
+        cadre.pack(fill=tk.BOTH, expand=True, padx=12)
+        zone = tk.Text(cadre, wrap=tk.NONE, width=100, height=30,
+                       font=("Consolas", 10))
+        defil_y = tk.Scrollbar(cadre, orient=tk.VERTICAL,
+                               command=zone.yview)
+        defil_x = tk.Scrollbar(cadre, orient=tk.HORIZONTAL,
+                               command=zone.xview)
+        zone.config(yscrollcommand=defil_y.set,
+                    xscrollcommand=defil_x.set)
+        zone.grid(row=0, column=0, sticky="nsew")
+        defil_y.grid(row=0, column=1, sticky="ns")
+        defil_x.grid(row=1, column=0, sticky="ew")
+        cadre.rowconfigure(0, weight=1)
+        cadre.columnconfigure(0, weight=1)
+        zone.insert("1.0", uvi_assistant.proposal_preview_text(proposition))
+        zone.config(state=tk.DISABLED)
+        resultat = {"appliquer": False}
+
+        def _fermer(appliquer):
+            resultat["appliquer"] = appliquer
+            fenetre.destroy()
+
+        boutons = tk.Frame(fenetre)
+        boutons.pack(fill=tk.X, padx=12, pady=12)
+        tk.Button(boutons, text="Annuler",
+                  command=lambda: _fermer(False)).pack(side=tk.RIGHT)
+        tk.Button(boutons, text="Appliquer",
+                  command=lambda: _fermer(True)).pack(side=tk.RIGHT,
+                                                      padx=(0, 8))
+        fenetre.protocol("WM_DELETE_WINDOW", lambda: _fermer(False))
+        fenetre.grab_set()
+        fenetre.wait_window()
+        return resultat["appliquer"]
+
+    def _appliquer_proposition_shion(self):
+        proposition = getattr(self, "_proposition_shion", None)
+        if proposition is None:
+            return
+        # Verification avant l'apercu : meme document, meme empreinte
+        # qu'a l'envoi. Puis re-verification a l'application (le
+        # document peut changer pendant la lecture du diff).
+        try:
+            uvi_assistant.verify_proposal_current(
+                proposition, self._identite_document_courant(),
+                uvi_assistant.editor_text(self.editor))
+        except uvi_assistant.StaleProposalError as e:
+            messagebox.showwarning("Proposition perimee", str(e))
+            self._desactiver_bouton_proposition()
+            return
+        if not self._confirmer_proposition_shion(proposition):
+            return
+        try:
+            uvi_assistant.apply_to_editor(
+                proposition, self.editor, approved=True,
+                document_id=self._identite_document_courant())
+        except uvi_assistant.StaleProposalError as e:
+            messagebox.showwarning("Proposition perimee", str(e))
+            self._desactiver_bouton_proposition()
+            return
+        self._desactiver_bouton_proposition()
+        self._update_line_numbers()
+        self.log("Proposition Shion appliquee (Ctrl+Z pour annuler).", "ok")
 
     def _shion_reset_conversation(self):
         if self.engine.shion_client is not None:
@@ -5551,6 +5739,7 @@ class UVIIDE:
             self.engine.last_errors = []
             self.editor.delete("1.0", tk.END)
             self.editor.insert(tk.END, content)
+            self._nouveau_document()
             self.show_editor()
             self._update_line_numbers()
             self.log(f"Fichier chargé depuis le disque : {filepath}", "sys")
@@ -5668,6 +5857,7 @@ class UVIIDE:
             return
         self.editor.delete("1.0", tk.END)
         self.editor.insert("1.0", contenu)
+        self._nouveau_document()
         self._update_line_numbers()
         self.show_editor()
         self._marquer_enregistre(nom)
