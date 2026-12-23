@@ -1,0 +1,62 @@
+{
+  "eval_only": true,
+  "not_for_training": true,
+  "grammar": "uvi-v7-indent",
+  "reference_commit": "0eaa05354ddd0c9e5468069829239da1c79537aa",
+  "task_count": 200,
+  "by_category": {
+    "composed_instructions": 50,
+    "state_conservation": 40,
+    "ordered_traces": 40,
+    "diagnostics": 40,
+    "write_fix_complete": 30
+  },
+  "by_subcategory": {
+    "composed_instructions/loop_filter_count": 7,
+    "composed_instructions/string_len_upper_condition": 11,
+    "composed_instructions/function_loop_accumulate": 11,
+    "composed_instructions/basket_discount": 11,
+    "composed_instructions/array_sum_threshold": 10,
+    "state_conservation/append_preserve_existing": 10,
+    "state_conservation/update_one_preserve_others": 10,
+    "state_conservation/decrement_preserve_identity": 10,
+    "state_conservation/function_reads_state": 10,
+    "ordered_traces/countdown_then_word": 11,
+    "ordered_traces/nested_loops_pairs": 7,
+    "ordered_traces/sequential_calls": 14,
+    "ordered_traces/while_threshold_labels": 8,
+    "diagnostics/duplicate_parameter": 6,
+    "diagnostics/index_out_of_bounds": 6,
+    "diagnostics/tab_indentation": 3,
+    "diagnostics/inline_block_body": 6,
+    "diagnostics/division_by_zero": 5,
+    "diagnostics/missing_block_indent": 6,
+    "diagnostics/else_without_if": 6,
+    "diagnostics/unterminated_string": 2,
+    "write_fix_complete/write_function": 8,
+    "write_fix_complete/write_array_string": 8,
+    "write_fix_complete/complete_function": 7,
+    "write_fix_complete/fix_operator": 7
+  },
+  "by_input_mode": {
+    "bench_provided": 40,
+    "standalone": 160
+  },
+  "generation": {
+    "attempts": 298,
+    "accepted": 200,
+    "rejected_verification": 0,
+    "rejected_duplicate": 98,
+    "pass_rate": 0.6711409395973155,
+    "verification_reject_rate": 0.0
+  },
+  "tasks_sha256": "a0e00be82fb89faeb158b4042e0e191d1520ded6fcfdabb6b050725abf62c354",
+  "expected_outputs_sha256": "f85d2700ff84c816fecc33f829a59c239d06863615d39a7fb3ce40467b1d94d5",
+  "protocol_revision": "bench_provided state tasks (Ylan reviews 18 Dec 2026, issue #1): bench injects inputs before intact candidate, no instruction deleted; complete 3-input coverage and per-variant expected-output hashes required for vm_faithful (constant-output false positive rejected). Supersedes standalone-annotated set archived in eval_v7/archive/; old state scores not comparable.",
+  "training_disjointness": {
+    "prompt_overlap": 0,
+    "checked_against": "previous eval set prompts + synthetic training v2 (16000) / v3 (24000) / v4 (18000) prompt digests",
+    "generator_family_separation": "eval templates in eval_v7/generator.py disjoint from train-v3/train-v4 generator families; exact prompt digests excluded during generation"
+  },
+  "archived_previous_set": "eval_v7/archive/tasks_public_standalone_v1.jsonl + manifest_standalone_v1.json"
+}
