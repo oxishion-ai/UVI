@@ -1,0 +1,22 @@
+# Preparation-only, intentionally restricted subset of UVI.7.
+# No private task names, inputs, outputs, or reference implementations.
+root ::= "@UVI\n" def-header pre-line* loop-header loop-line+ post-line* return-line call-print+ "\n"?
+def-header ::= "DEF " identifier "(" parameters? ") ->\n"
+parameters ::= identifier (", " identifier)*
+pre-line ::= "    " assignment "\n"
+loop-header ::= "    %% " condition " ->\n"
+loop-line ::= "        " assignment "\n"
+post-line ::= "    " assignment "\n"
+return-line ::= "    _retour = " expr "\n"
+call-print ::= "CALL " identifier "(" arguments? ") -> " identifier "\n! " expr "\n"
+arguments ::= expr (", " expr)*
+assignment ::= identifier " = " expr
+condition ::= expr comparison
+comparison ::= " " comparator " " expr
+comparator ::= "<=" | ">=" | "==" | "!=" | "<" | ">"
+expr ::= product ((" + " | " - ") product)*
+product ::= unary ((" * " | " / " | " % ") unary)*
+unary ::= "-"? atom
+atom ::= integer | identifier | "(" expr ")"
+integer ::= "0" | [1-9] [0-9]*
+identifier ::= [A-Za-z_] [A-Za-z0-9_]*
