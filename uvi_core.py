@@ -30,7 +30,7 @@ import urllib.request
 import urllib.error
 import uvi_auth
 import uvi_updater
-from uvi_syntax import editor_diagnostic_line, editor_script_lines, source_header_lines
+from uvi_syntax import INDENT_WIDTH, editor_diagnostic_line, editor_script_lines, source_header_lines
 from uvi_host import vm_host_callbacks
 import tkinter as tk
 from tkinter import filedialog, messagebox
@@ -49,6 +49,52 @@ from uvi_engine import (  # noqa: F401
     _safe_resolve,
     _signaler_crash,
 )
+
+
+# Les en-têtes pris en charge par l’éditeur (pas une validation syntaxique).
+# Les flèches d’affectation de CALL, TAB.GET, etc. ne déclenchent jamais
+# un nouveau bloc, même si l’instruction est encore incomplète.
+_EDITOR_BLOCK_HEADER = re.compile(r"(?:DEF|MODULE)(?=\s|$)|(?:%%|%|~)(?![%~|])|\|\|(?!\|)")
+
+
+def _editor_opens_block(line: str) -> bool:
+    """Reconnaît la flèche finale hors chaîne et commentaire de fin de ligne."""
+    quote = None
+    escaped = False
+    for pos, char in enumerate(line):
+        if quote is not None:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == quote:
+                quote = None
+        elif char in "\"'":
+            quote = char
+        elif char == "#":
+            line = line[:pos]
+            break
+    if quote is not None:
+        return False
+    code = line.strip()
+    return bool(_EDITOR_BLOCK_HEADER.match(code) and code.endswith("->"))
+
+
+def _editor_next_indent(line: str, prefix: str) -> str:
+    """Retrait à insérer après Entrée, sans modifier le texte à droite du curseur."""
+    # En cas de retour au milieu du retrait, les espaces encore à droite
+    # restent sur la nouvelle ligne : ne pas les dupliquer.
+    width = len(prefix) - len(prefix.lstrip(" "))
+    if _editor_opens_block(line) and _editor_opens_block(prefix):
+        width += INDENT_WIDTH
+    return " " * width
+
+
+def _editor_backspace_width(prefix: str) -> int:
+    """Efface jusqu'au palier précédent, uniquement dans le retrait d'espaces."""
+    if not prefix or prefix.strip(" "):
+        return 0
+    return (len(prefix) - 1) % INDENT_WIDTH + 1
 
 
 def _melanger_couleurs(hex1: str, hex2: str, t: float) -> str:
@@ -4741,11 +4787,87 @@ class UVIIDE:
         self.editor.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         self.editor.bind("<KeyRelease>", self._on_key_release_handler)
         self.editor.bind("<Control-space>", self._insert_suggestion)
-        self.editor.bind("<Tab>", self._insert_suggestion)
+        self._bind_editor_indentation()
         self.editor.bind("<KeyRelease>", self._rafraichir_position_curseur, add="+")
         self.editor.bind("<ButtonRelease-1>", self._rafraichir_position_curseur, add="+")
         self.editor.bind("<<Modified>>", self._sur_modification, add="+")
         self._define_tags()
+
+    def _bind_editor_indentation(self):
+        """Liaisons limitées à l’éditeur ; Ctrl+Espace reste l’autocomplétion."""
+        self.editor.bind("<Return>", self._editor_enter)
+        self.editor.bind("<KP_Enter>", self._editor_enter)
+        self.editor.bind("<Tab>", self._editor_tab)
+        self.editor.bind("<Shift-Tab>", self._editor_dedent)
+        self.editor.bind("<ISO_Left_Tab>", self._editor_dedent)
+        self.editor.bind("<BackSpace>", self._editor_backspace)
+
+    def _editor_cursor_in_selection(self):
+        # Même sémantique que l'insertion et BackSpace de Tk Text.
+        editor = self.editor
+        return (bool(editor.tag_ranges(tk.SEL))
+                and editor.compare("sel.first", "<=", tk.INSERT)
+                and editor.compare("sel.last", ">=", tk.INSERT))
+
+    def _editor_insert_indent(self, newline):
+        editor = self.editor
+        if editor.cget("state") != tk.NORMAL:
+            return "break"
+        selected = self._editor_cursor_in_selection()
+        auto = editor.cget("autoseparators")
+        compound = selected and auto
+        # Comme tk::TextInsert, un remplacement de sélection reste une
+        # seule opération annulable, même si delete et insert sont distincts.
+        if compound:
+            editor.config(autoseparators=False)
+            editor.edit_separator()
+        try:
+            if selected:
+                editor.delete("sel.first", "sel.last")
+            if newline:
+                line = editor.get("insert linestart", "insert lineend")
+                prefix = editor.get("insert linestart", tk.INSERT)
+                text = "\n" + _editor_next_indent(line, prefix)
+            else:
+                text = " " * INDENT_WIDTH
+            editor.insert(tk.INSERT, text)
+        finally:
+            if compound:
+                editor.edit_separator()
+                editor.config(autoseparators=auto)
+        if newline and auto and not compound:
+            editor.edit_separator()
+        editor.see(tk.INSERT)
+        return "break"
+
+    def _editor_enter(self, _event=None):
+        return self._editor_insert_indent(newline=True)
+
+    def _editor_tab(self, _event=None):
+        return self._editor_insert_indent(newline=False)
+
+    def _editor_dedent(self, _event=None):
+        editor = self.editor
+        if editor.cget("state") == tk.NORMAL:
+            line = editor.get("insert linestart", "insert lineend")
+            width = min(INDENT_WIDTH, len(line) - len(line.lstrip(" ")))
+            if width:
+                editor.delete("insert linestart", f"insert linestart + {width} chars")
+                editor.see(tk.INSERT)
+        return "break"
+
+    def _editor_backspace(self, _event=None):
+        editor = self.editor
+        # Hors retrait, ou avec une sélection, laisser Tk faire l'édition
+        # habituelle (suppression du caractère/de la sélection/de la ligne).
+        if editor.cget("state") != tk.NORMAL or self._editor_cursor_in_selection():
+            return None
+        width = _editor_backspace_width(editor.get("insert linestart", tk.INSERT))
+        if not width:
+            return None
+        editor.delete(f"insert - {width} chars", tk.INSERT)
+        editor.see(tk.INSERT)
+        return "break"
 
     def _sur_modification(self, _event=None):
         """Marque le tampon comme modifié et met le point sur l'onglet.
@@ -6667,10 +6789,10 @@ class UVIIDE:
         if not getattr(self, 'agent', None):
             return
         try:
-            if event and getattr(event, 'keysym', '') in ["space", "Return", "BackSpace", "Tab"]:
+            if event and getattr(event, 'keysym', '') in ["space", "Return", "KP_Enter", "BackSpace", "Tab", "ISO_Left_Tab"]:
                 self.statusbar.config(text=" Prêt.", fg="#444444")
                 self.current_suggestion = None
-                if event.keysym in ["space", "Return", "Tab"]:
+                if event.keysym in ["space", "Return", "KP_Enter", "Tab", "ISO_Left_Tab"]:
                     return
             cursor_index = self.editor.index(tk.INSERT)
             line, col = cursor_index.split('.')
@@ -6685,7 +6807,7 @@ class UVIIDE:
                 suggestion = self.agent.get_auto_suggestion(last_word)
                 if suggestion:
                     self.statusbar.config(
-                        text=f" 💡 IA : Appuyez sur [Tab] ou [Ctrl+Espace] pour insérer '{suggestion}'",
+                        text=f" 💡 IA : Appuyez sur [Ctrl+Espace] pour insérer '{suggestion}'",
                         fg="#FFFF00"
                     )
                     self.current_suggestion = (suggestion, last_word)

@@ -14,6 +14,8 @@
 
 ## Où écrire le code ?
 Sur PC, depuis la racine du dépôt UVI, lance `python uvi_core.py` avec Python et Tkinter disponibles. Colle un exemple dans l’éditeur et clique sur **EXÉCUTER**. Pour comparer avec le moteur à bytecode, essaie **VM**. La section `@admin` demande la VM ; les scripts de base s’apprennent d’abord sans elle.
+Dans l’IDE de bureau, **Entrée** conserve le retrait et ajoute quatre espaces après un en-tête `DEF`, `~`, `||`, `%`, `%%` ou `MODULE` terminé par `->` hors chaîne/commentaire. **Tab** insère quatre espaces, **Maj+Tab** désindente la ligne courante, **Retour arrière** dans le retrait rejoint le palier précédent. L’autocomplétion reste disponible avec **Ctrl+Espace**.
+
 Sur Android, une fois un APK compatible installé, tu peux suivre le même parcours dans l’éditeur mobile. Si tu saisis le code sur téléphone, vérifie que le clavier ne remplace ni les guillemets droits ni les quatre espaces d’indentation.
 
 ## Comment s’entraîner ?
