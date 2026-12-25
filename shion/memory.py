@@ -113,6 +113,11 @@ def save_checkpoint(weights_dir: str, tensors: Dict[str, np.ndarray], config) ->
         "window": config.window, "max_seq_len": config.max_seq_len,
         "rms_eps": config.rms_eps, "quant_bits": config.quant_bits,
         "quant_group": config.quant_group,
+        # Track B : déclarés explicitement pour qu'un checkpoint entraîné
+        # avec RoPE/BPE ne soit jamais relu comme un checkpoint historique.
+        "use_rope": bool(getattr(config, "use_rope", False)),
+        "rope_theta": float(getattr(config, "rope_theta", 10000.0)),
+        "tokenizer": str(getattr(config, "tokenizer", "byte")),
     }
     with open(os.path.join(weights_dir, META_FILENAME), "w", encoding="utf-8") as f:
         json.dump(meta, f, indent=2)
