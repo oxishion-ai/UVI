@@ -1,0 +1,41 @@
+{
+  "artifact": "shion_data/data/bpe_merges.json",
+  "format": "shion-byte-bpe-v1",
+  "merges_sha256": "c8e86541dffa17923a1afd020d3973df62dbb08a85712d741a9dadb6a4454010",
+  "merges_bytes": 21752,
+  "vocab_size": 2048,
+  "merges_count": 1788,
+  "params": {
+    "vocab_size_target": 2048,
+    "min_frequency": 2,
+    "max_synthetic_chars": 250000,
+    "heldout_fraction": 0.1,
+    "stride": 9
+  },
+  "training_data": {
+    "synthetic_file": "train_v7.jsonl",
+    "synthetic_file_sha256": "e2ab851ec1a69ffb70c8775bdbb77fb9c740f98c2435976fb6984755d1a4fb1d",
+    "synthetic_records": 4000,
+    "synthetic_train_records": 3600,
+    "heldout_records": 400,
+    "sampled_synthetic_texts": 400,
+    "extra_text_files": [],
+    "train_documents": 400,
+    "train_chars": 241238,
+    "train_texts_sha256": "d162c115a347d5ff0090f67b3bfe6199e158ded98d2d396a8888ecce3630e0da"
+  },
+  "historical_corpus": {
+    "path": "shion/corpus/*.txt",
+    "usage_status": "deprecated_do_not_train",
+    "trained_on": false,
+    "fingerprints_checked": 12,
+    "note": "Refus par chemin et par empreinte SHA-256 exacte (copies renommées incluses). Limite : un contenu historique modifié/tronqué/paraphrasé n'est pas détecté par empreinte exacte."
+  },
+  "heldout": {
+    "records": 400,
+    "chars": 244723,
+    "bytes": 248621,
+    "bpe_tokens": 35110,
+    "compression_ratio": 7.081201936770151
+  }
+}
