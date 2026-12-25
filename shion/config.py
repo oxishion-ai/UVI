@@ -56,6 +56,24 @@ class ShionConfig:
     rms_eps: float = 1e-5
     quant_bits: int = 4    # 4 = INT4, 2 = ternaire (voir quantization.py)
     quant_group: int = 32  # taille de groupe pour l'échelle de quantification
+    # Track B (fondations Shion-from-scratch) : RoPE opt-in. Défaut False
+    # pour que les checkpoints existants (entraînés sans encodage de
+    # position) gardent EXACTEMENT leur comportement ; un checkpoint
+    # entraîné avec RoPE doit déclarer use_rope=True dans son meta.json
+    # (voir memory.save_checkpoint / config_from_meta ci-dessous), sinon
+    # l'inférence calculerait une attention différente de l'entraînement.
+    use_rope: bool = False
+    rope_theta: float = 10000.0
+    # "byte" (historique, vocab 260) ou "bpe" (shion/bpe.py, vocab appris).
+    # Les presets restent en "byte" : passer en BPE change vocab_size et
+    # exige un ré-entraînement complet de l'embedding.
+    tokenizer: str = "byte"
+    # Empreinte SHA-256 des fusions BPE (ByteBPE.merges_sha256) quand
+    # tokenizer="bpe" ; vide pour le tokenizer octet historique. Le
+    # checkpoint embarque aussi bpe_merges.json : l'empreinte sert à
+    # refuser un checkpoint dont les fusions ne sont pas celles de
+    # l'entraînement.
+    tokenizer_merges_sha256: str = ""
 
     @property
     def head_dim(self) -> int:
@@ -144,6 +162,28 @@ BASE = ShionConfig(
 )
 
 PRESETS = {c.name: c for c in (NANO, MICRO, BASE)}
+
+
+def config_from_meta(meta: dict) -> ShionConfig:
+    """Reconstruit une config depuis le meta.json d'un checkpoint.
+
+    Les champs Track B (use_rope, rope_theta, tokenizer) sont absents des
+    checkpoints antérieurs : leurs valeurs par défaut (pas de RoPE,
+    tokenizer octet) reproduisent le comportement historique, donc les
+    anciens checkpoints se chargent sans changement silencieux."""
+    return ShionConfig(
+        name=meta["name"], vocab_size=meta["vocab_size"],
+        d_model=meta["d_model"], n_layer=meta["n_layer"],
+        n_head=meta["n_head"], d_ff=meta["d_ff"], window=meta["window"],
+        max_seq_len=meta["max_seq_len"], rms_eps=meta.get("rms_eps", 1e-5),
+        quant_bits=meta.get("quant_bits", 4),
+        quant_group=meta.get("quant_group", 32),
+        use_rope=bool(meta.get("use_rope", False)),
+        rope_theta=float(meta.get("rope_theta", 10000.0)),
+        tokenizer=str(meta.get("tokenizer", "byte")),
+        tokenizer_merges_sha256=str(
+            meta.get("tokenizer_merges_sha256", "")),
+    )
 
 
 def get_config(name: str = "shion-nano") -> ShionConfig:

@@ -73,6 +73,48 @@ def rmsnorm_backward(dout: np.ndarray, cache: tuple):
 
 
 # =============================================================================
+# RoPE (Rotary Position Embedding) — Track B, opt-in via config.use_rope
+# Adapté du motif de karpathy/llama2.c (MIT, Copyright (c) 2023 Andrej) :
+# précalcul cos/sin par position (precompute_freqs_cis) et rotation des
+# paires de dimensions de Q/K (apply_rotary_emb), réécrit en NumPy avec
+# backward manuel. Voir THIRD_PARTY_NOTICES.md.
+# =============================================================================
+
+def rope_cos_sin(positions, head_dim: int, theta: float, dtype):
+    """cos/sin (T, head_dim/2) pour les positions absolues données.
+
+    Fréquences theta^(-2i/head_dim), paires de dimensions (2i, 2i+1)
+    tournées de l'angle position * fréquence. Aucun paramètre entraîné :
+    le nombre de paramètres et le format de checkpoint sont inchangés,
+    seul le calcul d'attention change (d'où le flag config + meta)."""
+    if head_dim % 2:
+        raise ValueError("RoPE exige un head_dim pair, reçu %d" % head_dim)
+    pos = np.asarray(positions, dtype=dtype).reshape(-1, 1)
+    i = np.arange(head_dim // 2, dtype=dtype).reshape(1, -1)
+    freqs = theta ** (-2.0 * i / head_dim)
+    angles = pos * freqs
+    return np.cos(angles), np.sin(angles)
+
+
+def apply_rope(x, cos, sin):
+    """Tourne les paires (x[..., 2i], x[..., 2i+1]) de x (T, head_dim)."""
+    x1, x2 = x[:, 0::2], x[:, 1::2]
+    out = np.empty_like(x)
+    out[:, 0::2] = x1 * cos - x2 * sin
+    out[:, 1::2] = x1 * sin + x2 * cos
+    return out
+
+
+def apply_rope_backward(dout, cos, sin):
+    """Transposée de la rotation (rotation inverse) : gradient de apply_rope."""
+    d1, d2 = dout[:, 0::2], dout[:, 1::2]
+    dx = np.empty_like(dout)
+    dx[:, 0::2] = d1 * cos + d2 * sin
+    dx[:, 1::2] = -d1 * sin + d2 * cos
+    return dx
+
+
+# =============================================================================
 # Attention causale par fenêtre glissante (multi-têtes)
 # =============================================================================
 
@@ -82,18 +124,31 @@ def _causal_window_mask(T: int, window: int) -> np.ndarray:
     return (cols <= rows) & (cols > rows - window)
 
 
-def attention_forward(x_norm, Wq, Wk, Wv, Wo, n_head: int, window: int):
+def attention_forward(x_norm, Wq, Wk, Wv, Wo, n_head: int, window: int,
+                      rope_theta=None, pos_offset: int = 0):
     T, d = x_norm.shape
     Dh = d // n_head
     Q, K, V = x_norm @ Wq, x_norm @ Wk, x_norm @ Wv
     mask = _causal_window_mask(T, window)
     scale = 1.0 / np.sqrt(Dh)
 
+    # RoPE : Q/K tournés par position absolue (pos_offset + t) AVANT les
+    # scores ; V n'est jamais tourné. Le produit Q·K ne dépend alors que
+    # de l'écart de position, ce qui donne l'information d'ordre qui
+    # manquait entièrement au modèle historique.
+    cos = sin = None
+    if rope_theta is not None:
+        cos, sin = rope_cos_sin(
+            np.arange(pos_offset, pos_offset + T), Dh, rope_theta, Q.dtype)
+
     O = np.zeros_like(x_norm)
     P_heads = []
     for h in range(n_head):
         sl = slice(h * Dh, (h + 1) * Dh)
         Qh, Kh, Vh = Q[:, sl], K[:, sl], V[:, sl]
+        if cos is not None:
+            Qh = apply_rope(Qh, cos, sin)
+            Kh = apply_rope(Kh, cos, sin)
         scores = np.where(mask, (Qh @ Kh.T) * scale, NEG_INF)
         scores = scores - scores.max(axis=1, keepdims=True)
         expo = np.exp(scores) * mask  # positions masquées EXACTEMENT à zéro, pas juste ~0
@@ -102,12 +157,12 @@ def attention_forward(x_norm, Wq, Wk, Wv, Wo, n_head: int, window: int):
         P_heads.append(P)
 
     attn_out = O @ Wo
-    cache = (x_norm, Q, K, V, O, P_heads, mask, Dh, n_head, Wq, Wk, Wv, Wo)
+    cache = (x_norm, Q, K, V, O, P_heads, mask, Dh, n_head, Wq, Wk, Wv, Wo, cos, sin)
     return attn_out, cache
 
 
 def attention_backward(dattn_out, cache):
-    x_norm, Q, K, V, O, P_heads, mask, Dh, n_head, Wq, Wk, Wv, Wo = cache
+    x_norm, Q, K, V, O, P_heads, mask, Dh, n_head, Wq, Wk, Wv, Wo, cos, sin = cache
     dO = dattn_out @ Wo.T
     dWo = O.T @ dattn_out
     dQ, dK, dV = np.zeros_like(Q), np.zeros_like(K), np.zeros_like(V)
@@ -120,8 +175,18 @@ def attention_backward(dattn_out, cache):
         dV[:, sl] = P.T @ dOh
         row_dot = (P * dP).sum(axis=1, keepdims=True)
         dscores = P * (dP - row_dot) * mask  # cf. docstring module : sécurité, déjà nul par construction
-        dQ[:, sl] = (dscores @ K[:, sl]) * scale
-        dK[:, sl] = (dscores.T @ Q[:, sl]) * scale
+        Qh, Kh = Q[:, sl], K[:, sl]
+        if cos is not None:
+            Qh = apply_rope(Qh, cos, sin)
+            Kh = apply_rope(Kh, cos, sin)
+        dQh = (dscores @ Kh) * scale
+        dKh = (dscores.T @ Qh) * scale
+        if cos is not None:
+            # Gradient à travers la rotation = rotation inverse.
+            dQh = apply_rope_backward(dQh, cos, sin)
+            dKh = apply_rope_backward(dKh, cos, sin)
+        dQ[:, sl] = dQh
+        dK[:, sl] = dKh
 
     dWq = x_norm.T @ dQ
     dWk = x_norm.T @ dK
@@ -167,11 +232,12 @@ def mlp_backward(dout, cache):
 # Bloc = RMSNorm -> Attention -> résiduel -> RMSNorm -> MLP -> résiduel
 # =============================================================================
 
-def block_forward(x, p, prefix, n_head, window, eps):
+def block_forward(x, p, prefix, n_head, window, eps, rope_theta=None, pos_offset: int = 0):
     n1, c_n1 = rmsnorm_forward(x, p[prefix + "norm1"], eps)
     attn_out, c_attn = attention_forward(
         n1, p[prefix + "attn_wq"], p[prefix + "attn_wk"],
         p[prefix + "attn_wv"], p[prefix + "attn_wo"], n_head, window,
+        rope_theta=rope_theta, pos_offset=pos_offset,
     )
     h = x + attn_out
     n2, c_n2 = rmsnorm_forward(h, p[prefix + "norm2"], eps)
@@ -233,8 +299,10 @@ def forward_logits(params, config, token_ids: np.ndarray):
     embed = params["embed"]
     x = embed[token_ids]
     block_caches = []
+    rope_theta = config.rope_theta if getattr(config, "use_rope", False) else None
     for i in range(config.n_layer):
-        x, c = block_forward(x, params, "layer.%d." % i, config.n_head, config.window, config.rms_eps)
+        x, c = block_forward(x, params, "layer.%d." % i, config.n_head, config.window,
+                             config.rms_eps, rope_theta=rope_theta)
         block_caches.append(c)
     y_final, c_final_norm = rmsnorm_forward(x, params["final_norm"], config.rms_eps)
     logits = y_final @ embed.T
@@ -298,7 +366,8 @@ if __name__ == "__main__":
     from .config import NANO
 
     rng = np.random.default_rng(42)
-    tiny = replace(NANO, vocab_size=12, d_model=8, n_layer=2, n_head=2, d_ff=10, window=3)
+    tiny = replace(NANO, vocab_size=12, d_model=8, n_layer=2, n_head=2, d_ff=10, window=3,
+                   use_rope=True)  # RoPE inclus dans la vérification par différences finies
     params = init_params(tiny, rng)
     params = {k: v.astype(np.float64) for k, v in params.items()}  # float64 : le bruit d'arrondi
     T = 6                                                            # ne doit pas masquer un vrai bug
